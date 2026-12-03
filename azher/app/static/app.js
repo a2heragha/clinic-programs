@@ -60,6 +60,11 @@ document.addEventListener('keydown', e => {
     t0.dataset.cur = t0.dataset.cur === 'ar' ? 'en' : 'ar'; langBadge(t0); return;
   }
 }, true);
+let SKIP_UNTIL = 0;
+document.addEventListener('beforeinput', e => {
+  if (Date.now() < SKIP_UNTIL && e.inputType === 'insertText' && e.data && e.data.length === 1 && /[\u0600-\u06FF]/.test(e.data)) { e.preventDefault(); }
+}, true);
+document.addEventListener('keypress', e => { if (Date.now() < SKIP_UNTIL && /[\u0600-\u06FF]/.test(e.key || '')) e.preventDefault(); }, true);
 document.addEventListener('keydown', e => {
   const t = e.target;
   let lang = t && t.dataset && t.dataset.lang;
@@ -73,6 +78,9 @@ document.addEventListener('keydown', e => {
   const ch = pair[shift ? 1 : 0];
   if (e.key === ch) return;                 // keyboard already in the right language
   e.preventDefault();
+  // a key that types two letters in the Windows layout (Arabic B = لا) sends a second letter of its own after this one:
+  // it is stopped, or B in an English field gave "b" + "ا"
+  if (e.key && e.key.length > 1 && !/^[A-Z][a-z]/.test(e.key)) SKIP_UNTIL = Date.now() + 120;
   if (!document.execCommand('insertText', false, ch)) {
     const s = t.selectionStart, en = t.selectionEnd;
     t.setRangeText(ch, s, en, 'end');

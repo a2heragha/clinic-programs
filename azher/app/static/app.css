@@ -431,3 +431,6 @@ body.phone .pair{grid-template-columns:1fr}
 body.phone .tour-tip{width:300px}
 body.phone .tour-tip.center{width:90vw}
 body.phone .pn-pop{width:92vw;left:4vw!important}
+
+/* a closed row (حضر / تأجيل / ألغى) being edited: dark text on the light editing background, so the name stays readable */
+.appt tr.ap-closed input:focus,.appt tr.ap-closed select:focus{color:#1d2733!important;text-decoration:none!important;background:#fffbe6}
