@@ -323,8 +323,9 @@ async function renderToday() {
       <button class="small" id="apSave" title="تُحفظ المواعيد تلقائياً، وهذا الزر يؤكد الحفظ">💾 حفظ</button>
       <button class="small primary" id="apCloud" title="رفع المواعيد ونسخة كاملة إلى Google قبل إطفاء الجهاز">☁ مزامنة قبل المغادرة</button>
     </div>
-    <div class="appt-scroll"><table class="grid appt" id="appts">
-      <colgroup><col style="width:34px"><col style="width:108px"><col style="width:92px"><col><col style="width:52px"><col style="width:200px"><col style="width:9%"><col style="width:9%"><col style="width:11%"><col style="width:186px"><col style="width:28px"></colgroup>
+    ${isToday ? '<div id="apNow" class="apnow"></div>' : ''}
+    <div class="appt-scroll" id="apScroll"><table class="grid appt" id="appts">
+      <colgroup><col style="width:34px"><col style="width:108px"><col style="width:92px"><col><col style="width:52px"><col style="width:200px"><col style="width:9%"><col style="width:9%"><col style="width:11%"><col style="width:236px"><col style="width:28px"></colgroup>
       <thead><tr><th>#</th><th>الوقت</th><th>الطبيب</th><th>اسم المريض</th><th>العمر</th><th>الهاتف</th><th>السكن</th><th>نوع العمل</th><th>ملاحظة</th><th>الحالة</th><th></th></tr></thead>
       <tbody></tbody>
     </table></div>
@@ -347,6 +348,7 @@ async function renderToday() {
   tb.appendChild(apptRow(null, date));
   apptResort(tb);
   apptCount();
+  apptFit();
   // the doctor's PC sees what the secretary adds
   // merges in place: new / changed / deleted rows (from the other PC or the phone) appear even while
   // the cursor is in the table; only the row being edited is left untouched
@@ -392,7 +394,7 @@ function apptResort(tb) {
   const old = new Map(cur.filter(t => t._p).map(t => [t._pk, t]));
   const want = [];
   const groups = [];
-  appts.forEach(t => { const g = t._a.doctor || ''; if (!groups.length || groups[groups.length - 1].g !== g) groups.push({ g, rows: [] }); groups[groups.length - 1].rows.push(t); });
+  appts.forEach(t => { const g = t._a.status === 'noshow' ? '\u0000post' : (t._a.doctor || ''); if (!groups.length || groups[groups.length - 1].g !== g) groups.push({ g, rows: [] }); groups[groups.length - 1].rows.push(t); });
   if (!groups.length) groups.push({ g: '', rows: [] });
   // a prayer shows in a doctor's list only when it falls inside his working span (an appointment before its end
   // and one after its start), so a day with several doctors is not filled with prayer rows
@@ -400,7 +402,7 @@ function apptResort(tb) {
   groups.forEach(({ g, rows }) => {
     const times = rows.map(t => t._a.time).filter(Boolean);
     const inSpan = p => single || (times.some(t => t < p.end) && times.some(t => t >= p.time));
-    const ps = PRAYERS.filter(inSpan).map(p => { const k = g + '|' + p.key; const r = old.get(k) || prayerRow(p); r._pk = k; old.delete(k); return r; });
+    const ps = (g === '\u0000post' ? [] : PRAYERS).filter(inSpan).map(p => { const k = g + '|' + p.key; const r = old.get(k) || prayerRow(p); r._pk = k; old.delete(k); return r; });
     let i = 0;
     rows.forEach(t => { const tm = t._a.time || '99:99'; while (i < ps.length && ps[i]._p.time <= tm) want.push(ps[i++]); want.push(t); });
     while (i < ps.length) want.push(ps[i++]);
@@ -411,7 +413,69 @@ function apptResort(tb) {
   if (want.some((t, i) => t !== now[i])) want.forEach(t => tb.insertBefore(t, nr));
   appts.forEach((t, i) => { const c = $('td.num-col', t); if (c) c.textContent = i + 1; });
 }
+// ------------------------------------------------------------ current and next patient (today, one bar per chosen doctor)
+const nowHM = () => { const d = new Date(); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+let NOW_DOCS = null;
+function nowDocs() {
+  if (!NOW_DOCS) { try { NOW_DOCS = JSON.parse(localStorage.getItem('ap_now_docs') || 'null'); } catch (e) { } }
+  if (!Array.isArray(NOW_DOCS)) NOW_DOCS = defDoc() ? [defDoc()] : apptDoctors().slice(0, 1);
+  return NOW_DOCS;
+}
+const apTrs = () => $$('#appts tbody tr').filter(t => t._a && t._a.id);
+function curOf(doc) { return apTrs().filter(t => t._a.doctor === doc && t._a.status === 'arrived' && t._a.inside).sort((x, y) => String(y._a.inside).localeCompare(String(x._a.inside)))[0] || null; }
+// next: the postponed first, then those who came and wait, then those with nothing recorded yet (each by time)
+function nextOf(doc) {
+  const rank = a => a.status === 'noshow' ? 0 : a.status === 'arrived' && !a.inside ? 1 : !a.status ? 2 : 9;
+  return apTrs().filter(t => t._a.doctor === doc && rank(t._a) < 9)
+    .sort((x, y) => (rank(x._a) - rank(y._a)) || String(x._a.time || '99:99').localeCompare(String(y._a.time || '99:99')) || (x._a.id - y._a.id))[0] || null;
+}
+function apptEnter(tr) {
+  const doc = tr._a.doctor || '';
+  apTrs().forEach(t => { if (t !== tr && (t._a.doctor || '') === doc && t._a.status === 'arrived' && t._a.inside) t._set('done', ''); });
+  tr._set('arrived', nowHM());
+}
+function apptFinish(doc) {
+  const c = curOf(doc); if (c) c._set('done', '');
+  const n = nextOf(doc); if (n) n._set('arrived', nowHM());
+}
+function drawNow() {
+  const box = $('#apNow'); if (!box) return;
+  const docs = apptDoctors();
+  const chosen = nowDocs().filter(d => docs.includes(d));
+  const card = (t, kind, doc) => {
+    const a = t && t._a, lab = docStyle(doc) ? docStyle(doc).label : doc;
+    if (!a) return `<div class="nc ${kind} empty"><div class="lab">${kind === 'cur' ? '🟦 المريض الحالي' : '⏭ المريض التالي'} — ${esc(lab)}</div><div class="nm muted">${kind === 'cur' ? 'لا أحد في الداخل الآن' : 'لا يوجد'}</div>${kind === 'cur' && nextOf(doc) ? `<div class="acts"><button class="primary" data-now="enter" data-doc="${esc(doc)}">⏵ أدخل التالي</button></div>` : ''}</div>`;
+    const sub = [a.work, a.age ? 'العمر ' + a.age : '', a.area, a.phone || a.pphone].filter(Boolean).map(esc).join(' · ');
+    const when = kind === 'cur' ? 'دخل ' + t12(a.inside) : (a.status === 'noshow' ? 'مؤجل' : a.status === 'arrived' ? 'حضر وينتظر' : 'موعده ' + (a.time ? t12(a.time) : '—'));
+    return `<div class="nc ${kind}"><div class="lab">${kind === 'cur' ? '🟦 المريض الحالي' : '⏭ المريض التالي'} — ${esc(lab)} · ${when}</div>
+      <div class="nm" dir="auto">${esc(a.name || a.pname || '')}</div><div class="sub">${sub}</div>
+      <div class="acts">${a.patient_id ? `<a class="btn" href="#/p/${a.patient_id}">↗ فتح الملف</a>` : ''}
+      ${kind === 'cur' ? `<button class="primary" data-now="finish" data-doc="${esc(doc)}">✓ انتهى — أدخل التالي</button>` : `<button data-now="enter-id" data-id="${a.id}">⏵ أدخل الآن</button>`}</div></div>`;
+  };
+  box.innerHTML = `<div class="whom">عرض المريض الحالي لـ: ${docs.map(d => `<label><input type="checkbox" data-nd="${esc(d)}" ${chosen.includes(d) ? 'checked' : ''}> ${esc(docStyle(d).label)}</label>`).join('')}</div>` +
+    chosen.map(d => `<div class="now">${card(curOf(d), 'cur', d)}${card(nextOf(d), 'nxt', d)}</div>`).join('');
+  $$('[data-nd]', box).forEach(c => c.addEventListener('change', () => {
+    NOW_DOCS = $$('[data-nd]', box).filter(x => x.checked).map(x => x.dataset.nd);
+    try { localStorage.setItem('ap_now_docs', JSON.stringify(NOW_DOCS)); } catch (e) { }
+    drawNow(); apptFit();
+  }));
+  $$('[data-now]', box).forEach(b => b.addEventListener('click', () => {
+    const k = b.dataset.now;
+    if (k === 'finish') apptFinish(b.dataset.doc);
+    else if (k === 'enter') { const n = nextOf(b.dataset.doc); if (n) apptEnter(n); }
+    else { const t = apTrs().find(x => String(x._a.id) === b.dataset.id); if (t) apptEnter(t); }
+    apptResort($('#appts tbody'));
+  }));
+}
+// the list scrolls inside its own box, so the bars and the column titles stay in view
+function apptFit() {
+  const sc = $('#apScroll'); if (!sc) return;
+  if (innerWidth < 760) { sc.style.maxHeight = ''; return; }
+  sc.style.maxHeight = Math.max(240, innerHeight - sc.getBoundingClientRect().top - 12) + 'px';
+}
+addEventListener('resize', () => apptFit());
 function apptCount() {
+  drawNow();
   const trs = $$('#appts tbody tr').filter(t => t._a && t._a.id);
   const c = st => trs.filter(t => t._a.status === st).length;
   $('#apCount').innerHTML = `<span>المجموع <b>${trs.length - c('cancelled')}</b></span><span>حضر <b>${c('arrived') + c('done')}</b></span><span>تأجيل <b>${c('noshow')}</b></span><span>ألغى <b>${c('cancelled')}</b></span>` +
@@ -439,7 +503,8 @@ const defDoc = () => { const d = (LISTS.profile || {}).default_doctor || ''; ret
 // appointments: by doctor (in the doctors' order; no doctor last), then by time
 function apptCmp(x, y) {
   const i = d => d ? (DOC_ORDER.includes(d) ? DOC_ORDER.indexOf(d) : 900) : 999;
-  return (i(x.doctor) - i(y.doctor)) || String(x.doctor || '').localeCompare(String(y.doctor || ''))
+  const pp = a => a.status === 'noshow' ? 0 : 1;          // the postponed first, before every doctor
+  return (pp(x) - pp(y)) || (i(x.doctor) - i(y.doctor)) || String(x.doctor || '').localeCompare(String(y.doctor || ''))
     || (x.time || '99:99').localeCompare(y.time || '99:99') || ((x.id || 0) - (y.id || 0));
 }
 // phone → call / WhatsApp (Iraqi 07xx… becomes 9647xx… for WhatsApp)
@@ -500,7 +565,7 @@ function apptRow(a, date, n) {
   tr._a = a;
   const paint = () => {
     const ds = docStyle(a.doctor), st = stOf(a.status), pr = prayerAt(a.time);
-    tr.className = (isNew && !a.id ? 'newrow ' : '') + (st ? 'ap-' + st + ' ap-closed' : '') + (ds ? ' has-doc' : '') + (pr ? ' in-prayer' : '');
+    tr.className = (isNew && !a.id ? 'newrow ' : '') + (st ? 'ap-' + st + ' ap-closed' : '') + (ds ? ' has-doc' : '') + (pr ? ' in-prayer' : '') + (a.inside && a.status === 'arrived' ? ' ap-inside' : '');
     tr.title = pr ? 'ضمن وقت ' + pr.label + ' (' + t12(pr.time) + ' – ' + t12(pr.end) + ')' : '';
     tr.style.setProperty('--docbg', ds ? ds.bg : '');
     tr.style.setProperty('--docfg', ds ? ds.fg : '');
@@ -516,7 +581,7 @@ function apptRow(a, date, n) {
     <td><input data-a="area" data-lang="ar" data-combo="area" dir="auto" value="${esc(a.area || '')}"></td>
     <td><input data-a="work" data-lang="en+" dir="auto" title="English — Alt+Shift للعربي" value="${esc(a.work || '')}"></td>
     <td><input data-a="note" data-lang="ar" dir="auto" value="${esc(a.note || '')}"></td>
-    <td class="ap-stc"><div class="ap-st">${APPT_ST.map(([k, ar]) => `<button tabindex="-1" data-st="${k}" class="${stOf(a.status) === k ? 'on' : ''}">${ar}</button>`).join('')}</div></td>
+    <td class="ap-stc"><div class="ap-st"><button tabindex="-1" data-in class="in-btn" title="أدخل هذا المريض الآن (يصبح المريض الحالي لطبيبه)">⏵ أدخل</button>${APPT_ST.map(([k, ar]) => `<button tabindex="-1" data-st="${k}" class="${stOf(a.status) === k ? 'on' : ''}">${ar}</button>`).join('')}</div></td>
     <td><button class="del" tabindex="-1" title="حذف">✕</button></td>`;
   const link = $('.ap-link', tr);
   const drawLink = () => {
@@ -604,13 +669,18 @@ function apptRow(a, date, n) {
     else if (e.key === 'Escape') close();
   });
   ni.addEventListener('blur', () => setTimeout(close, 150));
-  $$('[data-st]', tr).forEach(b => b.addEventListener('click', () => {
-    a.status = stOf(a.status) === b.dataset.st ? '' : b.dataset.st;
-    $$('[data-st]', tr).forEach(x => x.classList.toggle('on', x.dataset.st === a.status));
+  // status (and "inside" = gone in to the doctor now): one place, used by the buttons and the current / next bars
+  tr._set = (st, inside) => {
+    a.status = st;
+    if (inside !== undefined) a.inside = inside;
+    else if (st !== 'arrived') a.inside = '';
+    $$('[data-st]', tr).forEach(x => x.classList.toggle('on', x.dataset.st === stOf(a.status)));
     paint();
-    if (a.id) save({ status: a.status });
+    if (a.id) save({ status: a.status, inside: a.inside || '' });
     apptCount();
-  }));
+  };
+  $$('[data-st]', tr).forEach(b => b.addEventListener('click', () => tr._set(stOf(a.status) === b.dataset.st ? '' : b.dataset.st)));
+  $('[data-in]', tr).addEventListener('click', () => { if (a.id) apptEnter(tr); });
   $('.ph-btn', tr).addEventListener('click', e => phoneMenu($('[data-a=phone]', tr).value, e.currentTarget));
   $('.del', tr).addEventListener('click', () => {
     if (!a.id) { $$('input', tr).forEach(i => i.value = ''); return; }

@@ -383,9 +383,9 @@ def lists(conn):
 
 
 def appt_sort_key(order):
-    """appointments: by doctor (in the doctors' order; no doctor last), then by time"""
+    """appointments: the postponed first (before every doctor), then by doctor (in the doctors' order; no doctor last), then by time"""
     idx = {c: i for i, c in enumerate(order)}
-    return lambda a: (idx.get(a.get('doctor') or '', 900 if a.get('doctor') else 999), a.get('doctor') or '',
+    return lambda a: (0 if a.get('status') == 'noshow' else 1, idx.get(a.get('doctor') or '', 900 if a.get('doctor') else 999), a.get('doctor') or '',
                       a.get('time') or '99:99', a.get('id') or 0)
 
 
@@ -402,7 +402,7 @@ def debts(conn):
     return out
 
 
-APPT_FIELDS = ['date', 'time', 'doctor', 'patient_id', 'name', 'age', 'phone', 'area', 'work', 'note', 'status']
+APPT_FIELDS = ['date', 'time', 'doctor', 'patient_id', 'name', 'age', 'phone', 'area', 'work', 'note', 'status', 'inside']   # inside: HH:MM he went in to the doctor
 
 
 def appts(conn, date):

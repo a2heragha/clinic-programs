@@ -49,7 +49,7 @@ def init_schema(conn):
         conn.execute('ALTER TABLE patients ADD COLUMN xray INTEGER DEFAULT 0')
     acols = [r[1] for r in conn.execute('PRAGMA table_info(appointments)')]
     for c, t in (('phone', 'TEXT'), ('age', 'TEXT'), ('area', 'TEXT'), ('uid', 'TEXT'), ('updated_at', 'INTEGER'),
-                 ('synced_at', 'INTEGER'), ('deleted', 'INTEGER DEFAULT 0'), ('doctor', 'TEXT')):
+                 ('synced_at', 'INTEGER'), ('deleted', 'INTEGER DEFAULT 0'), ('doctor', 'TEXT'), ('inside', 'TEXT')):
         if c not in acols:
             conn.execute('ALTER TABLE appointments ADD COLUMN %s %s' % (c, t))
     import uuid, time
