@@ -1959,9 +1959,10 @@ async function drawPcSettings() {
     } catch (e) { toast(e.message, true); }
   });
 }
-async function closeProgram() {
+async function closeProgram(sw) {
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
-  if (!confirm('رفع آخر البيانات إلى الإنترنت ثم إغلاق البرنامج؟\nبعدها يمكن فتحه على الجهاز الآخر.')) return;
+  sw = sw === true;
+  if (!confirm(sw ? 'رفع آخر البيانات إلى الإنترنت ثم العودة إلى شاشة الرقم السري؟' : 'رفع آخر البيانات إلى الإنترنت ثم إغلاق البرنامج؟\nبعدها يمكن فتحه على الجهاز الآخر.')) return;
   whenSaved(async () => {
     const ov = document.createElement('div'); ov.className = 'closing'; ov.textContent = '⏳ جارٍ رفع آخر البيانات إلى الإنترنت…'; document.body.appendChild(ov);
     try { await api('POST', '/api/shutdown'); } catch (e) { }
@@ -1971,11 +1972,14 @@ async function closeProgram() {
       try { await fetch('/api/pc', { cache: 'no-store' }); } catch (e) { break; }
     }
     ov.innerHTML = '✓ رُفعت البيانات وأُغلق البرنامج.<br>يمكنك فتحه الآن على الجهاز الآخر.';
+    if (sw) { ov.textContent = '✓ رُفعت البيانات — جارٍ فتح شاشة الرقم السري…'; setTimeout(() => window.ClinicApp.switchUser(), 800); return; }
     if (IS_APP && window.ClinicApp.closeApp) setTimeout(() => window.ClinicApp.closeApp(), 1200);
     else setTimeout(() => { try { window.close(); } catch (e) { } }, 1500);
   });
 }
-$('#closeBtn').addEventListener('click', closeProgram);
+$('#closeBtn').addEventListener('click', () => closeProgram(false));
+// the phone app: back to the PIN screen (the secretary's appointments)
+if (IS_APP && window.ClinicApp.switchUser) { $('#userBtn').classList.remove('hidden'); $('#userBtn').addEventListener('click', () => closeProgram(true)); }
 setInterval(pcPoll, 15000);
 
 /* ------------------------------------------------------------ help: guided tour with pointers */
