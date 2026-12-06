@@ -12,7 +12,7 @@
   {token, action:'config',   doctors:[[code,label,bg,fg],...]} -> {ok}   (doctor colours/order for the phone page)
   + the hand-over actions used by handoff.py (lease / claim / beat / release / db_push / db_pull)
 """
-import json, time, uuid, base64, hashlib, os, tempfile, threading, datetime, sqlite3, urllib.request, urllib.error
+import json, time, uuid, base64, hashlib, os, tempfile, threading, datetime, sqlite3, http.client, urllib.parse, urllib.request, urllib.error
 
 from common import norm_phone, doc_styles, prayers_for, prayer_cfg
 
@@ -58,8 +58,65 @@ def age_of(dob):
     return str(datetime.date.today().year - y)
 
 
+def is_supabase(url):
+    return '/rest/v1/rpc/' in (url or '')
+
+
+PART = 1000000           # characters of base64 per request for the database copy (Supabase)
+RETRY = ('ping', 'lease', 'pull', 'db_pull', 'backups', 'backup_get')
+
+
+def _post_json(url, body, timeout, headers):
+    req = urllib.request.Request(url, data=json.dumps(body, ensure_ascii=False).encode('utf-8'), headers=headers, method='POST')
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.read().decode('utf-8')
+    except urllib.error.HTTPError as e:      # PostgREST tells why in the body
+        try:
+            msg = json.loads(e.read().decode('utf-8')).get('message')
+        except Exception:
+            msg = None
+        raise RuntimeError('Supabase %s: %s' % (e.code, msg or e.reason))
+
+
+def _supa(url, payload, timeout):
+    """one request to the api() function in Supabase; network errors are retried for read-only actions"""
+    key = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).get('apikey', [''])[0]
+    headers = {'Content-Type': 'application/json', 'apikey': key, 'Authorization': 'Bearer ' + key}
+    tries = 4 if payload.get('action') in RETRY else 1
+    for i in range(tries):
+        try:
+            body = _post_json(url, {'req': payload}, timeout, headers)
+            break
+        except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
+            if isinstance(e, urllib.error.HTTPError) or i == tries - 1:
+                raise
+            time.sleep(2 + 3 * i)
+    res = json.loads(body)
+    if not isinstance(res, dict) or not res.get('ok'):
+        raise RuntimeError((res or {}).get('error') if isinstance(res, dict) else 'رد غير متوقع من Supabase')
+    return res
+
+
 def call(url, token, action, timeout=40, **payload):
     payload.update({'token': token, 'action': action})
+    if is_supabase(url):
+        if action == 'db_push':          # the database copy goes in parts; the last part publishes it
+            data = payload.pop('data') or ''
+            parts = max(1, -(-len(data) // PART))
+            for i in range(parts):
+                res = _supa(url, dict(payload, data=data[i * PART:(i + 1) * PART], part=i, parts=parts), timeout)
+            return res
+        if action == 'db_pull':
+            res = _supa(url, dict(payload, part=0), timeout)
+            if not res.get('data') or int(res.get('parts') or 1) <= 1:
+                return res
+            chunks = [res['data']]
+            for i in range(1, int(res['parts'])):
+                chunks.append(_supa(url, dict(payload, part=i, seq=res['seq']), timeout)['data'])
+            res['data'] = ''.join(chunks)
+            return res
+        return _supa(url, payload, timeout)
     data = json.dumps(payload, ensure_ascii=False).encode('utf-8')
     req = urllib.request.Request(url, data=data, headers={'Content-Type': 'text/plain;charset=utf-8'}, method='POST')
     with urllib.request.urlopen(req, timeout=timeout) as r:   # Apps Script answers with a redirect; urllib follows it
@@ -202,13 +259,17 @@ def upload_backup(db_path, url, token):
         dst.close()
         src.close()
         with open(tmp, 'rb') as f:
-            data = base64.b64encode(f.read()).decode('ascii')
+            raw = f.read()
+        if is_supabase(url):             # Supabase keeps the copies compressed (free plan: 500 MB)
+            import gzip
+            raw = gzip.compress(raw, 6)
+        data = base64.b64encode(raw).decode('ascii')
     finally:
         try:
             os.remove(tmp)
         except OSError:
             pass
-    name = 'clinic_%s.db' % datetime.datetime.now().strftime('%Y-%m-%d_%H%M')
+    name = 'clinic_%s.db' % datetime.datetime.now().strftime('%Y-%m-%d_%H%M') + ('.gz' if is_supabase(url) else '')
     call(url, token, 'backup', timeout=300, name=name, data=data)
     return name
 

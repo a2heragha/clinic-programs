@@ -1173,7 +1173,7 @@ def serve(open_browser=True):
         print(' From other computers: http://%s:%d' % (ip, port))
     print(' Database: %s' % DB_PATH)
     if handoff.STATE['enabled']:
-        print(' Hand-over with the phone: ON (Google Drive)')
+        print(' Hand-over with the phone: ON (%s)' % ('Supabase' if cloudsync.is_supabase((handoff.CTX.get('link') or ('',))[0]) else 'Google Drive'))
     print('=' * 60)
     if open_browser and '--no-browser' not in sys.argv:
         try:

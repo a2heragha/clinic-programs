@@ -321,7 +321,7 @@ async function renderToday() {
       <span class="muted">${new Date(date + 'T00:00').toLocaleDateString('ar-IQ', { weekday: 'long' })}</span>
       <div class="totals" id="apCount"></div>
       <button class="small" id="apSave" title="تُحفظ المواعيد تلقائياً، وهذا الزر يؤكد الحفظ">💾 حفظ</button>
-      <button class="small primary" id="apCloud" title="رفع المواعيد ونسخة كاملة إلى Google قبل إطفاء الجهاز">☁ مزامنة قبل المغادرة</button>
+      <button class="small primary" id="apCloud" title="رفع المواعيد ونسخة كاملة إلى الإنترنت قبل إطفاء الجهاز">☁ مزامنة قبل المغادرة</button>
     </div>
     ${isToday ? '<div id="apNow" class="apnow"></div>' : ''}
     <div class="appt-scroll" id="apScroll"><table class="grid appt" id="appts">
@@ -1324,7 +1324,7 @@ async function renderSettings() {
         <p class="muted small" style="margin:0 0 6px">اختره مرة واحدة: بعدها زر النسخ 📋 في ملف المريض ينسخ الاسم والعمر ويفتح برنامج الأشعة (أو يعرضه إن كان مفتوحاً).</p>
         <div class="row"><input id="xrPath" dir="ltr" value="${esc((LISTS.profile || {}).xray_path || '')}" placeholder="C:\\Program Files\\…\\xray.exe" style="flex:1">
           <button class="small primary" id="xrBrowse">📂 استعراض…</button><button class="small" id="xrTest">تجربة</button><button class="small danger" id="xrClear">✕</button></div></div>
-      <div class="card ar" dir="rtl" id="cloudSet"><h3>المزامنة السحابية (Google)</h3><div id="cloudBody" class="muted">…</div></div>
+      <div class="card ar" dir="rtl" id="cloudSet"><h3>المزامنة السحابية</h3><div id="cloudBody" class="muted">…</div></div>
       <div class="card ar" dir="rtl" id="rxSet"><h3>الوصفة — أسماء الأطباء وعنوان العيادة</h3><div id="rxSetBody" class="muted">…</div></div>
     </div>`;
   drawCloudSettings();
@@ -1902,13 +1902,13 @@ async function drawCloudSettings() {
   await cloudPoll();
   const c = CLOUD || {};
   $('#cloudBody').innerHTML = `
-    <label class="small" style="display:block">رابط السكربت (Web app URL — نشر المزامنة)<input id="cUrl" dir="ltr" value="${esc(c.url || '')}" style="width:100%" placeholder="https://script.google.com/macros/s/…/exec"></label>
+    <label class="small" style="display:block">رابط المزامنة (Supabase أو سكربت Google)<input id="cUrl" dir="ltr" value="${esc(c.url || '')}" style="width:100%" placeholder="https://….supabase.co/rest/v1/rpc/api?apikey=…"></label>
     <label class="small" style="display:block;margin-top:6px">رمز المزامنة<input id="cTok" dir="ltr" type="password" placeholder="${c.has_token ? '•••••••• (محفوظ — اكتب رمزاً جديداً لتغييره)' : 'الصق الرمز من سجل setup'}" style="width:100%"></label>
     <div class="row" style="margin-top:8px"><button class="small primary" id="cSave">حفظ</button><button class="small" id="cNow">مزامنة الآن</button><button class="small" id="cBk">مزامنة + نسخة كاملة</button></div>
     <div class="small" style="margin-top:8px;line-height:1.8">
       الحالة: <b>${!c.url || !c.has_token ? 'غير مفعّلة' : c.error ? '<span style="color:var(--warn)">' + esc(c.error) + '</span>' : 'تعمل ✓'}</b><br>
       آخر مزامنة ناجحة: ${esc(c.last_ok || '—')} · بانتظار الرفع: ${c.pending || 0}<br>
-      آخر نسخة كاملة على Drive: ${esc(c.backup_last || '—')}</div>`;
+      آخر نسخة كاملة على الإنترنت: ${esc(c.backup_last || '—')}</div>`;
   $('#cSave').addEventListener('click', async () => {
     const b = { url: $('#cUrl').value.trim() };
     if ($('#cTok').value.trim()) b.token = $('#cTok').value.trim();
@@ -1947,7 +1947,7 @@ async function drawPcSettings() {
   }
   el.innerHTML = `<b>التناوب بين الحاسبة والهاتف:</b> مفعّل ✓ — هذا الجهاز: <b dir="auto">${esc(PC.me || '')}</b> ${PC.phone ? '(الهاتف)' : '(الحاسبة)'}
     · نسخة Drive رقم <b>${PC.seq || 0}</b>${PC.last_push ? ' · آخر رفع ' + esc(PC.last_push) : ''}${PC.error ? ` · <span style="color:var(--warn)">${esc(PC.error)}</span>` : ''}<br>
-    <span class="muted">يرفع البرنامج قاعدة البيانات إلى Google Drive كل دقيقتين وعند الإغلاق. عند فتحه على الجهاز الآخر يستلم أحدث نسخة ويصبح هذا الجهاز للقراءة فقط.</span>
+    <span class="muted">يرفع البرنامج قاعدة البيانات إلى الإنترنت كل دقيقتين وعند الإغلاق. عند فتحه على الجهاز الآخر يستلم أحدث نسخة ويصبح هذا الجهاز للقراءة فقط.</span>
     ${PC.phone ? '' : '<div style="margin-top:4px"><button class="small" id="phLink">📱 ربط تطبيق الهاتف — عرض الرابط والرمز</button> <span id="phLinkBox"></span></div>'}`;
   const b = $('#phLink');
   if (b) b.addEventListener('click', async () => {
@@ -1961,9 +1961,9 @@ async function drawPcSettings() {
 }
 async function closeProgram() {
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
-  if (!confirm('رفع آخر البيانات إلى Google Drive ثم إغلاق البرنامج؟\nبعدها يمكن فتحه على الجهاز الآخر.')) return;
+  if (!confirm('رفع آخر البيانات إلى الإنترنت ثم إغلاق البرنامج؟\nبعدها يمكن فتحه على الجهاز الآخر.')) return;
   whenSaved(async () => {
-    const ov = document.createElement('div'); ov.className = 'closing'; ov.textContent = '⏳ جارٍ رفع آخر البيانات إلى Google Drive…'; document.body.appendChild(ov);
+    const ov = document.createElement('div'); ov.className = 'closing'; ov.textContent = '⏳ جارٍ رفع آخر البيانات إلى الإنترنت…'; document.body.appendChild(ov);
     try { await api('POST', '/api/shutdown'); } catch (e) { }
     // wait until the server has stopped answering (= the last copy is on Drive)
     for (let i = 0; i < 120; i++) {
@@ -1990,9 +1990,9 @@ const TOURS = {
     ['[data-go="#/report"]', 'Report — الوارد', 'المبالغ المستلمة عن الأعمال المنجزة، لكل طبيب على حدة. اختر الأطباء بالمربعات.'],
     ['[data-go="#/review"]', 'Duplicates — التكرار', 'مراجعة المرضى المحتمل تكرارهم: دمج أو شخصان مختلفان.'],
     ['[data-go="#/settings"]', 'Settings — الإعدادات', 'الأطباء، أنواع العمل، المناطق، والنسخ الاحتياطي.'],
-    ['#pcBadge', 'الحاسبة أو الهاتف', 'يبيّن الجهاز الذي يعمل عليه البرنامج الآن. البيانات تنتقل بين الحاسبة والهاتف عبر Google Drive.'],
-    ['#closeBtn', 'إغلاق', 'يرفع آخر البيانات إلى Google Drive ثم يغلق البرنامج، فيفتح على الجهاز الآخر بأحدث نسخة.'],
-    ['#cloud', 'المزامنة السحابية', 'أخضر: المواعيد متزامنة مع Google. أصفر مع رقم: مواعيد بانتظار الرفع. أحمر: لا يوجد إنترنت أو خطأ — العمل يستمر عادياً وتكمل المزامنة وحدها.'],
+    ['#pcBadge', 'الحاسبة أو الهاتف', 'يبيّن الجهاز الذي يعمل عليه البرنامج الآن. البيانات تنتقل بين الحاسبة والهاتف عبر الإنترنت.'],
+    ['#closeBtn', 'إغلاق', 'يرفع آخر البيانات إلى الإنترنت ثم يغلق البرنامج، فيفتح على الجهاز الآخر بأحدث نسخة.'],
+    ['#cloud', 'المزامنة السحابية', 'أخضر: المواعيد متزامنة على الإنترنت. أصفر مع رقم: مواعيد بانتظار الرفع. أحمر: لا يوجد إنترنت أو خطأ — العمل يستمر عادياً وتكمل المزامنة وحدها.'],
     ['#net', 'مؤشر الحفظ', 'أخضر: محفوظ. أصفر: جارٍ الحفظ. أحمر: انقطعت الشبكة — لا تغلق الصفحة، يعيد المحاولة تلقائياً.'],
   ],
   patient: [
@@ -2025,7 +2025,7 @@ const TOURS = {
     ['#appts thead th:nth-child(8)', 'نوع العمل والملاحظة', 'نوع العمل بالإنكليزي (Alt+Shift للعربي)، والملاحظة بالعربي.'],
     ['#appts thead th:nth-child(10)', 'الحالة', 'حضر، تأجيل، ألغى. نقرة ثانية تلغي الاختيار.'],
     ['#apCount', 'العدّاد', 'عدد المواعيد والحاضرين والملغاة.'],
-    ['#apCloud', 'المزامنة قبل المغادرة', 'يرفع آخر المواعيد ونسخة كاملة من البيانات إلى Google.'],
+    ['#apCloud', 'المزامنة قبل المغادرة', 'يرفع آخر المواعيد ونسخة كاملة من البيانات إلى الإنترنت.'],
     ['#apSave', 'الحفظ', 'المواعيد تُحفظ تلقائياً عند كل تغيير، وهذا الزر للتأكيد فقط.'],
   ],
   labs: [['#lFrom', 'الفترة', 'من … إلى، والافتراضي الشهر الحالي.'], ['#labs tr.newrow', 'سطر جديد', 'اكتب اسم المريض واختره من القائمة (يُملأ طبيبه تلقائياً)، ثم الأسنان ونوع العمل والمختبر والمبلغ. المسدد فارغ = مسدد بالكامل.'], ['.owed', 'ديون المختبرات', 'ما بقي لكل مختبر من كل الفترات.']],
@@ -2034,7 +2034,7 @@ const TOURS = {
   debts: [['table.list', 'الديون', 'كل مريض عليه مبلغ، اضغط الاسم لفتح ملفه.']],
   report: [['#rf', 'الفترة', 'اختر من وإلى، فيظهر الوارد لكل طبيب.']],
   review: [['.pair', 'المقارنة', 'السجلان جنباً إلى جنب مع أعمالهما.'], ['.actions', 'القرار', 'دمج (يبقي الأكبر ويضيف إليه)، أو شخصان مختلفان، أو تخطٍّ لاحقاً.']],
-  settings: [['.settings', 'القوائم', 'تعديل اسم يغيّره في كل السجلات، وكتابة اسم موجود تدمج الاثنين. "مفعّل" يخفي الاسم من القائمة دون حذف تاريخه.'], ['#bkNow', 'النسخ الاحتياطي', 'نسخة فورية، إضافة للنسخ التلقائي كل 6 ساعات.'], ['#pcSet', 'التناوب', 'حالة انتقال البرنامج بين الحاسبة والهاتف عبر Google Drive.']],
+  settings: [['.settings', 'القوائم', 'تعديل اسم يغيّره في كل السجلات، وكتابة اسم موجود تدمج الاثنين. "مفعّل" يخفي الاسم من القائمة دون حذف تاريخه.'], ['#bkNow', 'النسخ الاحتياطي', 'نسخة فورية، إضافة للنسخ التلقائي كل 6 ساعات.'], ['#pcSet', 'التناوب', 'حالة انتقال البرنامج بين الحاسبة والهاتف عبر الإنترنت.']],
 };
 function pageKey() {
   const h = location.hash || '#/';
@@ -2120,7 +2120,7 @@ function showWelcome() {
     [null, 'أهلاً بك في ' + ((LISTS.profile || {}).app_title || 'عيادة أزهر وعلي') + ' 🦷', 'جولة سريعة لأهم أجزاء البرنامج. يمكنك إعادتها في أي وقت من زر <b>؟</b> أعلى الشاشة.', noMore],
     ['#q', 'خانة البحث', 'من هنا تصل إلى أي مريض: اكتب جزءاً من اسمه أو رقم هاتفه، ثم اختر من القائمة.'],
     ['[data-go="#/today"]', 'مواعيد اليوم', 'جدول المرضى المحجوزين لليوم أو لأي تاريخ آخر، مع الوقت ونوع العمل وحالة الحضور.'],
-    ['#closeBtn', 'إغلاق', 'عند الانتهاء اضغطه: يرفع آخر البيانات إلى Google Drive، فتفتح على الجهاز الآخر (الحاسبة أو الهاتف) بأحدث نسخة.'],
+    ['#closeBtn', 'إغلاق', 'عند الانتهاء اضغطه: يرفع آخر البيانات إلى الإنترنت، فتفتح على الجهاز الآخر (الحاسبة أو الهاتف) بأحدث نسخة.'],
     ['#helpBtn', 'المساعدة', 'في أي صفحة اضغط <b>؟</b> فتظهر شروحات تشير إلى كل جزء فيها.'],
   ]);
   document.addEventListener('change', e => {

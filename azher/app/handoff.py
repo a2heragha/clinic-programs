@@ -108,7 +108,7 @@ def count_patients(path):
         return 0
 
 
-NO_DATA = ('لا توجد بيانات المرضى على Google Drive بعد.\n\n'
+NO_DATA = ('لا توجد بيانات المرضى على الإنترنت بعد.\n\n'
            'شغّل البرنامج المحدَّث على حاسبة العيادة أولاً (بعد نشر Code.gs الجديد) حتى يرفع قاعدة البيانات، '
            'ثم افتح البرنامج هنا من جديد.')
 OLD_SCRIPT = ('سكربت Google «مزامنة العيادة» قديم ولا يدعم نقل البيانات بين الحاسبة والهاتف.\n\n'
@@ -184,7 +184,7 @@ def pull_db(L):
         raise RuntimeError('downloaded database is damaged (%s)' % ok)
     if not count_patients(part) and count_patients(db_path):
         os.remove(part)                         # an empty copy on Drive: keep this device's data and upload it instead
-        print(' The copy on Google Drive is empty - keeping the data of this device.')
+        print(' The online copy is empty - keeping the data of this device.')
         CTX['force_push'] = True
         return False
     if os.path.exists(db_path):                 # keep this device's old copy, just in case
@@ -264,7 +264,7 @@ def startup(cfg, db_path, write_lock):
         STATE['why'] = 'no_link'
         return
     STATE['enabled'] = True
-    print(' Checking for newer data on Google Drive ...')
+    print(' Checking for newer data online ...')
     try:
         L = _call('lease')
         if alive_other(L):
