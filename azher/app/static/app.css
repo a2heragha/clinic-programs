@@ -448,6 +448,11 @@ body.phone .pn-pop{width:92vw;left:4vw!important}
 .apnow .nm.muted{font-size:18px;color:#7b8794;font-weight:600}
 .apnow .sub{font-size:15px;color:#3d4b5c}
 .apnow .acts{display:flex;gap:6px;margin-top:3px}
+.apnow .nc.full{flex-direction:row;align-items:center;gap:14px}
+.apnow .nc.full .nm{flex:1;min-width:0;font-size:clamp(30px,3.3vw,52px);line-height:1.15;overflow-wrap:anywhere}
+.apnow .nc.full .side{flex:0 0 auto;max-width:46%;display:flex;flex-direction:column;gap:3px;border-inline-start:1px solid #cbd5e1;padding-inline-start:12px}
+.apnow .nc.full .sub{font-size:14px}
+.apnow .acts{flex-wrap:wrap}
 .apnow .acts button,.apnow .acts .btn{font-size:13px;padding:3px 10px}
 .apnow .acts .btn{border:1px solid #c9d2db;border-radius:6px;text-decoration:none;color:var(--accent);background:#fff}
 #apScroll{overflow:auto}
@@ -456,7 +461,7 @@ body.phone .pn-pop{width:92vw;left:4vw!important}
 .appt tr.ap-inside td{box-shadow:inset 0 2px 0 #2563c9,inset 0 -2px 0 #2563c9}
 .appt tr.ap-inside .in-btn{background:#2563c9!important;color:#fff!important}
 .appt tr.ap-noshow td:first-child{box-shadow:inset -5px 0 0 #d97706}
-@media (max-width:760px){.apnow .now{grid-template-columns:1fr}.apnow .nm{font-size:22px}}
+@media (max-width:760px){.apnow .now{grid-template-columns:1fr}.apnow .nm,.apnow .nc.full .nm{font-size:26px}}
 #updBox{position:fixed;inset:0;z-index:9999;background:rgba(15,23,42,.55);display:flex;align-items:center;justify-content:center}
 #updBox .upd-in{background:#fff;border-radius:14px;padding:22px 34px;text-align:center;font-size:20px;font-weight:700;color:#13243a;min-width:260px;direction:rtl;box-shadow:0 10px 40px rgba(0,0,0,.3)}
 #updBox .upd-in b{display:block;font-size:56px;color:#2563c9;margin:6px 0}

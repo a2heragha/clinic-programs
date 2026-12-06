@@ -447,10 +447,10 @@ function drawNow() {
     if (!a) return `<div class="nc ${kind} empty"><div class="lab">${kind === 'cur' ? '🟦 المريض الحالي' : '⏭ المريض التالي'} — ${esc(lab)}</div><div class="nm muted">${kind === 'cur' ? 'لا أحد في الداخل الآن' : 'لا يوجد'}</div>${kind === 'cur' && nextOf(doc) ? `<div class="acts"><button class="primary" data-now="enter" data-doc="${esc(doc)}">⏵ أدخل التالي</button></div>` : ''}</div>`;
     const sub = [a.work, a.age ? 'العمر ' + a.age : '', a.area, a.phone || a.pphone].filter(Boolean).map(esc).join(' · ');
     const when = kind === 'cur' ? 'دخل ' + t12(a.inside) : (a.status === 'noshow' ? 'مؤجل' : a.status === 'arrived' ? 'حضر وينتظر' : 'موعده ' + (a.time ? t12(a.time) : '—'));
-    return `<div class="nc ${kind}"><div class="lab">${kind === 'cur' ? '🟦 المريض الحالي' : '⏭ المريض التالي'} — ${esc(lab)} · ${when}</div>
-      <div class="nm" dir="auto">${esc(a.name || a.pname || '')}</div><div class="sub">${sub}</div>
+    return `<div class="nc ${kind} full"><div class="nm" dir="auto">${esc(a.name || a.pname || '')}</div>
+      <div class="side"><div class="lab">${kind === 'cur' ? '🟦 المريض الحالي' : '⏭ المريض التالي'} — ${esc(lab)}</div><div class="lab">${when}</div><div class="sub">${sub}</div>
       <div class="acts">${a.patient_id ? `<a class="btn" href="#/p/${a.patient_id}">↗ فتح الملف</a>` : ''}
-      ${kind === 'cur' ? `<button class="primary" data-now="finish" data-doc="${esc(doc)}">✓ انتهى — أدخل التالي</button>` : `<button data-now="enter-id" data-id="${a.id}">⏵ أدخل الآن</button>`}</div></div>`;
+      ${kind === 'cur' ? `<button class="primary" data-now="finish" data-doc="${esc(doc)}">✓ انتهى — أدخل التالي</button>` : `<button data-now="enter-id" data-id="${a.id}">⏵ أدخل الآن</button>`}</div></div></div>`;
   };
   box.innerHTML = `<div class="whom">عرض المريض الحالي لـ: ${docs.map(d => `<label><input type="checkbox" data-nd="${esc(d)}" ${chosen.includes(d) ? 'checked' : ''}> ${esc(docStyle(d).label)}</label>`).join('')}</div>` +
     chosen.map(d => `<div class="now">${card(curOf(d), 'cur', d)}${card(nextOf(d), 'nxt', d)}</div>`).join('');
