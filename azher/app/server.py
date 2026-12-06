@@ -1186,6 +1186,8 @@ def serve(open_browser=True):
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
+    if RESTART['busy']:
+        finish_restart()
 
 
 RESTART = {'busy': False, 'hook': None}     # hook: the phone app restarts the program its own way
@@ -1199,7 +1201,16 @@ def restart_updated():
     time.sleep(0.5)
     try:
         if SERVER.get('srv'):
-            SERVER['srv'].shutdown()
+            SERVER['srv'].shutdown()          # serve_forever() returns in the main thread, which calls finish_restart()
+            return
+    except Exception:
+        pass
+    finish_restart()
+
+
+def finish_restart():
+    try:
+        if SERVER.get('srv'):
             SERVER['srv'].server_close()
     except Exception:
         pass
