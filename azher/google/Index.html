@@ -77,6 +77,15 @@ button.tel{background:transparent;font-family:inherit}
 .prm{font-size:14px;margin-inline-start:4px}
 .card.in-prayer .tm{color:#0f6e74}
 .card.closed.in-prayer .tm{color:#9fe3e8}
+.pin{position:fixed;inset:0;z-index:30;background:var(--accent);display:flex;align-items:center;justify-content:center}
+.pbox{background:#fff;border-radius:16px;padding:18px;width:min(92vw,340px);text-align:center}
+.pbox h2{margin:0 0 4px;font-size:20px}.pbox p{margin:0 0 10px;color:var(--muted)}
+.pbox input{width:100%;font-size:26px;text-align:center;letter-spacing:6px;border:1px solid #c9d2db;border-radius:10px;padding:8px;direction:ltr}
+.pkeys{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px;direction:ltr}
+.pkeys button{font-size:22px;padding:12px 0;border:0;border-radius:10px;background:#eef1f4}
+.pkeys button[data-k="✓"]{background:var(--accent);color:#fff}
+.pmsg{min-height:22px;margin-top:8px;color:var(--warn);font-size:15px}
+.out{background:rgba(255,255,255,.18);border:0;color:#fff;border-radius:8px;padding:2px 10px;font-size:12px}
 </style>
 </head>
 <body>
@@ -136,7 +145,53 @@ function phoneSheet(phone) {
   const close = () => sh.remove();
   sh.addEventListener('click', e => { if (e.target === sh || e.target.closest('.cancel') || e.target.closest('.pact')) setTimeout(close, 300); });
 }
-const gs = (fn, ...args) => new Promise((res, rej) => google.script.run.withSuccessHandler(res).withFailureHandler(e => rej(new Error(e && e.message || e)))[fn](...args));
+// the same page runs on Google (google.script.run) and in the phone app (window.AZ: Supabase + PIN)
+const AZ = window.AZ || null;
+const SB = (() => { try { return AZ ? JSON.parse(AZ.conf()) : null; } catch (e) { return null; } })();
+const ls = { get: k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }, set: (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch (e) { } } };
+let PIN = ls.get('az_pin');
+async function sb(action, p) {
+  let r;
+  try {
+    r = await fetch(SB.url, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: SB.key, Authorization: 'Bearer ' + SB.key },
+      body: JSON.stringify({ req: Object.assign({}, p, { action, pin: (p && p.pin) || PIN }) }) });
+  } catch (e) { throw new Error('لا يوجد اتصال بالإنترنت'); }
+  let j = null;
+  try { j = await r.json(); } catch (e) { }
+  if (!j) throw new Error('خطأ من الخادم (' + r.status + ')');
+  if (!j.ok) { if (j.pin && !(p && p.pin)) { ls.set('az_pin', ''); PIN = ''; setTimeout(pinScreen, 50); } throw new Error(j.error || 'خطأ'); }
+  return j;
+}
+const SBMAP = {
+  apiInit: d => ['init', { date: d }, r => r], apiPrayers: d => ['prayers', { date: d }, r => r.prayers], apiList: d => ['list', { date: d }, r => r.appts],
+  apiSave: o => ['save', { appt: o }, r => r.appts], apiSearch: q => ['search', { q }, r => r.rows], apiDelete: (u, d) => ['delete', { uid: u, date: d }, r => r.appts]
+};
+const gs = SB
+  ? (fn, ...args) => { const [a, p, f] = SBMAP[fn](...args); return sb(a, p).then(f); }
+  : (fn, ...args) => new Promise((res, rej) => google.script.run.withSuccessHandler(res).withFailureHandler(e => rej(new Error(e && e.message || e)))[fn](...args));
+// the PIN: the doctor's opens the full program, the secretary's this screen
+function pinScreen(note) {
+  if ($('#pin')) return;
+  const d = document.createElement('div'); d.id = 'pin'; d.className = 'pin';
+  d.innerHTML = `<div class="pbox"><h2>عيادة أزهر وعلي</h2><p>${esc(note || 'أدخل الرقم السري')}</p>
+    <input id="pinIn" type="password" inputmode="numeric" autocomplete="off" maxlength="12">
+    <div class="pkeys">${[1, 2, 3, 4, 5, 6, 7, 8, 9, '⌫', 0, '✓'].map(k => `<button data-k="${k}">${k}</button>`).join('')}</div>
+    <div id="pinMsg" class="pmsg"></div></div>`;
+  document.body.appendChild(d);
+  const inp = $('#pinIn');
+  const go = async () => {
+    const v = inp.value.trim(); if (!v) return;
+    $('#pinMsg').textContent = '…';
+    try {
+      const r = await sb('who', { pin: v });
+      if (r.role === 'doctor') { $('#pinMsg').textContent = 'جارٍ فتح البرنامج الكامل…'; AZ.full(r.token); return; }
+      PIN = v; ls.set('az_pin', v); d.remove(); init();
+    } catch (e) { $('#pinMsg').textContent = e.message; inp.value = ''; }
+  };
+  d.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; const k = b.dataset.k;
+    if (k === '⌫') inp.value = inp.value.slice(0, -1); else if (k === '✓') go(); else inp.value += k; });
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+}
 let DATE = todayISO(), ROWS = [], EDIT = false, busy = false, SEQ = 0;
 
 let tT;
@@ -297,8 +352,29 @@ $('#prev').onclick = () => { DATE = shift(DATE, -1); load(); };
 $('#next').onclick = () => { DATE = shift(DATE, 1); load(); };
 $('#today').onclick = () => { DATE = todayISO(); load(); };
 $('#date').onchange = e => { if (e.target.value) { DATE = e.target.value; load(); } };
-setInterval(() => { if (!busy && document.visibilityState === 'visible') load(); }, 15000);
-init();
+setInterval(() => { if (!busy && document.visibilityState === 'visible' && (!SB || PIN)) load(); }, 15000);
+if (SB) {
+  const o = document.createElement('button'); o.className = 'out'; o.textContent = 'تغيير المستخدم';
+  o.onclick = () => { ls.set('az_pin', ''); PIN = ''; pinScreen(); };
+  $('#who').after(o);
+}
+if (SB && !PIN) pinScreen(); else init();
+// updates of this screen (phone app): checked every 3 minutes; a new one is announced, counted down 5 s, then shown
+if (AZ && AZ.newPage) {
+  if (ls.get('az_upd')) { ls.set('az_upd', ''); setTimeout(() => toast('✅ تم التحديث'), 800); }
+  setInterval(() => {
+    if (document.visibilityState !== 'visible' || busy || $('#updBox')) return;
+    let fresh = false;
+    try { fresh = AZ.newPage(); } catch (e) { }
+    if (!fresh) return;
+    const b = document.createElement('div'); b.id = 'updBox'; b.className = 'pin';
+    b.innerHTML = '<div class="pbox"><h2>🔄 تحديث جديد</h2><p>يبدأ خلال</p><div id="updN" style="font-size:44px;font-weight:800">5</div></div>';
+    document.body.appendChild(b);
+    let n = 5;
+    const iv = setInterval(() => { n--; if (n > 0) { $('#updN').textContent = n; return; }
+      clearInterval(iv); ls.set('az_upd', '1'); AZ.reload(); }, 1000);
+  }, 3 * 60 * 1000);
+}
 </script>
 </body>
 </html>

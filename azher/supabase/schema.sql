@@ -25,6 +25,8 @@ insert into kv values ('token', to_jsonb(replace(gen_random_uuid()::text || gen_
 insert into kv values ('lease', '{}'::jsonb) on conflict do nothing;
 insert into kv values ('config', '{}'::jsonb) on conflict do nothing;
 insert into kv values ('last_ts', '0'::jsonb) on conflict do nothing;
+insert into kv values ('pin_fail', '{"n":0,"t":0}'::jsonb) on conflict do nothing;
+-- kv 'pins' = {"salt": "...", "doctor": sha256hex(salt || pin), "secretary": ...} — set from the clinic program, never the PINs themselves
 
 create or replace function _norm(s text) returns text language sql immutable as $$
   select regexp_replace(translate(trim(coalesce(s, '')), 'أإآٱةى', 'ااااهي'), '\s+', ' ', 'g')
@@ -72,16 +74,47 @@ declare
   a text := coalesce(req->>'action', '');
   now_ms bigint := (extract(epoch from clock_timestamp()) * 1000)::bigint;
   L jsonb; cfg jsonb; n int := 0; r jsonb; cur bigint; since bigint; parts int; part int; s int; w text[]; q text;
+  role text := ''; pv jsonb; fv jsonb; h text;
 begin
-  if coalesce(req->>'token', '') = '' or req->>'token' is distinct from (select v #>> '{}' from kv where k = 'token') then
+  perform pg_advisory_xact_lock(4711);        -- one request at a time (like the script lock)
+  if coalesce(req->>'token', '') <> '' and req->>'token' = (select v #>> '{}' from kv where k = 'token') then
+    role := 'program';
+  elsif coalesce(req->>'pin', '') <> '' then  -- the phone app: the PIN decides doctor or secretary
+    select v into pv from kv where k = 'pins';
+    select v into fv from kv where k = 'pin_fail';
+    if (fv->>'n')::int >= 8 and now_ms - (fv->>'t')::bigint < 900000 then
+      return jsonb_build_object('ok', false, 'error', 'محاولات خاطئة كثيرة — انتظر ربع ساعة ثم حاول', 'pin', true);
+    end if;
+    if pv is not null then
+      h := encode(sha256(convert_to((pv->>'salt') || (req->>'pin'), 'UTF8')), 'hex');
+      role := case h when pv->>'doctor' then 'doctor' when pv->>'secretary' then 'secretary' else '' end;
+    end if;
+    if role = '' then
+      fv := case when now_ms - (fv->>'t')::bigint > 900000 then jsonb_build_object('n', 1, 't', now_ms)
+                else jsonb_build_object('n', (fv->>'n')::int + 1, 't', now_ms) end;
+      update kv set v = fv where k = 'pin_fail';
+      return jsonb_build_object('ok', false, 'error', 'الرقم السري غير صحيح', 'pin', true);
+    end if;
+    if a not in ('who', 'init', 'list', 'prayers', 'search', 'save', 'delete') then
+      return jsonb_build_object('ok', false, 'error', 'غير مسموح');
+    end if;
+    req := req || jsonb_build_object('me', case role when 'doctor' then 'الطبيب' else 'السكرتير' end);
+  else
     return jsonb_build_object('ok', false, 'error', 'رمز المزامنة غير صحيح');
   end if;
-  perform pg_advisory_xact_lock(4711);        -- one request at a time (like the script lock)
   select '{"holder":"","name":"","beat":0,"pending":"","pending_name":"","pending_t":0,"seq":0,"t":0,"by":""}'::jsonb || v into L from kv where k = 'lease';
   select coalesce(v, '{}'::jsonb) into cfg from kv where k = 'config';
 
   case a
   when 'ping' then return jsonb_build_object('ok', true, 'clinic', 'عيادة أزهر وعلي', 'now', now_ms);
+  when 'who' then              -- the phone app after the PIN: the doctor's phone also gets the sync code for the full program
+    update kv set v = '{"n":0,"t":0}' where k = 'pin_fail';
+    return jsonb_build_object('ok', true, 'role', role,
+      'token', case when role = 'doctor' then (select v #>> '{}' from kv where k = 'token') end);
+  when 'set_pins' then         -- from the clinic program (sync code): new PIN hashes
+    if role <> 'program' then return '{"ok":false,"error":"غير مسموح"}'; end if;
+    insert into kv values ('pins', req->'pins') on conflict (k) do update set v = excluded.v;
+    return '{"ok":true}';
 
   -- ---------------------------------------------------------- hand-over: one device at a time
   when 'lease' then return L || '{"ok":true}';

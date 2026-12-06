@@ -1133,7 +1133,17 @@ def prepare():
     init_schema(conn)
     try:
         u, t = cloudsync.config(conn)
-        if u and t:
+        cu, ct = (CFG.get('sync_url') or '').strip(), (CFG.get('sync_token') or '').strip()
+        if cu and ct and cloudsync.is_supabase(cu) and cu != u:
+            # the link moved to Supabase (phone app PIN, or config.json): the appointment sync follows it
+            cloudsync.meta_set(conn, 'sync_url', cu)
+            cloudsync.meta_set(conn, 'sync_token', ct)
+            cloudsync.meta_set(conn, 'sync_cursor', 0)
+            cloudsync.meta_set(conn, 'sync_patients_hash', '')
+            cloudsync.meta_set(conn, 'sync_config_hash', '')
+            conn.execute('UPDATE appointments SET synced_at=NULL')
+            conn.commit()
+        elif u and t:
             handoff.remember_link(CONFIG_PATH, u, t)
     except Exception as e:
         print(' ', e)
