@@ -60,7 +60,7 @@ document.addEventListener('keydown', e => {
     t0.dataset.cur = t0.dataset.cur === 'ar' ? 'en' : 'ar'; langBadge(t0); return;
   }
 }, true);
-let SKIP_UNTIL = 0;
+let SKIP_UNTIL = 0, SKIP_CODE = '';
 document.addEventListener('beforeinput', e => {
   if (Date.now() < SKIP_UNTIL && e.inputType === 'insertText' && e.data && e.data.length === 1 && /[\u0600-\u06FF]/.test(e.data)) { e.preventDefault(); }
 }, true);
@@ -70,6 +70,12 @@ document.addEventListener('keydown', e => {
   let lang = t && t.dataset && t.dataset.lang;
   if (lang === 'en+') lang = t.dataset.cur === 'ar' ? 'ar' : 'en';
   if (!lang || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return;
+  const arKey = /[\u0600-\u06FF]/.test(e.key || '');
+  // the second letter of a two-letter key (Arabic B = ل + ا) arrives as a key of its own: dropped
+  if (arKey && e.key.length === 1 && Date.now() < SKIP_UNTIL && (!e.code || e.code === SKIP_CODE)) { e.preventDefault(); return; }
+  SKIP_UNTIL = 0;                           // any other key: nothing is dropped after it
+  const two = (AR[e.code] || [])[e.shiftKey ? 1 : 0] || '';
+  if (arKey && two.length === 2 && e.key !== two) { SKIP_UNTIL = Date.now() + 250; SKIP_CODE = e.code; }
   const map = lang === 'ar' ? AR : EN;
   const pair = map[e.code];
   if (!pair) return;
@@ -80,7 +86,7 @@ document.addEventListener('keydown', e => {
   e.preventDefault();
   // a key that types two letters in the Windows layout (Arabic B = لا) sends a second letter of its own after this one:
   // it is stopped, or B in an English field gave "b" + "ا"
-  if (e.key && e.key.length > 1 && !/^[A-Z][a-z]/.test(e.key)) SKIP_UNTIL = Date.now() + 120;
+  if (e.key && e.key.length > 1 && !/^[A-Z][a-z]/.test(e.key)) { SKIP_UNTIL = Date.now() + 250; SKIP_CODE = e.code; }
   if (!document.execCommand('insertText', false, ch)) {
     const s = t.selectionStart, en = t.selectionEnd;
     t.setRangeText(ch, s, en, 'end');
