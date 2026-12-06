@@ -2137,3 +2137,55 @@ function showWelcome() {
   await route();
   showWelcome();
 })();
+
+// ------------------------------------------------------------ live update: a new version found by the program
+// is used at once on every screen: 5-second countdown, restart, "تم التحديث"
+(function () {
+  let counting = false;
+  const box = (html) => {
+    let d = document.getElementById('updBox');
+    if (!d) { d = document.createElement('div'); d.id = 'updBox'; document.body.appendChild(d); }
+    d.innerHTML = html; return d;
+  };
+  async function check() {
+    if (counting) return;
+    try {
+      const v = await (await fetch('/api/version', { cache: 'no-store' })).json();
+      if (!v.ready) return;
+      counting = true;
+      let n = 5;
+      const tick = () => {
+        box(`<div class="upd-in">🔄 تحديث جديد للبرنامج<br><b>${n}</b><small>يبدأ تلقائياً — احفظ ما تكتبه</small></div>`);
+        if (n-- > 0) return setTimeout(tick, 1000);
+        go();
+      };
+      tick();
+    } catch (e) { }
+  }
+  async function go() {
+    // what is being typed is saved first (the usual save on leaving a field)
+    try { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch (e) { }
+    await new Promise(r => setTimeout(r, 800));
+    box('<div class="upd-in">🔄 جارٍ التحديث…</div>');
+    try { await fetch('/api/update_now', { method: 'POST' }); } catch (e) { }
+    try { sessionStorage.setItem('updated', '1'); } catch (e) { }
+    const t0 = Date.now();
+    const wait = async () => {
+      try { const r = await fetch('/api/version', { cache: 'no-store' }); if (r.ok) { location.reload(); return; } } catch (e) { }
+      if (Date.now() - t0 < 120000) setTimeout(wait, 1500);
+      else box('<div class="upd-in">أعد فتح البرنامج</div>');
+    };
+    setTimeout(wait, 2500);
+  }
+  window.addEventListener('load', () => {
+    let done = false; try { done = sessionStorage.getItem('updated') === '1'; sessionStorage.removeItem('updated'); } catch (e) { }
+    if (done) {
+      fetch('/api/version').then(r => r.json()).then(v => {
+        const d = box(`<div class="upd-in ok">✅ تم التحديث<small>الإصدار ${v.version || ''}</small></div>`);
+        setTimeout(() => d.remove(), 3000);
+      }).catch(() => { });
+    }
+    setTimeout(check, 3000);
+    setInterval(check, 60000);
+  });
+})();

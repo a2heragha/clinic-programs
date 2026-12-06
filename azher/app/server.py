@@ -798,7 +798,13 @@ class Handler(BaseHTTPRequestHandler):
         path = u.path
         qs = {k: v[0] for k, v in parse_qs(u.query).items()}
         if path == '/api/version':        # program version for the top bar (no sign-in needed)
-            return self._send(200, updater.version_info(HERE))
+            return self._send(200, dict(updater.version_info(HERE), ready=updater.STATE.get('staged') or ''))
+        if path == '/api/update_now' and method == 'POST':
+            # a new version is ready: every screen counted down 5 seconds; the program now restarts on it
+            if not updater.STATE.get('staged'):
+                return self._send(200, {'ok': False})
+            threading.Thread(target=restart_updated, daemon=True).start()
+            return self._send(200, {'ok': True})
         if not path.startswith('/api/'):
             return self._static(path)
         parts = [p for p in path[5:].split('/') if p]
@@ -1180,6 +1186,40 @@ def serve(open_browser=True):
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
+
+
+RESTART = {'busy': False, 'hook': None}     # hook: the phone app restarts the program its own way
+
+
+def restart_updated():
+    """use the downloaded version now: stop serving, put the new files in place, start again (no new browser window)"""
+    if RESTART['busy']:
+        return
+    RESTART['busy'] = True
+    time.sleep(0.5)
+    try:
+        if SERVER.get('srv'):
+            SERVER['srv'].shutdown()
+            SERVER['srv'].server_close()
+    except Exception:
+        pass
+    try:
+        updater.apply_staged()
+    except Exception as e:
+        print(' Update could not be put in place: %s' % e)
+    if RESTART['hook']:
+        return RESTART['hook']()
+    args = [a for a in sys.argv if a != '--no-browser'] + ['--no-browser']
+    try:
+        sys.stdout.flush()
+        if os.name == 'nt':
+            import subprocess
+            subprocess.Popen([sys.executable] + args, cwd=os.getcwd(), creationflags=getattr(subprocess, 'CREATE_NEW_CONSOLE', 0))
+            os._exit(0)
+        os.execv(sys.executable, [sys.executable] + args)
+    except Exception as e:
+        print(' Restart failed: %s' % e)
+        os._exit(1)
 
 
 def main():

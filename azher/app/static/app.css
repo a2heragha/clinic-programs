@@ -457,3 +457,8 @@ body.phone .pn-pop{width:92vw;left:4vw!important}
 .appt tr.ap-inside .in-btn{background:#2563c9!important;color:#fff!important}
 .appt tr.ap-noshow td:first-child{box-shadow:inset -5px 0 0 #d97706}
 @media (max-width:760px){.apnow .now{grid-template-columns:1fr}.apnow .nm{font-size:22px}}
+#updBox{position:fixed;inset:0;z-index:9999;background:rgba(15,23,42,.55);display:flex;align-items:center;justify-content:center}
+#updBox .upd-in{background:#fff;border-radius:14px;padding:22px 34px;text-align:center;font-size:20px;font-weight:700;color:#13243a;min-width:260px;direction:rtl;box-shadow:0 10px 40px rgba(0,0,0,.3)}
+#updBox .upd-in b{display:block;font-size:56px;color:#2563c9;margin:6px 0}
+#updBox .upd-in small{display:block;font-size:13px;color:#5b6777;font-weight:500;margin-top:6px}
+#updBox .upd-in.ok{color:#15803d}

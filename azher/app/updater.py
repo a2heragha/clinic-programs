@@ -16,7 +16,7 @@ Never touched by an update: data/, backups/, files/, incoming/*.json, *.db, conf
 import io, json, os, py_compile, shutil, sys, tarfile, tempfile, threading, time, urllib.request
 
 API = 'https://api.github.com'
-CHECK_EVERY = 6 * 3600
+CHECK_EVERY = 5 * 60         # a new version is found within five minutes, and used at once (5-second countdown on screen)
 KEEP = ('data', 'backups', 'files', 'before-download', '__pycache__')
 KEEP_FILES = ('config.json', 'handoff.json', 'prayer_times.json', '.version', '.update_pending', '.update_bad')
 STATE = {'version': None, 'staged': None, 'last_check': None, 'error': None, 'applied': None, 'rolled_back': None}
@@ -71,14 +71,16 @@ def latest():
     if not res:
         return None
     try:
-        CTX['latest_date'] = res[0]['commit']['committer']['date'][:10]
+        CTX['latest_when'] = res[0]['commit']['committer']['date']          # ISO time (UTC) of the change
+        CTX['latest_date'] = CTX['latest_when'][:10]
     except Exception:
-        CTX['latest_date'] = None
+        CTX['latest_date'] = CTX['latest_when'] = None
     return res[0]['sha']
 
 
 def stage(sha):
     """download the repo at <sha>, keep only <path>/, check every .py compiles → <app>.staged/"""
+    print(' Downloading the new version of the program ...')
     c = CTX['cfg']
     blob = _get('%s/repos/%s/tarball/%s' % (API, c['repo'], sha), raw=True, timeout=300)
     dst = CTX['app'] + '.staged'
@@ -107,8 +109,9 @@ def stage(sha):
         for fn in fns:
             if fn.endswith('.py'):
                 py_compile.compile(os.path.join(dp, fn), cfile=os.path.join(tempfile.gettempdir(), 'upd_check.pyc'), doraise=True)
-    _write(os.path.join(dst, '.version'), {'sha': sha, 'date': CTX.get('latest_date') or time.strftime('%Y-%m-%d'), 'files': n, 'at': time.strftime('%Y-%m-%d %H:%M')})
-    STATE['staged'] = sha[:7]
+    ver = {'sha': sha, 'when': CTX.get('latest_when'), 'date': CTX.get('latest_date') or time.strftime('%Y-%m-%d'), 'files': n, 'at': time.strftime('%Y-%m-%d %H:%M')}
+    _write(os.path.join(dst, '.version'), ver)
+    STATE['staged'] = label(ver)
     return dst
 
 
@@ -129,6 +132,34 @@ def check(stage_only=True):
 
 
 # ------------------------------------------------------------------ apply / roll back
+def _writable(path):
+    """files copied from the phone app's package can be read-only: make a folder and its files writable again"""
+    for dp, dns, fns in os.walk(path):
+        for n in dns + fns:
+            try:
+                os.chmod(os.path.join(dp, n), 0o755 if n in dns else 0o644)
+            except OSError:
+                pass
+    try:
+        os.chmod(path, 0o755)
+    except OSError:
+        pass
+
+
+def _cp(s, d):
+    """copy the content only (never the read-only mark), over an older read-only file too"""
+    if os.path.exists(d):
+        try:
+            os.chmod(d, 0o644)
+        except OSError:
+            pass
+    shutil.copyfile(s, d)
+    try:
+        os.chmod(d, 0o644)
+    except OSError:
+        pass
+
+
 def _copy_tree(src, dst):
     for dp, _, fns in os.walk(src):
         for fn in fns:
@@ -138,14 +169,21 @@ def _copy_tree(src, dst):
                 continue
             d = os.path.join(dst, rel)
             os.makedirs(os.path.dirname(d), exist_ok=True)
-            shutil.copy2(s, d + '.part')
+            _cp(s, d + '.part')
+            if os.path.exists(d):
+                try:
+                    os.chmod(d, 0o644)
+                except OSError:
+                    pass
             os.replace(d + '.part', d)
 
 
 def _snapshot_current():
     prev = CTX['app'] + '.prev'
+    if os.path.isdir(prev):
+        _writable(prev)
     shutil.rmtree(prev, ignore_errors=True)
-    os.makedirs(prev)
+    os.makedirs(prev, exist_ok=True)
     for dp, dns, fns in os.walk(CTX['app']):
         rel_dir = os.path.relpath(dp, CTX['app'])
         if rel_dir != '.' and _keep(rel_dir):
@@ -157,7 +195,7 @@ def _snapshot_current():
                 continue
             d = os.path.join(prev, rel)
             os.makedirs(os.path.dirname(d), exist_ok=True)
-            shutil.copy2(os.path.join(dp, fn), d)
+            _cp(os.path.join(dp, fn), d)
 
 
 def merge_remote_config(src):
@@ -197,8 +235,8 @@ def apply_staged():
     _copy_tree(src, CTX['app'])
     shutil.rmtree(src, ignore_errors=True)
     _write(_p('.update_pending'), {'sha': ver['sha'], 'prev': old, 'starts': 0})
-    STATE['applied'] = ver['sha'][:7]
-    print(' Program updated to version %s' % ver['sha'][:7])
+    STATE['applied'] = label(ver)
+    print(' Program updated to version %s' % label(ver))
     return True
 
 
@@ -259,11 +297,25 @@ def boot(app_dir, config_path, online=True):
     return False
 
 
+def label(v):
+    """the version number people see: date and time of the change, local time — 2026-11-24 10:45:12
+    (an older .version without the time: its short code)"""
+    w = (v or {}).get('when')
+    if w:
+        try:
+            import datetime
+            t = datetime.datetime.strptime(w[:19], '%Y-%m-%dT%H:%M:%S').replace(tzinfo=datetime.timezone.utc)
+            return t.astimezone(datetime.timezone(datetime.timedelta(hours=3))).strftime('%Y-%m-%d %H:%M:%S')   # Iraq time
+        except Exception:
+            pass
+    return ((v or {}).get('sha') or '')[:7]
+
+
 def version_info(app_dir=None):
-    """{'version': short code, 'date': 'YYYY-MM-DD'} of the program files now in use — shown at the top of the screen"""
+    """{'version': date and time of the change, 'sha': short code} of the program files now in use — shown at the top of the screen"""
     d = os.path.abspath(app_dir) if app_dir else CTX.get('app') or os.path.dirname(os.path.abspath(__file__))
     v = _read(os.path.join(d, '.version'), {}) or {}
-    return {'version': (v.get('sha') or '')[:7], 'date': (v.get('date') or v.get('at') or '')[:10]}
+    return {'version': label(v), 'sha': (v.get('sha') or '')[:7], 'date': '' if v.get('when') else (v.get('date') or v.get('at') or '')[:10]}
 
 
 def healthy():
