@@ -147,8 +147,14 @@ function phoneSheet(phone) {
 }
 // the same page runs on Google (google.script.run) and in the phone app (window.AZ: Supabase + PIN)
 const AZ = window.AZ || null;
-const SB = (() => { try { return AZ ? JSON.parse(AZ.conf()) : null; } catch (e) { return null; } })();
 const ls = { get: k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }, set: (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch (e) { } } };
+// the secretary's web link (GitHub Pages): the Supabase address comes once in the link (#sb=…) and is kept in this browser
+const WEB = !AZ && !(window.google && google.script);
+if (WEB && /#sb=/.test(location.hash)) {
+  try { const [u, k] = atob(decodeURIComponent(location.hash.split('#sb=')[1])).split('|'); if (u && k) ls.set('az_sb', JSON.stringify({ url: u, key: k })); } catch (e) { }
+  history.replaceState(null, '', location.pathname);
+}
+const SB = (() => { try { return AZ ? JSON.parse(AZ.conf()) : WEB ? JSON.parse(ls.get('az_sb') || 'null') : null; } catch (e) { return null; } })();
 let PIN = ls.get('az_pin');
 async function sb(action, p) {
   let r;
@@ -184,7 +190,7 @@ function pinScreen(note) {
     $('#pinMsg').textContent = '…';
     try {
       const r = await sb('who', { pin: v });
-      if (r.role === 'doctor') { $('#pinMsg').textContent = 'جارٍ فتح البرنامج الكامل…'; AZ.full(r.token); return; }
+      if (r.role === 'doctor' && AZ) { $('#pinMsg').textContent = 'جارٍ فتح البرنامج الكامل…'; AZ.full(r.token); return; }
       PIN = v; ls.set('az_pin', v); d.remove(); init();
     } catch (e) { $('#pinMsg').textContent = e.message; inp.value = ''; }
   };
@@ -358,21 +364,27 @@ if (SB) {
   o.onclick = () => { ls.set('az_pin', ''); PIN = ''; pinScreen(); };
   $('#who').after(o);
 }
-if (SB && !PIN) pinScreen(); else init();
+if (WEB && !SB) document.body.innerHTML = '<p style="padding:30px;font-size:18px;text-align:center">افتح الصفحة من الرابط الكامل الذي أرسله الطبيب.</p>';
+else if (SB && !PIN) pinScreen(); else init();
 // updates of this screen (phone app): checked every 3 minutes; a new one is announced, counted down 5 s, then shown
-if (AZ && AZ.newPage) {
+// the web link: a newer page on the site counts as an update too
+const webNew = (() => { let first = null; return () => { try { const x = new XMLHttpRequest(); x.open('GET', location.pathname + '?t=' + Date.now(), false); x.send();
+  if (x.status !== 200 || x.responseText.length < 1000) return false; if (first === null) { first = x.responseText; return false; } return x.responseText !== first; } catch (e) { return false; } }; })();
+if (WEB && SB) { webNew(); window.AZ_WEB = { newPage: webNew, reload: () => location.reload() }; }
+const UPD = AZ || window.AZ_WEB;
+if (UPD && UPD.newPage) {
   if (ls.get('az_upd')) { ls.set('az_upd', ''); setTimeout(() => toast('✅ تم التحديث'), 800); }
   setInterval(() => {
     if (document.visibilityState !== 'visible' || busy || $('#updBox')) return;
     let fresh = false;
-    try { fresh = AZ.newPage(); } catch (e) { }
+    try { fresh = UPD.newPage(); } catch (e) { }
     if (!fresh) return;
     const b = document.createElement('div'); b.id = 'updBox'; b.className = 'pin';
     b.innerHTML = '<div class="pbox"><h2>🔄 تحديث جديد</h2><p>يبدأ خلال</p><div id="updN" style="font-size:44px;font-weight:800">5</div></div>';
     document.body.appendChild(b);
     let n = 5;
     const iv = setInterval(() => { n--; if (n > 0) { $('#updN').textContent = n; return; }
-      clearInterval(iv); ls.set('az_upd', '1'); AZ.reload(); }, 1000);
+      clearInterval(iv); ls.set('az_upd', '1'); UPD.reload(); }, 1000);
   }, 3 * 60 * 1000);
 }
 </script>
