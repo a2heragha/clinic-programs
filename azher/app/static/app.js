@@ -440,6 +440,18 @@ function apptEnter(tr) {
   apTrs().forEach(t => { if (t !== tr && (t._a.doctor || '') === doc && t._a.status === 'arrived' && t._a.inside) t._set('done', ''); });
   tr._set('arrived', nowHM());
 }
+// السابق / التالي: the doctor's rows in the table's order, before / after the current patient (cancelled ones skipped)
+function stepOf(doc, d) {
+  const rows = apTrs().filter(t => (t._a.doctor || '') === doc && t._a.status !== 'cancelled'), c = curOf(doc);
+  if (!c) return null;
+  return rows[rows.indexOf(c) + d] || null;
+}
+const prevOf = doc => stepOf(doc, -1), nextRow = doc => stepOf(doc, 1);
+// another patient goes in; the current one waits again (not finished)
+function apptSwap(doc, tr) {
+  const c = curOf(doc); if (c && c !== tr) c._set('arrived', '');
+  tr._set('arrived', nowHM());
+}
 function apptFinish(doc) {
   const c = curOf(doc); if (c) c._set('done', '');
   const n = nextOf(doc); if (n) n._set('arrived', nowHM());
@@ -456,7 +468,10 @@ function drawNow() {
     return `<div class="nc ${kind} full"><div class="nm" dir="auto">${esc(a.name || a.pname || '')}</div>
       <div class="side"><div class="lab">${kind === 'cur' ? '🟦 المريض الحالي' : '⏭ المريض التالي'} — ${esc(lab)}</div><div class="lab">${when}</div><div class="sub">${sub}</div>
       <div class="acts">${a.patient_id ? `<a class="btn" href="#/p/${a.patient_id}">↗ فتح الملف</a>` : ''}
-      ${kind === 'cur' ? `<button class="primary" data-now="finish" data-doc="${esc(doc)}">✓ انتهى — أدخل التالي</button>` : `<button data-now="enter-id" data-id="${a.id}">⏵ أدخل الآن</button>`}</div></div></div>`;
+      ${kind === 'cur' ? `${APPT_ST.map(([st, l]) => `<button class="nst${stOf(a.status) === st ? ' on' : ''}" data-now="st" data-st="${st}" data-id="${a.id}">${l}</button>`).join('')}
+        <button class="primary" data-now="finish" data-doc="${esc(doc)}" title="انتهى — ويدخل التالي">✓ تم</button>
+        <span class="nav"><button data-now="prev" data-doc="${esc(doc)}" ${prevOf(doc) ? '' : 'disabled'} title="المريض السابق في القائمة يصبح الحالي">▶ السابق</button><button data-now="next" data-doc="${esc(doc)}" ${nextRow(doc) ? '' : 'disabled'} title="المريض التالي في القائمة يصبح الحالي">التالي ◀</button></span>`
+        : `<button data-now="enter-id" data-id="${a.id}">⏵ أدخل الآن</button>`}</div></div></div>`;
   };
   box.innerHTML = `<div class="whom">عرض المريض الحالي لـ: ${docs.map(d => `<label><input type="checkbox" data-nd="${esc(d)}" ${chosen.includes(d) ? 'checked' : ''}> ${esc(docStyle(d).label)}</label>`).join('')}</div>` +
     chosen.map(d => `<div class="now">${card(curOf(d), 'cur', d)}${card(nextOf(d), 'nxt', d)}</div>`).join('');
@@ -467,7 +482,10 @@ function drawNow() {
   }));
   $$('[data-now]', box).forEach(b => b.addEventListener('click', () => {
     const k = b.dataset.now;
+    const byId = id => apTrs().find(x => String(x._a.id) === id);
     if (k === 'finish') apptFinish(b.dataset.doc);
+    else if (k === 'st') { const t = byId(b.dataset.id); if (t) t._set(stOf(t._a.status) === b.dataset.st ? '' : b.dataset.st); }
+    else if (k === 'prev' || k === 'next') { const t = k === 'prev' ? prevOf(b.dataset.doc) : nextRow(b.dataset.doc); if (t) apptSwap(b.dataset.doc, t); }
     else if (k === 'enter') { const n = nextOf(b.dataset.doc); if (n) apptEnter(n); }
     else { const t = apTrs().find(x => String(x._a.id) === b.dataset.id); if (t) apptEnter(t); }
     apptResort($('#appts tbody'));
