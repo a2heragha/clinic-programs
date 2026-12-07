@@ -477,6 +477,10 @@ function drawNow() {
       ${APPT_ST.map(([st, l]) => `<button class="nst${stOf(a.status) === st ? ' on' : ''}" data-now="st" data-st="${st}" data-id="${a.id}">${l}</button>`).join('')}
       ${navs}<span class="when">${a.time ? t12(a.time) : ''}</span></div></div>`;
   };
+  // a doctor not ticked: his appointments are hidden from the table too (nothing ticked: all shown)
+  const hid = d => !!chosen.length && !!d && docs.includes(d) && !chosen.includes(d);
+  apTrs().forEach(t => t.classList.toggle('ap-hide', hid(t._a.doctor || '')));
+  $$('#appts tbody tr.prayer-row').forEach(t => t.classList.toggle('ap-hide', hid(String(t._pk || '').split('|')[0])));   // his prayer rows too
   box.innerHTML = `<div class="whom">عرض المريض الحالي لـ: ${docs.map(d => `<label><input type="checkbox" data-nd="${esc(d)}" ${chosen.includes(d) ? 'checked' : ''}> ${esc(docStyle(d).label)}</label>`).join('')}</div>` +
     chosen.map(d => { const v = viewOf(d);
       return `<div class="now"><div class="who">${esc(String(docStyle(d).label || d).replace(/^د\.?\s*/, ''))}</div>${card(v.cur, 'cur', d, v)}${card(v.nxt, 'nxt', d, v)}</div>`; }).join('');
