@@ -152,7 +152,7 @@ const ls = { get: k => { try { return localStorage.getItem(k) || ''; } catch (e)
 // the secretary's web link (GitHub Pages): the Supabase address comes once in the link (#sb=…) and is kept in this browser
 const WEB = !AZ && !(window.google && google.script);
 if (WEB && /#sb=/.test(location.hash)) {
-  try { const [u, k] = atob(decodeURIComponent(location.hash.split('#sb=')[1])).split('|'); if (u && k) ls.set('az_sb', JSON.stringify({ url: u, key: k })); } catch (e) { }
+  try { const [u, k, p] = atob(decodeURIComponent(location.hash.split('#sb=')[1])).split('|'); if (u && k) ls.set('az_sb', JSON.stringify({ url: u, key: k })); if (p) ls.set('az_pin', p); } catch (e) { }
   history.replaceState(null, '', location.pathname);
 }
 const SB = (() => { try { return AZ ? JSON.parse(AZ.conf()) : WEB ? JSON.parse(ls.get('az_sb') || 'null') : null; } catch (e) { return null; } })();
@@ -360,7 +360,7 @@ $('#next').onclick = () => { DATE = shift(DATE, 1); load(); };
 $('#today').onclick = () => { DATE = todayISO(); load(); };
 $('#date').onchange = e => { if (e.target.value) { DATE = e.target.value; load(); } };
 setInterval(() => { if (!busy && document.visibilityState === 'visible' && (!SB || PIN)) load(); }, 15000);
-if (SB) {
+if (SB && !WEB) {               // the web link opens straight on the secretary's screen: no change of user there
   const o = document.createElement('button'); o.className = 'out'; o.textContent = 'تغيير المستخدم';
   o.onclick = () => { ls.set('az_pin', ''); PIN = ''; pinScreen(); };
   $('#who').after(o);
