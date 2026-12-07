@@ -486,3 +486,10 @@ body.phone .pn-pop{width:92vw;left:4vw!important}
 .apnow .nc .acts{flex-direction:row;flex-wrap:nowrap;align-items:center;gap:5px;margin:0}
 .apnow .nc .acts button:disabled{opacity:.4}
 .apnow .nc .acts .when{margin-inline-start:auto;font-size:18px;font-weight:800;color:#13243a;text-align:start}
+
+/* the buttons keep their places in every box (fixed widths, the same slots) */
+.apnow .nc .acts{display:grid;grid-template-columns:92px repeat(3,58px) 70px 74px 1fr;gap:5px}
+.apnow .nc .acts>*{box-sizing:border-box;width:100%;text-align:center;white-space:nowrap;padding:3px 4px}
+.apnow .nc .acts .ph{visibility:hidden}
+.apnow .nc .acts .when{text-align:end;padding:0}
+.apnow .nc .acts .newf{color:#b45309;border-color:#f0c48a}

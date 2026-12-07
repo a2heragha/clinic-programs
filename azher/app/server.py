@@ -1152,6 +1152,24 @@ def prepare():
     conn.close()
 
 
+def open_page(url):
+    """the program in the browser, full screen (Chrome or Edge on Windows; otherwise the usual browser)"""
+    if os.name == 'nt':
+        import subprocess
+        pf = [os.environ.get(k) or '' for k in ('PROGRAMFILES', 'PROGRAMFILES(X86)', 'LOCALAPPDATA')]
+        for rel in (r'Google\Chrome\Application\chrome.exe', r'Microsoft\Edge\Application\msedge.exe'):
+            for base in pf:
+                exe = os.path.join(base, rel) if base else ''
+                if exe and os.path.exists(exe):
+                    try:
+                        subprocess.Popen([exe, '--start-fullscreen', '--new-window', url])
+                        return
+                    except Exception:
+                        pass
+    import webbrowser
+    webbrowser.open(url)
+
+
 def serve(open_browser=True):
     port = int(CFG['port'])
     host = os.environ.get('CLINIC_BIND') or '0.0.0.0'
@@ -1164,7 +1182,7 @@ def serve(open_browser=True):
             urllib.request.urlopen('http://127.0.0.1:%d/api/status' % port, timeout=3)
             print(' Clinic server is already running - opening it in the browser.')
             if open_browser:
-                webbrowser.open('http://localhost:%d' % port)
+                open_page('http://localhost:%d' % port)
             sys.exit(3)
         except SystemExit:
             raise
@@ -1189,8 +1207,7 @@ def serve(open_browser=True):
     print('=' * 60)
     if open_browser and '--no-browser' not in sys.argv:
         try:
-            import webbrowser
-            webbrowser.open('http://localhost:%d' % port)
+            open_page('http://localhost:%d' % port)
         except Exception:
             pass
     try:

@@ -469,9 +469,11 @@ function drawNow() {
   const card = (t, kind, doc, nav) => {
     const a = t && t._a;
     const navs = `<button data-now="next" data-doc="${esc(doc)}" ${nav.next ? '' : 'disabled'} title="عرض المريضين التاليين">التالي ▶</button><button data-now="prev" data-doc="${esc(doc)}" ${nav.prev ? '' : 'disabled'} title="عرض المريضين السابقين">◀ السابق</button>`;
-    if (!a) return `<div class="nc ${kind} empty"><div class="nm muted">${kind === 'cur' ? 'لا أحد في الداخل الآن' : 'لا يوجد'}</div><div class="acts">${navs}</div></div>`;
+    if (!a) return `<div class="nc ${kind} empty"><div class="nm muted">${kind === 'cur' ? 'لا أحد في الداخل الآن' : 'لا يوجد'}</div>
+      <div class="acts"><span class="btn ph"></span>${APPT_ST.map(() => '<span class="ph"></span>').join('')}${navs}<span class="when"></span></div></div>`;
     return `<div class="nc ${kind} full"><div class="nm" dir="auto" title="${esc(a.name || a.pname || '')}">${esc(a.name || a.pname || '')}</div>
-      <div class="acts">${a.patient_id ? `<a class="btn" href="#/p/${a.patient_id}">↗ فتح الملف</a>` : ''}
+      <div class="acts">${a.patient_id ? `<a class="btn" href="#/p/${a.patient_id}">↗ فتح الملف</a>`
+        : `<a class="btn newf" href="#/new?name=${encodeURIComponent(a.name || '')}&phone=${encodeURIComponent(a.phone || '')}&age=${encodeURIComponent(a.age || '')}&area=${encodeURIComponent(a.area || '')}&appt=${a.id || ''}" title="إنشاء ملف جديد لهذا المريض">+ ملف جديد</a>`}
       ${APPT_ST.map(([st, l]) => `<button class="nst${stOf(a.status) === st ? ' on' : ''}" data-now="st" data-st="${st}" data-id="${a.id}">${l}</button>`).join('')}
       ${navs}<span class="when">${a.time ? t12(a.time) : ''}</span></div></div>`;
   };
@@ -2236,8 +2238,8 @@ function showWelcome() {
 (() => {
   const btn = $('#fsBtn'); if (!btn) return;
   const de = document.documentElement;
-  if (!de.requestFullscreen) { btn.classList.add('hidden'); return; }
-  const want = () => { try { return localStorage.getItem('az_fs') === '1'; } catch (e) { return false; } };
+  if (!de.requestFullscreen || window.ClinicApp) { btn.classList.add('hidden'); return; }   // the phone app is full screen already
+  const want = () => { try { return localStorage.getItem('az_fs') !== '0'; } catch (e) { return true; } };   // full screen by default
   const keep = v => { try { localStorage.setItem('az_fs', v ? '1' : '0'); } catch (e) { } };
   const go = () => de.requestFullscreen({ navigationUI: 'hide' }).catch(() => { });
   btn.addEventListener('click', e => {
