@@ -440,13 +440,19 @@ function apptEnter(tr) {
   apTrs().forEach(t => { if (t !== tr && (t._a.doctor || '') === doc && t._a.status === 'arrived' && t._a.inside) t._set('done', ''); });
   tr._set('arrived', nowHM());
 }
-// السابق / التالي: the doctor's rows in the table's order, before / after the current patient (cancelled ones skipped)
-function stepOf(doc, d) {
-  const rows = apTrs().filter(t => (t._a.doctor || '') === doc && t._a.status !== 'cancelled'), c = curOf(doc);
-  if (!c) return null;
-  return rows[rows.indexOf(c) + d] || null;
+// السابق / التالي: only what is shown moves — the two cards step through the doctor's list (nothing is changed)
+const VIEW = {};
+function viewOf(doc) {
+  const c = curOf(doc), n = nextOf(doc), off = VIEW[doc] || 0;
+  const rows = apTrs().filter(t => (t._a.doctor || '') === doc && t._a.status !== 'cancelled');
+  const base = c || n || rows[0];
+  const i0 = base ? rows.indexOf(base) : -1;
+  if (i0 < 0) return { cur: c, nxt: n, prev: false, next: false };
+  const i = Math.max(0, Math.min(rows.length - 1, i0 + off));
+  VIEW[doc] = i - i0;
+  if (!VIEW[doc]) return { cur: c, nxt: n, prev: i > 0, next: i < rows.length - 1 };
+  return { cur: rows[i], nxt: rows[i + 1] || null, prev: i > 0, next: i < rows.length - 1 };
 }
-const prevOf = doc => stepOf(doc, -1), nextRow = doc => stepOf(doc, 1);
 // another patient goes in; the current one waits again (not finished)
 function apptSwap(doc, tr) {
   const c = curOf(doc); if (c && c !== tr) c._set('arrived', '');
@@ -460,21 +466,23 @@ function drawNow() {
   const box = $('#apNow'); if (!box) return;
   const docs = apptDoctors();
   const chosen = nowDocs().filter(d => docs.includes(d));
-  const card = (t, kind, doc) => {
-    const a = t && t._a, lab = docStyle(doc) ? docStyle(doc).label : doc;
-    if (!a) return `<div class="nc ${kind} empty"><div class="lab">${kind === 'cur' ? '🟦 المريض الحالي' : '⏭ المريض التالي'} — ${esc(lab)}</div><div class="nm muted">${kind === 'cur' ? 'لا أحد في الداخل الآن' : 'لا يوجد'}</div>${kind === 'cur' && nextOf(doc) ? `<div class="acts"><button class="primary" data-now="enter" data-doc="${esc(doc)}">⏵ أدخل التالي</button></div>` : ''}</div>`;
-    const sub = [a.work, a.age ? 'العمر ' + a.age : '', a.area, a.phone || a.pphone].filter(Boolean).map(esc).join(' · ');
-    const when = kind === 'cur' ? 'دخل ' + t12(a.inside) : (a.status === 'noshow' ? 'مؤجل' : a.status === 'arrived' ? 'حضر وينتظر' : 'موعده ' + (a.time ? t12(a.time) : '—'));
+  const card = (t, kind, doc, nav) => {
+    const a = t && t._a;
+    if (!a) return `<div class="nc ${kind} empty"><div class="nm muted">${kind === 'cur' ? 'لا أحد في الداخل الآن' : 'لا يوجد'}</div>${kind === 'cur' && nextOf(doc) ? `<div class="acts col"><button class="primary" data-now="enter" data-doc="${esc(doc)}">⏵ أدخل التالي</button></div>` : ''}</div>`;
+    const when = a.time ? t12(a.time) : '—';
     return `<div class="nc ${kind} full"><div class="nm" dir="auto">${esc(a.name || a.pname || '')}</div>
-      <div class="side"><div class="lab">${kind === 'cur' ? '🟦 المريض الحالي' : '⏭ المريض التالي'} — ${esc(lab)}</div><div class="lab">${when}</div><div class="sub">${sub}</div>
-      <div class="acts">${a.patient_id ? `<a class="btn" href="#/p/${a.patient_id}">↗ فتح الملف</a>` : ''}
+      <div class="side"><div class="when">${when}</div>
+      <div class="acts col">${a.patient_id ? `<a class="btn" href="#/p/${a.patient_id}">↗ فتح الملف</a>` : ''}
       ${kind === 'cur' ? `${APPT_ST.map(([st, l]) => `<button class="nst${stOf(a.status) === st ? ' on' : ''}" data-now="st" data-st="${st}" data-id="${a.id}">${l}</button>`).join('')}
-        <button class="primary" data-now="finish" data-doc="${esc(doc)}" title="انتهى — ويدخل التالي">✓ تم</button>
-        <span class="nav"><button data-now="prev" data-doc="${esc(doc)}" ${prevOf(doc) ? '' : 'disabled'} title="المريض السابق في القائمة يصبح الحالي">▶ السابق</button><button data-now="next" data-doc="${esc(doc)}" ${nextRow(doc) ? '' : 'disabled'} title="المريض التالي في القائمة يصبح الحالي">التالي ◀</button></span>`
+        <button class="primary" data-now="finish" data-doc="${esc(doc)}" data-id="${a.id}" title="يصبح «تم» ثم يُعرض التالي">✓ تم</button>
+        <span class="nav"><button data-now="prev" data-doc="${esc(doc)}" ${nav.prev ? '' : 'disabled'} title="عرض المريضين السابقين">▶ السابق</button><button data-now="next" data-doc="${esc(doc)}" ${nav.next ? '' : 'disabled'} title="عرض المريضين التاليين">التالي ◀</button></span>`
         : `<button data-now="enter-id" data-id="${a.id}">⏵ أدخل الآن</button>`}</div></div></div>`;
   };
+  // a doctor not ticked: his appointments are hidden from the table too (nothing ticked: all shown)
+  apTrs().forEach(t => { const d = t._a.doctor || ''; t.classList.toggle('ap-hide', !!chosen.length && !!d && docs.includes(d) && !chosen.includes(d)); });
   box.innerHTML = `<div class="whom">عرض المريض الحالي لـ: ${docs.map(d => `<label><input type="checkbox" data-nd="${esc(d)}" ${chosen.includes(d) ? 'checked' : ''}> ${esc(docStyle(d).label)}</label>`).join('')}</div>` +
-    chosen.map(d => `<div class="now">${card(curOf(d), 'cur', d)}${card(nextOf(d), 'nxt', d)}</div>`).join('');
+    chosen.map(d => { const v = viewOf(d);
+      return `<div class="now"><div class="who">${esc(String(docStyle(d).label || d).replace(/^د\.?\s*/, ''))}</div>${card(v.cur, 'cur', d, v)}${card(v.nxt, 'nxt', d, v)}</div>`; }).join('');
   $$('[data-nd]', box).forEach(c => c.addEventListener('change', () => {
     NOW_DOCS = $$('[data-nd]', box).filter(x => x.checked).map(x => x.dataset.nd);
     try { localStorage.setItem('ap_now_docs', JSON.stringify(NOW_DOCS)); } catch (e) { }
@@ -483,11 +491,16 @@ function drawNow() {
   $$('[data-now]', box).forEach(b => b.addEventListener('click', () => {
     const k = b.dataset.now;
     const byId = id => apTrs().find(x => String(x._a.id) === id);
-    if (k === 'finish') apptFinish(b.dataset.doc);
+    const doc = b.dataset.doc;
+    if (k === 'finish') {             // تم: this patient is finished, then التالي
+      const t = byId(b.dataset.id);
+      if (t && t === curOf(doc)) { VIEW[doc] = 0; apptFinish(doc); }
+      else if (t) { t._set('done', ''); VIEW[doc] = (VIEW[doc] || 0) + 1; }
+    }
     else if (k === 'st') { const t = byId(b.dataset.id); if (t) t._set(stOf(t._a.status) === b.dataset.st ? '' : b.dataset.st); }
-    else if (k === 'prev' || k === 'next') { const t = k === 'prev' ? prevOf(b.dataset.doc) : nextRow(b.dataset.doc); if (t) apptSwap(b.dataset.doc, t); }
-    else if (k === 'enter') { const n = nextOf(b.dataset.doc); if (n) apptEnter(n); }
-    else { const t = apTrs().find(x => String(x._a.id) === b.dataset.id); if (t) apptEnter(t); }
+    else if (k === 'prev' || k === 'next') { VIEW[doc] = (VIEW[doc] || 0) + (k === 'next' ? 1 : -1); drawNow(); return; }   // view only
+    else if (k === 'enter') { VIEW[doc] = 0; const n = nextOf(doc); if (n) apptEnter(n); }
+    else { const t = byId(b.dataset.id); if (t) { Object.keys(VIEW).forEach(x => VIEW[x] = 0); apptEnter(t); } }
     apptResort($('#appts tbody'));
   }));
 }
