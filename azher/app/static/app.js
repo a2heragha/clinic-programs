@@ -747,11 +747,12 @@ function patientHeaderHTML(p, isNew) {
   <div class="card pcard">
     <div class="prow">
       ${PAT_FIELDS.map(([k, label, cls, attr]) => `<label class="${cls}">${label}<input data-f="${k}" value="${esc(p[k] || '')}" ${attr}></label>`).join('')}
-      ${isNew ? '' : `<button class="xray ${p.xray ? 'on' : ''}" id="xrayBtn" title="مسجّل في برنامج الأشعة؟">الأشعة ${p.xray ? '✓' : '✗'}</button>
+      ${isNew ? '' : `<button class="icon keybtn" id="keyBtn" title="الأسطر القديمة مقفلة — اضغط للسماح بتعديلها (يعود القفل عند فتح مريض آخر)">🔑</button>
+      <button class="xray ${p.xray ? 'on' : ''}" id="xrayBtn" title="مسجّل في برنامج الأشعة؟">الأشعة ${p.xray ? '✓' : '✗'}</button>
       <button class="icon rxbtn" id="rxBtn" title="كتابة وصفة">℞</button>
       <button class="icon" id="exBtn" title="طباعة تعليمات ما بعد القلع">🦷</button>
       <button class="icon" id="copyNA" title="نسخ الاسم والعمر (ويفتح برنامج الأشعة)">📋</button>
-      <button class="icon pn-btn" id="pnBtn" title="ملاحظة خاصة">🔒${p.private_note ? '<span class="dot"></span>' : ''}</button>
+      <button class="icon pn-btn" id="pnBtn" title="ملاحظة خاصة">📝${p.private_note ? '<span class="dot"></span>' : ''}</button>
       <button class="icon danger" id="delPat" title="حذف المريض">🗑</button>`}
     </div>
     <div class="prow2">
@@ -881,6 +882,10 @@ async function renderPatient(id, focusField) {
   tb.appendChild(workRow(null));
   d.works.slice().reverse().forEach(w => tb.appendChild(workRow(w)));
   $('#showLegacy').addEventListener('change', e => $$('tr.legacy', tb).forEach(r => r.classList.toggle('hidden', !e.target.checked)));
+  // lines of other days are locked; 🔑 opens them until another patient is opened
+  WORKS_OPEN = false;
+  lockWorks();
+  $('#keyBtn').addEventListener('click', () => { WORKS_OPEN = !WORKS_OPEN; lockWorks(); });
 
   renderSummary();
   if (focusField) { const el = $(`[data-f="${focusField}"]`, view); if (el) el.focus(); }
@@ -953,6 +958,21 @@ function copyText(text) {
   if (!ok && navigator.clipboard) navigator.clipboard.writeText(text).catch(() => { });
 }
 
+// lines dated another day cannot be changed (nor deleted) unless 🔑 was pressed; a new line is always today's
+let WORKS_OPEN = false;
+function lockWorks() {
+  const today = todayISO();
+  $$('#works tbody tr').forEach(tr => {
+    const w = tr._w || {}, isNew = tr.classList.contains('newrow');
+    const locked = !WORKS_OPEN && !isNew && !!w.id && (w.date || '') !== today;
+    tr.classList.toggle('locked', locked);
+    $$('input, button', tr).forEach(el => { el.disabled = locked; });
+    if (isNew) { const di = $('[data-w=date]', tr); if (di) di.disabled = !WORKS_OPEN; }   // new work: today only
+  });
+  const b = $('#keyBtn');
+  if (b) { b.classList.toggle('on', WORKS_OPEN); b.textContent = WORKS_OPEN ? '🔓' : '🔑';
+    b.title = WORKS_OPEN ? 'الأسطر القديمة مفتوحة للتعديل — اضغط لإعادة القفل' : 'الأسطر القديمة مقفلة — اضغط للسماح بتعديلها (يعود القفل عند فتح مريض آخر)'; }
+}
 function workRow(w) {
   const isNew = !w;
   w = w || { id: null, date: '', work_type: '', tooth: '', price_orig: null, price_final: null, paid: null, details: '', doctor: defDoc(), status: 'done', legacy: 0 };
@@ -984,6 +1004,7 @@ function workRow(w) {
       tr.classList.remove('newrow');
       $('td.num-col', tr).textContent = '…';
       tr.parentNode.insertBefore(workRow(null), tr);
+      lockWorks();
     }
     tr.classList.add('unsaved');
     enqueue(async () => {
@@ -1191,7 +1212,7 @@ function openPrivateNote() {
   const btn = $('#pnBtn'); const r = btn.getBoundingClientRect();
   const pop = document.createElement('div');
   pop.className = 'pn-pop';
-  pop.innerHTML = `<header><span>🔒</span><button class="small" id="pnClose" title="إغلاق">✕</button></header>
+  pop.innerHTML = `<header><span>📝</span><button class="small" id="pnClose" title="إغلاق">✕</button></header>
     <textarea id="pnText" dir="auto">${esc(CUR.patient.private_note || '')}</textarea>
     <div class="st" id="pnSt">تُحفظ تلقائياً. اضغط خارجها أو Esc للإغلاق.</div>`;
   document.body.appendChild(pop);
@@ -2054,7 +2075,7 @@ const TOURS = {
     ['#xrayBtn', 'الأشعة', 'أخضر ON: المريض مسجل في برنامج الأشعة. رمادي OFF: غير مسجل. نقرة واحدة للتغيير.'],
     ['#rxBtn', 'الوصفة', 'يفتح صفحة كتابة الوصفة وطباعتها، مع الاسم والعمر والطبيب جاهزة.'],
     ['#copyNA', 'نسخ الاسم والعمر', 'ينسخهما لتلصقهما في الراشيتة بـ Ctrl+V.'],
-    ['#pnBtn', 'الملاحظة الخاصة', 'ملاحظة لا تظهر إلا بالضغط على القفل، وتُحفظ أثناء الكتابة.'],
+    ['#pnBtn', 'الملاحظة الخاصة', 'ملاحظة لا تظهر إلا بالضغط على 📝، وتُحفظ أثناء الكتابة.'],
     ['#delPat', 'حذف المريض', 'يحذف الملف كله نهائياً بعد تأكيدين.'],
     ['[data-f=medical]', 'الأمراض والحساسية', 'الأمراض المزمنة والحساسية وصعوبات العلاج. الكتابة بالإنكليزي، و Alt+Shift يحوّلها للعربي.'],
     ['#famLine', 'العائلة', 'زر "+ ربط" يربط المريض بأفراد عائلته، فتظهر ديونهم هنا وفي التنبيه، والضغط على الاسم يفتح ملفه.'],
