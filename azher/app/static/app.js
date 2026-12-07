@@ -2231,3 +2231,29 @@ function showWelcome() {
     setInterval(check, 60000);
   });
 })();
+
+/* ------------------------------------------------------------ the whole program full screen (remembered) */
+(() => {
+  const btn = $('#fsBtn'); if (!btn) return;
+  const de = document.documentElement;
+  if (!de.requestFullscreen) { btn.classList.add('hidden'); return; }
+  const want = () => { try { return localStorage.getItem('az_fs') === '1'; } catch (e) { return false; } };
+  const keep = v => { try { localStorage.setItem('az_fs', v ? '1' : '0'); } catch (e) { } };
+  const go = () => de.requestFullscreen({ navigationUI: 'hide' }).catch(() => { });
+  btn.addEventListener('click', e => {
+    e.stopPropagation();
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => { }); else { keep(true); go(); }
+  });
+  // the browser allows full screen only after a click: the first click after opening restores it
+  const again = () => { if (want() && !document.fullscreenElement) go(); };
+  document.addEventListener('pointerdown', again, true);
+  document.addEventListener('keydown', e => { if (e.key !== 'Escape' && e.key !== 'F11') again(); }, true);
+  // leaving full screen with Esc: not wanted any more
+  let leaving = false;
+  addEventListener('beforeunload', () => { leaving = true; });
+  document.addEventListener('fullscreenchange', () => {
+    if (!document.fullscreenElement && !leaving) keep(false);   // left with Esc / F11: stays off
+    btn.textContent = document.fullscreenElement ? '🗗' : '⛶';
+    btn.title = document.fullscreenElement ? 'الخروج من ملء الشاشة' : 'ملء الشاشة';
+  });
+})();
