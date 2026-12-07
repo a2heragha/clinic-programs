@@ -468,18 +468,13 @@ function drawNow() {
   const chosen = nowDocs().filter(d => docs.includes(d));
   const card = (t, kind, doc, nav) => {
     const a = t && t._a;
-    if (!a) return `<div class="nc ${kind} empty"><div class="nm muted">${kind === 'cur' ? 'لا أحد في الداخل الآن' : 'لا يوجد'}</div>${kind === 'cur' && nextOf(doc) ? `<div class="acts col"><button class="primary" data-now="enter" data-doc="${esc(doc)}">⏵ أدخل التالي</button></div>` : ''}</div>`;
-    const when = a.time ? t12(a.time) : '—';
-    return `<div class="nc ${kind} full"><div class="nm" dir="auto">${esc(a.name || a.pname || '')}</div>
-      <div class="side"><div class="when">${when}</div>
-      <div class="acts col">${a.patient_id ? `<a class="btn" href="#/p/${a.patient_id}">↗ فتح الملف</a>` : ''}
-      ${kind === 'cur' ? `${APPT_ST.map(([st, l]) => `<button class="nst${stOf(a.status) === st ? ' on' : ''}" data-now="st" data-st="${st}" data-id="${a.id}">${l}</button>`).join('')}
-        <button class="primary" data-now="finish" data-doc="${esc(doc)}" data-id="${a.id}" title="يصبح «تم» ثم يُعرض التالي">✓ تم</button>
-        <span class="nav"><button data-now="prev" data-doc="${esc(doc)}" ${nav.prev ? '' : 'disabled'} title="عرض المريضين السابقين">▶ السابق</button><button data-now="next" data-doc="${esc(doc)}" ${nav.next ? '' : 'disabled'} title="عرض المريضين التاليين">التالي ◀</button></span>`
-        : `<button data-now="enter-id" data-id="${a.id}">⏵ أدخل الآن</button>`}</div></div></div>`;
+    const navs = `<button data-now="next" data-doc="${esc(doc)}" ${nav.next ? '' : 'disabled'} title="عرض المريضين التاليين">التالي ▶</button><button data-now="prev" data-doc="${esc(doc)}" ${nav.prev ? '' : 'disabled'} title="عرض المريضين السابقين">◀ السابق</button>`;
+    if (!a) return `<div class="nc ${kind} empty"><div class="nm muted">${kind === 'cur' ? 'لا أحد في الداخل الآن' : 'لا يوجد'}</div><div class="acts">${navs}</div></div>`;
+    return `<div class="nc ${kind} full"><div class="nm" dir="auto" title="${esc(a.name || a.pname || '')}">${esc(a.name || a.pname || '')}</div>
+      <div class="acts">${a.patient_id ? `<a class="btn" href="#/p/${a.patient_id}">↗ فتح الملف</a>` : ''}
+      ${APPT_ST.map(([st, l]) => `<button class="nst${stOf(a.status) === st ? ' on' : ''}" data-now="st" data-st="${st}" data-id="${a.id}">${l}</button>`).join('')}
+      ${navs}<span class="when">${a.time ? t12(a.time) : ''}</span></div></div>`;
   };
-  // a doctor not ticked: his appointments are hidden from the table too (nothing ticked: all shown)
-  apTrs().forEach(t => { const d = t._a.doctor || ''; t.classList.toggle('ap-hide', !!chosen.length && !!d && docs.includes(d) && !chosen.includes(d)); });
   box.innerHTML = `<div class="whom">عرض المريض الحالي لـ: ${docs.map(d => `<label><input type="checkbox" data-nd="${esc(d)}" ${chosen.includes(d) ? 'checked' : ''}> ${esc(docStyle(d).label)}</label>`).join('')}</div>` +
     chosen.map(d => { const v = viewOf(d);
       return `<div class="now"><div class="who">${esc(String(docStyle(d).label || d).replace(/^د\.?\s*/, ''))}</div>${card(v.cur, 'cur', d, v)}${card(v.nxt, 'nxt', d, v)}</div>`; }).join('');

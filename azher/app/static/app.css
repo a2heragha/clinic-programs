@@ -479,3 +479,10 @@ body.phone .pn-pop{width:92vw;left:4vw!important}
 #updBox .upd-in.ok{color:#15803d}
 
 #appts tbody tr.ap-hide{display:none}
+
+/* current / next: fixed height, the name across the box, one row of buttons under it */
+.apnow .nc,.apnow .nc.full,.apnow .nc.empty{height:132px;min-height:0;box-sizing:border-box;flex-direction:column;align-items:stretch;justify-content:space-between;gap:4px;padding:8px 14px}
+.apnow .nc.full .nm{flex:0 0 auto;font-size:clamp(30px,3.4vw,54px);line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.apnow .nc .acts{flex-direction:row;flex-wrap:nowrap;align-items:center;gap:5px;margin:0}
+.apnow .nc .acts button:disabled{opacity:.4}
+.apnow .nc .acts .when{margin-inline-start:auto;font-size:18px;font-weight:800;color:#13243a;text-align:start}
