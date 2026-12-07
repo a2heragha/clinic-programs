@@ -495,7 +495,9 @@ body.phone .pn-pop{width:92vw;left:4vw!important}
 .apnow .nc .acts .newf{color:#b45309;border-color:#f0c48a}
 
 /* patient page: lines of other days locked (🔑 opens them) */
-#works tr.locked input,#works tr.locked button{background:#f3f4f6;color:#334155;opacity:1;cursor:default;-webkit-text-fill-color:#334155}
+#works tr.locked td{background:#f3f4f6}
+#works tr.locked input,#works tr.locked button{background:transparent;opacity:1;cursor:default;-webkit-text-fill-color:currentColor}
+#works tr.locked td:not([class*=wt]) input{color:#334155}
 #works tr.locked .del{visibility:hidden}
 #works tr.newrow input[data-w=date]:disabled{background:#f3f4f6}
 .keybtn.on{background:#fde68a;border-color:#f59e0b}
