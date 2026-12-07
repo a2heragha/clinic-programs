@@ -99,7 +99,7 @@ def _supa(url, payload, timeout):
 
 
 def call(url, token, action, timeout=40, **payload):
-    payload.update({'token': token, 'action': action})
+    payload.update({'token': token, 'action': action, 'v': 2})
     if is_supabase(url):
         if action == 'db_push':          # the database copy goes in parts; the last part publishes it
             data = payload.pop('data') or ''

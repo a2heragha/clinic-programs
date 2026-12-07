@@ -1072,7 +1072,9 @@ class Handler(BaseHTTPRequestHandler):
             conn.commit()
             threading.Thread(target=cloudsync.sync_once, args=(lambda p: connect(p), DB_PATH, WRITE_LOCK),
                              kwargs={'backup': bool(b.get('backup')), 'force_patients': bool(b.get('backup'))}, daemon=True).start()
-            if handoff.STATE['enabled'] and handoff.STATE['holder']:
+            if handoff.STATE['enabled'] and handoff.STATE['multi']:
+                threading.Thread(target=handoff.tick_multi, daemon=True).start()
+            elif handoff.STATE['enabled'] and handoff.STATE['holder']:
                 threading.Thread(target=lambda: handoff.push_db(force=False), daemon=True).start()
             return {'ok': True}
         if p0 == 'dups' and method == 'POST':

@@ -21,7 +21,10 @@ ALIVE_MS = 90 * 1000      # a holder silent for longer than this is considered s
 HANDOVER_WAIT = 180       # seconds a starting device waits for the other one to upload and hand over
 POLL = 4                  # seconds between lease checks while waiting
 STATE = {'why': '', 'enabled': False, 'holder': False, 'readonly': False, 'offline': False, 'conflict': False,
-         'other': '', 'seq': 0, 'last_push': None, 'error': None}
+         'other': '', 'seq': 0, 'last_push': None, 'error': None, 'multi': False, 'pending': 0, 'opseq': 0, 'last_sync': None}
+# several devices at the same time (Supabase): settings copied between devices; a full copy for new devices now and then
+META_KEYS = ('app_title', 'free_work_types', 'default_doctor', 'clinic_footer', 'clinic_title', 'extract_text', 'prayer_cfg')
+SNAPSHOT_EVERY = 3 * 3600
 _push_lock = threading.Lock()
 CTX = {}
 
@@ -204,6 +207,13 @@ def pull_db(L):
         if os.path.exists(x):
             os.remove(x)
     os.replace(part, db_path)
+    if r.get('ops_on'):                         # several devices: this copy includes the changes up to opseq
+        c = _conn()
+        try:
+            prepare_multi(c, int(r.get('opseq') or 0))
+            c.commit()
+        finally:
+            c.close()
     save_local(db_path, {'seq': int(r['seq']), 'sig': db_sig(db_path)})
     STATE['seq'] = int(r['seq'])
     print(' Downloaded the newest data (saved by %s)' % (r.get('by') or 'the other device'))
@@ -267,6 +277,8 @@ def startup(cfg, db_path, write_lock):
     print(' Checking for newer data online ...')
     try:
         L = _call('lease')
+        if cloudsync.is_supabase(link[0]) and not CTX.get('legacy'):
+            return start_multi(L, db_path)
         if alive_other(L):
             if not ask('البرنامج يعمل الآن على: %s\n\nهل تريد نقله إلى هذا الجهاز؟\n'
                        'سيحفظ ذلك الجهاز آخر بياناته ثم يتوقف عن التعديل.' % (L.get('name') or '?')):
@@ -316,8 +328,8 @@ def startup(cfg, db_path, write_lock):
 
 # ------------------------------------------------------------------ while running
 def can_sync():
-    """the appointment sync may only run on the device holding the program"""
-    return not STATE['enabled'] or (STATE['holder'] and not STATE['readonly'])
+    """the appointment sync may only run on the device holding the program (several devices: on every device)"""
+    return not STATE['enabled'] or STATE['multi'] or (STATE['holder'] and not STATE['readonly'])
 
 
 def hand_over():
@@ -332,6 +344,8 @@ def hand_over():
 def tick():
     if not STATE['enabled'] or STATE['readonly'] or STATE['conflict']:
         return
+    if STATE['multi']:
+        return tick_multi()
     try:
         L = _call('beat', timeout=60)
         STATE['offline'] = False
@@ -375,6 +389,8 @@ def final_push():
     """on closing: last upload + let the other device start at once"""
     if not STATE['enabled'] or not STATE['holder'] or STATE['readonly']:
         return
+    if STATE['multi']:
+        return final_multi()
     STATE['readonly'] = True
     try:
         push_db(final=True)
@@ -401,3 +417,206 @@ def install_close_handler():
         ctypes.windll.kernel32.SetConsoleCtrlHandler(handler, True)
     except Exception:
         pass
+
+
+# ================================================================== several devices at the same time (opsync.py)
+# Same way as Dr. Zakaria's program: every device works on its own copy; its changes are numbered online (Supabase)
+# and applied on every other device about every 20 seconds. No hand-over, no read-only device.
+def _conn():
+    from common import connect
+    return connect(CTX['db'])
+
+
+def get_cursor(c=None):
+    own = c is None
+    c = c or _conn()
+    try:
+        r = c.execute("SELECT v FROM meta WHERE k='ops_cursor'").fetchone()
+        return int(r[0]) if r and r[0] not in (None, '') else None
+    except sqlite3.Error:
+        return None
+    finally:
+        if own:
+            c.close()
+
+
+def set_cursor(c, v):
+    c.execute("INSERT OR REPLACE INTO meta(k,v) VALUES('ops_cursor',?)", (str(int(v)),))
+    STATE['opseq'] = int(v)
+
+
+def prepare_multi(c, cursor):
+    """this database takes part in the change list from `cursor` on"""
+    import opsync
+    from common import init_schema
+    init_schema(c)
+    opsync.install(c, META_KEYS)
+    c.execute('DELETE FROM oplog')
+    set_cursor(c, cursor)
+
+
+def pending_now():
+    import opsync
+    c = _conn()
+    try:
+        n = opsync.pending(c)
+    finally:
+        c.close()
+    STATE['pending'] = n
+    return n
+
+
+def start_multi(L, db_path):
+    import opsync
+    STATE.update(multi=True, holder=True, readonly=False)
+    cur = get_cursor() if os.path.exists(db_path) else None
+    st = load_local(db_path)
+    if L.get('ops_on'):
+        if cur is None:
+            # first start of this device on the new way: the shared copy (with its place in the change list)
+            if os.path.exists(db_path) and st.get('sig') and not st.get('clean') and db_sig(db_path) != st['sig']:
+                print(' Note: this device had changes that were never uploaded - its copy is kept in data/before-download.')
+            print(' Several devices: downloading the shared data ...')
+            if not pull_db(L) and get_cursor() is None:
+                if not count_patients(db_path):
+                    tell(NO_DATA)
+                    sys.exit(0)
+                raise RuntimeError('the shared copy could not be downloaded')
+    else:
+        if alive_other(L):
+            # a device with the previous program is still working: one at a time until it is closed
+            print(' %s is still working the previous way - one device at a time until it is closed.' % (L.get('name') or 'Another device'))
+            STATE.update(multi=False, holder=False)
+            CTX['legacy'] = True
+            return startup_legacy(db_path)
+        # the very first device: catch up with the newest full copy, then start the change list
+        rs, ls = int(L.get('seq') or 0), int(st.get('seq') or 0)
+        if rs > ls or (rs and not os.path.exists(db_path)):
+            pull_db(L)
+        if not count_patients(db_path):
+            tell(NO_DATA)
+            sys.exit(0)
+        c = _conn()
+        try:
+            from common import init_schema
+            init_schema(c)
+            floor = opsync.id_max(c)
+        finally:
+            c.close()
+        r = _call('ops_init', timeout=60, floor=floor)
+        if r.get('already'):                  # another device started it at the same moment: take its copy
+            return start_multi(_call('lease', timeout=25), db_path)
+        c = _conn()
+        try:
+            with CTX['write_lock']:
+                prepare_multi(c, 0)
+                c.commit()
+        finally:
+            c.close()
+        print(' Several devices: this device started the shared change list.')
+        push_snapshot(force=True)
+    c = _conn()
+    try:
+        with CTX['write_lock']:
+            from common import init_schema
+            init_schema(c)
+            opsync.install(c, META_KEYS)          # new columns since the last start are included
+            c.commit()
+    finally:
+        c.close()
+    STATE['opseq'] = get_cursor() or 0
+    sync_round()
+
+
+def startup_legacy(db_path):
+    link = CTX['link']
+    STATE['enabled'] = True
+    cfg = {'sync_url': link[0], 'sync_token': link[1]}
+    return startup(cfg, db_path, CTX['write_lock'])
+
+
+def _log_fn(kind, text):
+    print(' [%s] %s' % (kind, text))
+
+
+def sync_round():
+    """send this device's changes, then apply the others'"""
+    import opsync
+    c = _conn()
+    try:
+        sent = opsync.push(c, lambda a, **kw: _call(a, **kw), CTX['write_lock'], pc_id())
+        got = opsync.pull(c, lambda a, **kw: _call(a, **kw), CTX['write_lock'], pc_id(),
+                          lambda: get_cursor(c) or 0, set_cursor, _log_fn)
+        STATE['pending'] = opsync.pending(c)
+    finally:
+        c.close()
+    STATE['last_sync'] = datetime.datetime.now().strftime('%H:%M:%S')
+    if sent:
+        STATE['last_push'] = datetime.datetime.now().strftime('%H:%M')
+    return sent, got
+
+
+def push_snapshot(force=False):
+    """a full copy for devices starting fresh — only when everything of this device is sent
+    (so the copy and its place in the change list match)"""
+    import opsync
+    db_path = CTX['db']
+    if not count_patients(db_path):
+        return False
+    if not force and time.time() - CTX.get('snap_t', 0) < SNAPSHOT_EVERY:
+        return False
+    with CTX['write_lock']:
+        c = _conn()
+        try:
+            if opsync.pending(c):
+                return False
+            cur = get_cursor(c) or 0
+        finally:
+            c.close()
+        data = snapshot(db_path)
+    r = _call('db_push', timeout=300, data=base64.b64encode(data).decode('ascii'), opseq=cur)
+    CTX['snap_t'] = time.time()
+    if not r.get('skipped'):
+        st = load_local(db_path)
+        st.update(seq=int(r['seq']), sig=db_sig(db_path), clean=True)
+        save_local(db_path, st)
+        STATE['seq'] = int(r['seq'])
+    return True
+
+
+def tick_multi():
+    if get_cursor() is None:                  # started without internet before this device joined: restart it online
+        STATE['error'] = 'أعد تشغيل البرنامج والإنترنت متصل حتى ينضم هذا الجهاز'
+        return
+    try:
+        sync_round()
+        STATE['offline'] = False
+        STATE['error'] = None
+    except (urllib.error.URLError, OSError):
+        STATE['offline'] = True
+        STATE['error'] = 'No internet'
+        return
+    except Exception as e:
+        if STATE['error'] != str(e):
+            print(' Sync: %s' % e)
+        STATE['error'] = str(e)
+        return
+    if not CTX.get('snap_t'):
+        CTX['snap_t'] = time.time()           # the first full copy 3 hours after the start
+    try:
+        push_snapshot()
+    except Exception as e:
+        print(' Full copy: %s' % e)
+
+
+def final_multi():
+    """Close button: everything of this device online before the program stops"""
+    try:
+        sync_round()
+        if pending_now():
+            raise RuntimeError('%d changes are still waiting' % STATE['pending'])
+        print(' Last data uploaded.')
+        return True
+    except Exception as e:
+        print(' Last upload failed: %s' % e)
+        return False

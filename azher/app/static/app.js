@@ -1953,8 +1953,10 @@ async function pcPoll() {
   b.classList.remove('hidden');
   const ro = PC.readonly || PC.conflict;
   b.className = 'pcb' + (ro ? ' ro' : PC.offline ? ' off' : '');
-  b.textContent = ro ? '🔒 للقراءة فقط' : (PC.phone ? '📱 يعمل على الهاتف' : '💻 يعمل على الحاسبة') + (PC.offline ? ' · بلا إنترنت' : '');
-  b.title = 'رقم النسخة على Drive: ' + (PC.seq || 0) + (PC.last_push ? ' · آخر رفع ' + PC.last_push : '') + (PC.error ? '\n' + PC.error : '');
+  b.textContent = ro ? '🔒 للقراءة فقط' : PC.multi ? '🔁 ' + (PC.offline ? 'بلا إنترنت' : PC.pending ? PC.pending + ' تعديل ينتظر' : 'متزامن')
+    : (PC.phone ? '📱 يعمل على الهاتف' : '💻 يعمل على الحاسبة') + (PC.offline ? ' · بلا إنترنت' : '');
+  b.title = PC.multi ? 'عدة أجهزة في الوقت نفسه' + (PC.last_sync ? ' · آخر مزامنة ' + PC.last_sync : '') + (PC.error ? '\n' + PC.error : '')
+    : 'رقم النسخة على Drive: ' + (PC.seq || 0) + (PC.last_push ? ' · آخر رفع ' + PC.last_push : '') + (PC.error ? '\n' + PC.error : '');
   document.body.classList.toggle('readonly', !!ro);
   bar.classList.toggle('hidden', !ro);
   if (PC.conflict) bar.textContent = '⚠ الجهاز الآخر حفظ بيانات أحدث بينما كان هذا الجهاز بلا إنترنت — أغلق البرنامج هنا وافتحه من جديد لتنزيل أحدث نسخة.';
@@ -1969,9 +1971,13 @@ async function drawPcSettings() {
       : '<span class="muted">التناوب بين الحاسبة والهاتف: غير مفعّل — يحتاج رابط المزامنة ورمزها في «المزامنة السحابية»، ثم إعادة تشغيل البرنامج.</span>';
     return;
   }
-  el.innerHTML = `<b>التناوب بين الحاسبة والهاتف:</b> مفعّل ✓ — هذا الجهاز: <b dir="auto">${esc(PC.me || '')}</b> ${PC.phone ? '(الهاتف)' : '(الحاسبة)'}
+  el.innerHTML = PC.multi ? `<b>العمل على عدة أجهزة في الوقت نفسه:</b> مفعّل ✓ — هذا الجهاز: <b dir="auto">${esc(PC.me || '')}</b> ${PC.phone ? '(الهاتف)' : '(الحاسبة)'}
+    · ينتظر الإرسال: <b>${PC.pending || 0}</b> · رقم آخر تعديل: <b>${PC.opseq || 0}</b>${PC.last_sync ? ' · آخر مزامنة ' + esc(PC.last_sync) : ''}${PC.error ? ` · <span style="color:var(--warn)">${esc(PC.error)}</span>` : ''}<br>
+    <span class="muted">كل جهاز يعمل على نسخته، وتنتقل تعديلاته إلى بقية الأجهزة كل 20 ثانية تقريباً (وعند الإغلاق). بلا إنترنت تُحفظ التعديلات وتُرسل عند عودته.</span>`
+    : `<b>التناوب بين الحاسبة والهاتف:</b> مفعّل ✓ — هذا الجهاز: <b dir="auto">${esc(PC.me || '')}</b> ${PC.phone ? '(الهاتف)' : '(الحاسبة)'}
     · نسخة Drive رقم <b>${PC.seq || 0}</b>${PC.last_push ? ' · آخر رفع ' + esc(PC.last_push) : ''}${PC.error ? ` · <span style="color:var(--warn)">${esc(PC.error)}</span>` : ''}<br>
-    <span class="muted">يرفع البرنامج قاعدة البيانات إلى الإنترنت كل دقيقتين وعند الإغلاق. عند فتحه على الجهاز الآخر يستلم أحدث نسخة ويصبح هذا الجهاز للقراءة فقط.</span>
+    <span class="muted">يرفع البرنامج قاعدة البيانات إلى الإنترنت كل دقيقتين وعند الإغلاق. عند فتحه على الجهاز الآخر يستلم أحدث نسخة ويصبح هذا الجهاز للقراءة فقط.</span>`;
+  el.innerHTML += `
     ${PC.phone ? '' : '<div style="margin-top:4px"><button class="small" id="phLink">📱 ربط تطبيق الهاتف — عرض الرابط والرمز</button> <span id="phLinkBox"></span></div>'}`;
   const b = $('#phLink');
   if (b) b.addEventListener('click', async () => {
