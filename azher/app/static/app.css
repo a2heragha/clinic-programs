@@ -501,3 +501,5 @@ body.phone .pn-pop{width:92vw;left:4vw!important}
 #works tr.locked .del{visibility:hidden}
 #works tr.newrow input[data-w=date]:disabled{background:#f3f4f6}
 .keybtn.on{background:#fde68a;border-color:#f59e0b}
+
+.lostbar{position:sticky;top:0;z-index:50;background:#b91c1c;color:#fff;font-weight:700;font-size:16px;text-align:center;padding:10px 12px}

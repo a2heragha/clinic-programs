@@ -816,6 +816,9 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError('البرنامج انتقل إلى %s — هذا الجهاز للقراءة فقط. أغلق البرنامج وأعد تشغيله هنا لاستلامه.'
                                % (handoff.STATE.get('other') or 'الجهاز الآخر'), 423)
             if method == 'POST' and p0 == 'shutdown':
+                # only on the computer running the program: another computer showing it by its address cannot stop it
+                if self.client_address[0] not in ('127.0.0.1', '::1'):
+                    raise ApiError('يُغلق البرنامج من الحاسبة التي يعمل عليها فقط', 403)
                 threading.Thread(target=shutdown_now, daemon=True).start()
                 res = {'ok': True, 'handoff': handoff.STATE['enabled']}
             elif method == 'POST' and p0 in ('xray_browse', 'xray_launch'):
@@ -889,7 +892,8 @@ class Handler(BaseHTTPRequestHandler):
             return dict(cloudsync.STATE, url=url, has_token=bool(token),
                         pending=conn.execute('SELECT COUNT(*) FROM appointments WHERE uid IS NOT NULL AND updated_at > COALESCE(synced_at,0)').fetchone()[0])
         if p0 == 'pc':           # which device holds the program (hand-over through Google Drive)
-            return dict(handoff.STATE, me=handoff.pc_name(), phone=IS_PHONE)
+            return dict(handoff.STATE, me=handoff.pc_name(), phone=IS_PHONE,
+                        local=self.client_address[0] in ('127.0.0.1', '::1'))
         if p0 == 'phone_link':   # link + code typed once into the phone app — shown only on the clinic PC itself
             if self.client_address[0] not in ('127.0.0.1', '::1'):
                 raise ApiError('يُعرض الرمز على حاسبة العيادة نفسها فقط', 403)

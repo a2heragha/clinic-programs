@@ -6,6 +6,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const REMOTE = !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);   // shown on another computer by its address
 const todayISO = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
 const norm = s => String(s || '').trim().replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
   .replace(/[ً-ْـ]/g, '').replace(/\s+/g, ' ').toLowerCase();
@@ -121,8 +122,8 @@ async function runQueue() {
       Q.failing = false;
       if (it.onDone) try { it.onDone(); } catch (e) { console.error(e); }
     } catch (e) {
-      if (e instanceof HttpError) { Q.items.shift(); toast(e.message, true); }
-      else { Q.failing = true; netState(); await sleep(3000); }
+      if (e instanceof HttpError && !(e.status >= 502)) { Q.items.shift(); toast(e.message, true); }
+      else { Q.failing = true; netState(); if (REMOTE) lostBar(true); await sleep(3000); }
     }
     netState();
   }
@@ -1980,11 +1981,22 @@ setInterval(cloudPoll, 30000);
 
 /* ------------------------------------------------------------ the clinic PC and the phone in turn (Google Drive hand-over) */
 let PC = null;
+// another computer showing the program by its address: no Close button there, and a clear warning when the
+// computer running the program cannot be reached (changes wait in this page until it answers again)
+function lostBar(lost) {
+  let el = $('#lostBar');
+  if (!lost) { if (el) el.remove(); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'lostBar'; el.className = 'lostbar'; document.body.prepend(el); }
+  el.textContent = '⚠ لا اتصال بالحاسبة التي يعمل عليها البرنامج' + (PC && PC.me ? ' (' + PC.me + ')' : '') +
+    ' — لا تغلق هذه الصفحة' + (Q.items.length ? '؛ ' + Q.items.length + ' تعديل ينتظر ويُحفظ تلقائياً عند عودة الاتصال' : '') + '.';
+}
 async function pcPoll() {
-  try { PC = await api('GET', '/api/pc'); } catch (e) { return; }
+  try { PC = await api('GET', '/api/pc'); } catch (e) { if (REMOTE && (!(e instanceof HttpError) || e.status >= 502)) lostBar(true); return; }
+  if (REMOTE) lostBar(false);
   const b = $('#pcBadge'), cb = $('#closeBtn'), bar = $('#roBar');
-  if (!PC.enabled) { b.classList.add('hidden'); cb.classList.toggle('hidden', !IS_APP); bar.classList.add('hidden'); document.body.classList.remove('readonly'); return; }
-  cb.classList.remove('hidden');
+  if (PC.local === false) cb.classList.add('hidden');
+  if (!PC.enabled) { b.classList.add('hidden'); cb.classList.toggle('hidden', !IS_APP || PC.local === false); bar.classList.add('hidden'); document.body.classList.remove('readonly'); return; }
+  cb.classList.toggle('hidden', PC.local === false);
   b.classList.remove('hidden');
   const ro = PC.readonly || PC.conflict;
   b.className = 'pcb' + (ro ? ' ro' : PC.offline ? ' off' : '');
@@ -2045,7 +2057,7 @@ async function closeProgram(sw) {
 $('#closeBtn').addEventListener('click', () => closeProgram(false));
 // the phone app: back to the PIN screen (the secretary's appointments)
 if (IS_APP && window.ClinicApp.switchUser) { $('#userBtn').classList.remove('hidden'); $('#userBtn').addEventListener('click', () => closeProgram(true)); }
-setInterval(pcPoll, 15000);
+setInterval(pcPoll, REMOTE ? 5000 : 15000);
 
 /* ------------------------------------------------------------ help: guided tour with pointers */
 const TOURS = {
