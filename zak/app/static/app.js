@@ -1435,6 +1435,11 @@ async function viewCalc(v, params) {
       ca: lab('CA'), alb: lab('ALB'), ast: lab('AST'), alt: lab('ALT'), plt: lab('PLT'), bili: lab('TBIL'), inr: lab('INR'), na: lab('NA'), hr: x.hr || '', hb: lab('HB') };
     const lines = (d.patient.chronic || '').toLowerCase();
     pre.htn = /hypertens|\bht\b|htn/.test(lines); pre.dm = /diabet|\bdm\b/.test(lines); pre.sbp = (d.visits.find(y => y.bp_sys) || {}).bp_sys || ''; pre.trt = pre.htn; pre.smk = /^current/i.test(d.patient.smoking || ''); pre.chf = /heart failure/.test(lines); pre.e = age > 65; pre.a = age >= 65;
+    // PREVENT: BMI from today's weight and height, eGFR from the last creatinine, statin from the current medicines
+    const bm = C.bmi(+pre.w, +pre.h); if (bm) pre.bmi = bm.toFixed(1);
+    const eg = pre.cr && age && pre.sex ? C.egfr(+pre.cr, age, pre.sex) : null; if (eg) pre.egfr = Math.round(eg);
+    const cm = currentMeds();
+    pre.statin = (cm.length ? cm : (Array.isArray(x.meds) ? x.meds : [])).some(m => /statin|rosuva|atorva|simva|prava|pitava|fluva|lova|crestor|lipitor|ezetimibe\s*\/\s*(simva|rosuva|atorva)/i.test(typeof m === 'string' ? m : (m && (m.name || m.drug)) || ''));
   }
   const cur = CALCS.find(c => c.id === (params.c || localStorageGet('calcTab'))) || CALCS[0];
   v.innerHTML = `${params.p ? `<div class="card slim"><h3>Calculators — <span class="ar" style="text-transform:none">${esc(P.patient.name)}</span> <span class="muted small" style="text-transform:none">(filled from the file — check the values)</span> <span class="sp"></span><button data-back>← Back to visit</button></h3></div>` : ''}

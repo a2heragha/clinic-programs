@@ -47,7 +47,7 @@ const NAV_ICON = { '#/today': 'today', '#/new': 'new', '#/log': 'log', '#/calc':
 function decorateNav() {
   $$('#nav [data-go]').forEach(b => { if (!b.querySelector('svg')) { b.title = b.textContent.trim(); b.innerHTML = ic(NAV_ICON[b.dataset.go] || 'dot') + '<span>' + b.textContent.trim() + '</span>'; } });
 }
-const CALC_ICON = { bmi: 'body', egfr: 'kidney', crcl: 'kidney', ldl: 'drop', homa: 'drop', ca: 'labs', ag: 'labs', qtc: 'heart', fib4: 'labs', meld: 'labs', child: 'labs',
+const CALC_ICON = { prevent: 'heart', bmi: 'body', egfr: 'kidney', crcl: 'kidney', ldl: 'drop', homa: 'drop', ca: 'labs', ag: 'labs', qtc: 'heart', fib4: 'labs', meld: 'labs', child: 'labs',
   cha: 'heart', hasbled: 'drop', curb: 'lung', wpe: 'lung', wdvt: 'body', ascvd: 'heart' };
 
 /* ============================================================ colour themes */
@@ -531,6 +531,49 @@ CALCS.push({ id: 'ascvd', t: 'ASCVD 10-year risk (PCE)', f: [['age', 'Age (40–
   r: v => { if (v.age && (v.age < 40 || v.age > 79)) return ['Valid for age 40–79 only', 'mid']; const r = C.ascvd(v); if (r == null) return null;
     return [`10-year ASCVD risk ${r.toFixed(1)}% — ${r < 5 ? 'low' : r < 7.5 ? 'borderline' : r < 20 ? 'intermediate: moderate/high-intensity statin' : 'high: high-intensity statin'}`, r >= 20 ? 'abn' : r >= 7.5 ? 'mid' : 'ok']; },
   n: 'Pooled Cohort Equations (ACC/AHA 2013). For known ASCVD (MI, stroke, PCI) the patient is already high risk — do not use.' });
+/* AHA PREVENT (Khan et al., Circulation 2023) — base model, sex-specific, race-free.
+   coefficient order: const, age, age², non-HDL, HDL, SBP<110, SBP>110, DM, smoker, eGFR<60, eGFR>60, BP drugs, statin,
+   BP drugs×SBP>110, statin×non-HDL, age×non-HDL, age×HDL, age×SBP>110, age×DM, age×smoker, age×eGFR<60, BMI<30, BMI>30, age×BMI>30 */
+const PREVENT = {
+  cvd10: { F: [-3.307728, 0.7939329, 0, 0.0305239, -0.1606857, -0.2394003, 0.3600781, 0.8667604, 0.5360739, 0.6045917, 0.0433769, 0.3151672, -0.1477655, -0.0663612, 0.1197879, -0.0819715, 0.0306769, -0.0946348, -0.27057, -0.078715, -0.1637806, 0, 0, 0],
+           M: [-3.031168, 0.7688528, 0, 0.0736174, -0.0954431, -0.4347345, 0.3362658, 0.7692857, 0.4386871, 0.5378979, 0.0164827, 0.288879, -0.1337349, -0.0475924, 0.150273, -0.0517874, 0.0191169, -0.1049477, -0.2251948, -0.0895067, -0.1543702, 0, 0, 0] },
+  ascvd10: { F: [-3.819975, 0.719883, 0, 0.1176967, -0.151185, -0.0835358, 0.3592852, 0.8348585, 0.4831078, 0.4864619, 0.0397779, 0.2265309, -0.0592374, -0.0395762, 0.0844423, -0.0567839, 0.0325692, -0.1035985, -0.2417542, -0.0791142, -0.1671492, 0, 0, 0],
+             M: [-3.500655, 0.7099847, 0, 0.1658663, -0.1144285, -0.2837212, 0.3239977, 0.7189597, 0.3956973, 0.3690075, 0.0203619, 0.2036522, -0.0865581, -0.0322916, 0.114563, -0.0300005, 0.0232747, -0.0927024, -0.2018525, -0.0970527, -0.1217081, 0, 0, 0] },
+  hf10: { F: [-4.310409, 0.8998235, 0, 0, 0, -0.4559771, 0.3576505, 1.038346, 0.583916, 0.7451638, 0.0557087, 0.3534442, 0, -0.0981511, 0, 0, 0, -0.0946663, -0.3581041, -0.1159453, -0.1884289, -0.0072294, 0.2997706, -0.003878],
+          M: [-3.946391, 0.8972642, 0, 0, 0, -0.6811466, 0.3634461, 0.923776, 0.5023736, 0.6926917, 0.0251827, 0.2980922, 0, -0.0497731, 0, 0, 0, -0.1289201, -0.3040924, -0.1401688, -0.1797778, -0.0485841, 0.3726929, 0.0068126] },
+  cvd30: { F: [-1.318827, 0.5503079, -0.0928369, 0.0409794, -0.1663306, -0.1628654, 0.3299505, 0.6793894, 0.3196112, 0.1857101, 0.0553528, 0.2894, -0.075688, -0.056367, 0.1071019, -0.0751438, 0.0301786, -0.0998776, -0.3206166, -0.1607862, -0.1450788, 0, 0, 0],
+           M: [-1.148204, 0.4627309, -0.0984281, 0.0836088, -0.1029824, -0.2140352, 0.2904325, 0.5331276, 0.2141914, 0.1155556, 0.0603775, 0.232714, -0.0272112, -0.0384488, 0.134192, -0.0511759, 0.0165865, -0.1101437, -0.2585943, -0.1566406, -0.1166776, 0, 0, 0] },
+  ascvd30: { F: [-1.974074, 0.4669202, -0.0893118, 0.1256901, -0.1542255, -0.0018093, 0.322949, 0.6296707, 0.268292, 0.100106, 0.0499663, 0.1875292, 0.0152476, -0.0276123, 0.0736147, -0.0521962, 0.0316918, -0.1046101, -0.2727793, -0.1530907, -0.1299149, 0, 0, 0],
+             M: [-1.736444, 0.3994099, -0.0937484, 0.1744643, -0.120203, -0.0665117, 0.2753037, 0.4790257, 0.1782635, -0.0218789, 0.0602553, 0.1421182, 0.0135996, -0.0218265, 0.1013148, -0.0312619, 0.020673, -0.0920935, -0.2159947, -0.1548811, -0.0712547, 0, 0, 0] },
+  hf30: { F: [-2.205379, 0.6254374, -0.0983038, 0, 0, -0.3919241, 0.3142295, 0.8330787, 0.3438651, 0.2981642, 0.0667159, 0.333921, 0, -0.0893177, 0, 0, 0, -0.0974299, -0.404855, -0.1982991, -0.1564215, 0.0594874, 0.2525536, -0.0035619],
+          M: [-1.95751, 0.5681541, -0.1048388, 0, 0, -0.4761564, 0.30324, 0.6840338, 0.2656273, 0.2541805, 0.0638923, 0.2583631, 0, -0.0391938, 0, 0, 0, -0.1269124, -0.3273572, -0.2043019, -0.1342618, 0.0833107, 0.26999, -0.0182831] },
+};
+C.prevent = (k, v) => {   // risk % ; cholesterol in mg/dL (× 0.02586 → mmol/L)
+  const b = PREVENT[k][v.sex], a = (v.age - 55) / 10, nh = 0.02586 * (v.tc - v.hdl) - 3.5, h = (0.02586 * v.hdl - 1.3) / 0.3;
+  const sl = (Math.min(v.sbp, 110) - 110) / 20, sh = (Math.max(v.sbp, 110) - 130) / 20;
+  const el = (Math.min(v.egfr, 60) - 60) / -15, eh = (Math.max(v.egfr, 60) - 90) / -15;
+  const bl = v.bmi ? (Math.min(v.bmi, 30) - 25) / 5 : 0, bh = v.bmi ? (Math.max(v.bmi, 30) - 30) / 5 : 0;
+  const dm = v.dm ? 1 : 0, sm = v.smk ? 1 : 0, rx = v.trt ? 1 : 0, st = v.statin ? 1 : 0;
+  const t = [1, a, a * a, nh, h, sl, sh, dm, sm, el, eh, rx, st, rx * sh, st * nh, a * nh, a * h, a * sh, a * dm, a * sm, a * el, bl, bh, a * bh];
+  const x = t.reduce((s, ti, i) => s + ti * b[i], 0);
+  return 100 * Math.exp(x) / (1 + Math.exp(x));
+};
+CALCS.push({ id: 'prevent', t: 'PREVENT score (AHA 2023)', f: [['age', 'Age (30–79)'], ['sex', 'Sex', 'sex'], ['tc', 'Total cholesterol (mg/dL)'], ['hdl', 'HDL (mg/dL)'], ['sbp', 'Systolic BP'],
+  ['bmi', 'BMI (kg/m²) — for heart failure'], ['egfr', 'eGFR (mL/min/1.73m²)'], ['dm', 'Diabetes', 'ck'], ['smk', 'Current smoker', 'ck'], ['trt', 'On BP treatment', 'ck'], ['statin', 'On a statin', 'ck']],
+  r: v => {
+    const { age, sex, tc, hdl, sbp, egfr, bmi } = v;
+    if (!age || !sex || !tc || !hdl || !sbp || !egfr) return null;
+    const bad = [age < 30 || age > 79 ? 'age 30–79' : '', tc < 130 || tc > 320 ? 'TC 130–320' : '', hdl < 20 || hdl > 100 ? 'HDL 20–100' : '', sbp < 90 || sbp > 200 ? 'SBP 90–200' : '',
+      egfr < 15 || egfr > 140 ? 'eGFR 15–140' : '', bmi && (bmi < 18.5 || bmi > 39.9) ? 'BMI 18.5–39.9' : ''].filter(Boolean);
+    if (bad.length) return ['Outside the range of the equations: ' + bad.join(', '), 'mid'];
+    const f = k => C.prevent(k, v).toFixed(1) + '%';
+    const cvd = C.prevent('cvd10', v), asc = C.prevent('ascvd10', v);
+    let out = `10-year: total CVD ${f('cvd10')} · ASCVD ${f('ascvd10')}` + (bmi ? ` · heart failure ${f('hf10')}` : ' · heart failure: enter BMI');
+    if (age <= 59) out += ` — 30-year: total CVD ${f('cvd30')} · ASCVD ${f('ascvd30')}` + (bmi ? ` · heart failure ${f('hf30')}` : '');
+    out += ` — ${cvd < 5 ? 'low risk (< 5%)' : cvd < 7.5 ? 'borderline (5–7.5%)' : cvd < 20 ? 'intermediate (7.5–20%)' : 'high (≥ 20%)'}`;
+    return [out, cvd >= 20 ? 'abn' : cvd >= 7.5 ? 'mid' : 'ok'];
+  },
+  n: 'AHA PREVENT equations (Khan et al., Circulation 2023), base model: no race, includes eGFR, BMI (heart failure) and statin use. Categories by 10-year total CVD risk. 30-year risk only for age 30–59. Not for patients with known CVD.' });
 CALCS.push({ id: 'ganzoni', t: 'Iron deficit — Ganzoni', f: [['w', 'Weight (kg)'], ['hb', 'Actual Hb (g/dL)'], ['thb', 'Target Hb (g/dL) — empty = 15 (13 if < 35 kg)'], ['st', 'Iron stores (mg) — empty = 500 (15 mg/kg if < 35 kg)']],
   r: v => { if (!v.w || !v.hb) return null; const small = v.w < 35, t = v.thb || (small ? 13 : 15), st = v.st != null ? v.st : (small ? 15 * v.w : 500);
     if (t <= v.hb) return [`Hb is at or above the target (${t} g/dL) — iron deficit = stores only: ${Math.round(st)} mg`, 'ok'];
