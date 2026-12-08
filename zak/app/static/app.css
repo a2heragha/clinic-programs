@@ -528,3 +528,15 @@ html.dark .sv textarea,html.dark .rxcol{background:var(--card)}
 .labtbl.cols2 tr{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;align-items:center;border-bottom:1px solid #eef1f4}
 .labtbl.cols2 td:last-child svg{width:44px}
 #labsCard .linkish{margin:4px 0}
+
+/* Add lab results: all tests on one screen — wide box, groups in columns, compact rows */
+.mbox.wide-labs{max-width:min(1500px,97vw);padding:10px 14px}
+.labcols{columns:4 230px;column-gap:18px}
+.lgrp{break-inside:avoid;margin:0 0 6px}
+.lgh{font-weight:700;font-size:11.5px;color:var(--muted,#687586);text-transform:uppercase;letter-spacing:.3px;margin:2px 0 1px;border-bottom:1px solid #e4e8ee}
+.lrow{display:grid;grid-template-columns:minmax(0,1fr) 64px 52px 14px;align-items:center;gap:4px;margin:1px 0;break-inside:avoid}
+.lrow .ln{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lrow input{height:22px;padding:1px 4px;font-size:13px;text-align:right;width:100%;box-sizing:border-box}
+.lrow .lu{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.othbox{margin-top:6px}
+.othbox .oth{margin-top:4px}

@@ -146,6 +146,7 @@ def init_schema(conn):
     def add(table, col, decl):
         if col not in [r[1] for r in conn.execute('PRAGMA table_info(%s)' % table)]:
             conn.execute('ALTER TABLE %s ADD COLUMN %s %s' % (table, col, decl))
+    add('files', 'ocr', 'TEXT')          # result sheet read automatically (when, how many values) — the secretary's photos
     add('appointments', 'uid', 'TEXT')
     add('appointments', 'updated_at', 'INTEGER DEFAULT 0')
     add('appointments', 'synced_at', 'INTEGER')

@@ -293,6 +293,54 @@ def save_file(conn, b, user):
                          rel.replace('\\', '/'), len(data), user['name'], 1 if user['role'] == 'doctor' else 0)).lastrowid
 
 
+def auto_read(fid):
+    """a result sheet brought by the secretary: its values go into the file at once (AI reading), without the doctor.
+    Runs in the background; values already saved for that date are not added again. Marked 'ocr' (please verify)."""
+    def work():
+        try:
+            c = connect(DB_PATH)
+            try:
+                m = {r['k']: r['v'] for r in c.execute('SELECT k, v FROM meta')}
+                if not m.get('ai_key') or m.get('auto_ocr') == '0':
+                    return
+                r = c.execute('SELECT * FROM files WHERE id=?', (fid,)).fetchone()
+                if not r or r['ocr'] or not ((r['mime'] or '').startswith('image/') or r['mime'] == 'application/pdf'):
+                    return
+                full = os.path.normpath(os.path.join(FILES_DIR, r['path']))
+                if not full.startswith(FILES_DIR) or not os.path.isfile(full):
+                    return
+                with open(full, 'rb') as fh:
+                    data = fh.read()
+                tests = [dict(t) for t in c.execute('SELECT code, name, unit FROM lab_tests WHERE code != "EGFR"')]
+            finally:
+                c.close()
+            out = features.ai_read_labs(m.get('ai_key'), m.get('ai_model_ocr') or m.get('ai_model'), data, r['mime'], tests, m.get('ai_prompt_ocr'))
+            d = str(out.get('date') or '')
+            d = d if re.match(r'^\d{4}-\d\d-\d\d$', d) else r['date']
+            n = 0
+            with WRITE_LOCK:
+                c = connect(DB_PATH)
+                try:
+                    for it in out.get('items') or []:
+                        code = str(it.get('code') or '').upper()
+                        if str(it.get('value') or '').strip() == '' or c.execute(
+                                'SELECT 1 FROM labs WHERE patient_id=? AND date=? AND code=?', (r['patient_id'], d, code)).fetchone():
+                            continue
+                        try:
+                            save_lab(c, None, {'patient_id': r['patient_id'], 'visit_id': r['visit_id'], 'date': d, 'code': code,
+                                               'value': it.get('value'), 'source': 'ocr'})
+                            n += 1
+                        except ApiError:
+                            pass
+                    c.execute('UPDATE files SET ocr=? WHERE id=?', ('%s · %d' % (datetime.datetime.now().strftime('%Y-%m-%d %H:%M'), n), fid))
+                    c.commit()
+                finally:
+                    c.close()
+        except Exception as e:
+            errlog.log('api', 'Automatic reading of a result sheet failed (file %s): %s' % (fid, e))
+    threading.Thread(target=work, daemon=True).start()
+
+
 class Raw:
     def __init__(self, data, mime, name=None):
         self.data, self.mime, self.name = data, mime, name
@@ -658,7 +706,89 @@ def user_from_token(conn, token):
 STATIC = os.path.join(HERE, 'static')
 MIME = {'.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8',
         '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.png': 'image/png', '.woff2': 'font/woff2', '.jpg': 'image/jpeg'}
-WRITE_LOCK = threading.Lock()
+class TimedLock:
+    """the write lock, remembering since when and by which thread it is held (to find what makes the program freeze)"""
+    def __init__(self):
+        self._l, self.since, self.owner = threading.Lock(), 0.0, ''
+
+    def acquire(self, blocking=True, timeout=-1):
+        ok = self._l.acquire(blocking, timeout)
+        if ok:
+            self.since, self.owner = time.time(), threading.current_thread().name
+        return ok
+
+    def release(self):
+        self.since, self.owner = 0.0, ''
+        self._l.release()
+
+    def locked(self):
+        return self._l.locked()
+
+    def __enter__(self):
+        self.acquire()
+        return self
+
+    def __exit__(self, *a):
+        self.release()
+
+
+WRITE_LOCK = TimedLock()
+
+
+def thread_stacks():
+    import traceback as tb
+    names = {t.ident: t.name for t in threading.enumerate()}
+    return '\n'.join('--- %s\n%s' % (names.get(i, i), ''.join(tb.format_stack(f))) for i, f in sys._current_frames().items())
+
+
+def self_restart(why):
+    """start the program again (a new window on Windows) and end this one — the browser page reconnects by itself"""
+    errlog.log('freeze', 'Restarting by itself: ' + why)
+    args = [a for a in sys.argv if a != '--no-browser'] + ['--no-browser']
+    try:
+        sys.stdout.flush()
+        if os.name == 'nt':
+            import subprocess
+            subprocess.Popen([sys.executable] + args, cwd=os.getcwd(), creationflags=getattr(subprocess, 'CREATE_NEW_CONSOLE', 0))
+            os._exit(0)
+        os.execv(sys.executable, [sys.executable] + args)
+    except Exception as e:
+        errlog.log('freeze', 'Restart failed: %s' % e)
+
+
+def watchdog(port):
+    """every 15 s: does the program still answer, and is the write lock free? A freeze is written to the error log with
+    what every part of the program was doing; a long freeze restarts the program (at most once in 30 minutes)."""
+    import urllib.request
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    fails, logged = 0, 0.0
+    mark = os.path.join(os.path.dirname(DB_PATH), 'last_freeze_restart')
+    time.sleep(60)
+    while True:
+        time.sleep(15)
+        try:
+            opener.open('http://127.0.0.1:%d/api/version' % port, timeout=20).read()
+            fails = 0
+        except Exception:
+            fails += 1
+        held = time.time() - WRITE_LOCK.since if WRITE_LOCK.since else 0
+        if held < 90 and fails < 2:
+            continue
+        why = 'no answer %d times, write lock held %d s by %s' % (fails, held, WRITE_LOCK.owner or '-')
+        if time.time() - logged > 600:
+            logged = time.time()
+            errlog.log('freeze', 'The program stopped answering (%s)' % why, thread_stacks())
+        if (held > 180 or fails >= 4) and not os.environ.get('ANDROID_DATA'):
+            try:
+                last = os.path.getmtime(mark)
+            except OSError:
+                last = 0
+            if time.time() - last > 1800:
+                try:
+                    open(mark, 'w').close()
+                except OSError:
+                    pass
+                self_restart(why)
 LOGIN_FAILS = {}
 
 
@@ -724,7 +854,7 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             dt = time.time() - t0
             if dt > 4 and '/api/ai_' not in self.path and '/api/restore' not in self.path:     # slow answers: what makes the program "freeze"
-                errlog.log('slow', '%s %s took %.1f s' % (method, self.path.split('?')[0], dt), 'write lock busy: %s' % WRITE_LOCK.locked())
+                errlog.log('slow', '%s %s took %.1f s' % (method, self.path.split('?')[0], dt), 'write lock held by: %s' % (WRITE_LOCK.owner or 'nobody'))
 
     def _route2(self, method):
         u = urlparse(self.path)
@@ -1202,7 +1332,11 @@ class Handler(BaseHTTPRequestHandler):
                 return {'ok': True}
         if p0 == 'file':
             if method == 'POST':
-                return {'id': save_file(conn, b, user)}
+                fid = save_file(conn, b, user)
+                if user['role'] != 'doctor':
+                    conn.commit()
+                    auto_read(fid)              # the secretary's result sheet: values read at once
+                return {'id': fid}
             if method == 'PUT':
                 if set(b) == {'seen'}:                 # the doctor opened a result brought by the secretary
                     conn.execute('UPDATE files SET seen=1 WHERE id=? AND COALESCE(seen,1)=0', (arg,))
@@ -1395,7 +1529,7 @@ def shutdown_now(delay=3):
 
 
 def main():
-    cloudsync.PATHS.update(config=CONFIG_PATH, db=DB_PATH, files=FILES_DIR)
+    cloudsync.PATHS.update(config=CONFIG_PATH, db=DB_PATH, files=FILES_DIR, on_file=auto_read)
     handoff.META_KEYS = tuple(k for k in META_KEYS if k not in ('rx_off_x', 'rx_off_y'))   # printer offsets belong to each PC
     relink.check(CFG, DB_PATH)
     handoff.startup(CFG, DB_PATH, FILES_DIR, WRITE_LOCK)     # several PCs: fetch the newest data before opening it
@@ -1438,6 +1572,7 @@ def main():
             print(' Port %d is used by another program. Change "port" in config.json.' % port)
             sys.exit(1)
     threading.Thread(target=backup_loop, daemon=True).start()
+    threading.Thread(target=watchdog, args=(port,), daemon=True, name='watchdog').start()
     cloudsync.GATE = handoff.can_sync
     threading.Thread(target=cloudsync.loop, args=(connect, DB_PATH, WRITE_LOCK), daemon=True).start()
     errlog.watch({'sync': cloudsync.STATE, 'handoff': handoff.STATE, 'update': updater.STATE, 'backup': BACKUP_STATE},

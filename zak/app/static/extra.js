@@ -394,7 +394,7 @@ async function aiReadLabs(f) {
 /* ============================================================ extra settings tabs */
 const EXTRA_TABS = {
   async errors(pane, card) {
-    const d = await api('GET', '/api/errors?n=400'), SRC = { server: '🖥️ Server', api: '⚙️ Request', browser: '🌐 Screen', sync: '☁️ Sync', handoff: '🔁 Hand-over', update: '⬇️ Update', backup: '💾 Backup', crash: '💥 Crash', thread: '💥 Background' };
+    const d = await api('GET', '/api/errors?n=400'), SRC = { server: '🖥️ Server', api: '⚙️ Request', browser: '🌐 Screen', sync: '☁️ Sync', handoff: '🔁 Hand-over', update: '⬇️ Update', backup: '💾 Backup', crash: '💥 Crash', thread: '💥 Background', freeze: '🧊 Freeze', slow: '🐢 Slow' };
     const now = Object.entries(d.state).filter(([, v]) => v);
     pane.innerHTML = card('Error log — ' + esc(d.pc) + ' · version ' + esc(d.ver || '?'), `
       <div class="small muted" style="margin-bottom:8px">Errors of this computer. They are also kept inside the database, so they reach Google Drive with the hand-over copy and the backups.</div>

@@ -107,7 +107,7 @@ function toast(msg, err) {
 }
 async function waitQueue() { while (Q.running || Q.items.length) await sleep(100); }
 function modal(html, onClose) {
-  $('#mbox').innerHTML = html; $('#modal').classList.remove('hidden');
+  $('#mbox').innerHTML = html; $('#mbox').classList.remove('wide-labs'); $('#modal').classList.remove('hidden');
   const close = () => { $('#modal').classList.add('hidden'); $('#mbox').innerHTML = ''; document.removeEventListener('keydown', k, true); onClose && onClose(); };
   const k = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
   document.addEventListener('keydown', k, true);
@@ -679,7 +679,7 @@ function openVisit(vid) {
         <button id="pChat" class="aibtn chatbtn" title="Talk with the AI about this patient — then put what you agreed into the suggestions box">💬 Chat</button>
         <button class="primary" id="pRx" title="Ctrl+P">🖨️ Prescription</button>
         <button id="addLabs">🧪 + Lab results</button>
-        <button id="pLab">🧾 Lab request</button><button id="pEcho">❤️ Echo</button>
+        <button id="pLab">🧾 Lab request</button><button id="pEcho">❤️ Echo</button><button id="pFree" title="A letter written freely: echo / referral / any request">📝 Letter</button>
         <button class="danger small" id="delV" title="Delete visit">🗑️</button>
       </div>
     </div>
@@ -732,7 +732,7 @@ function openVisit(vid) {
   $('#copyLast').onclick = () => { const prev = P.visits.find(y => y.id !== VIS.id && y.date <= x.date && (y.meds || []).length); if (!prev) return toast('No previous medications');
     const cur = currentMeds(); prev.meds.forEach(l => { if (!cur.includes(l)) cur.push(l); }); renderMeds(cur); saveMeds(); toast('Copied from ' + dmy(prev.date)); };
   $('#saveTpl').onclick = () => templateDialog({ name: ($('[data-k=diagnosis]', root).value.split('\n')[0] || ''), lines: currentMeds(), diagnosis: '', plan: '' });
-  $('#pRx').onclick = printRx; $('#pLab').onclick = labRequestDialog; $('#pEcho').onclick = echoDialog; $('#pRep').onclick = reportDialog; $('#pRef').onclick = referralDialog; $('#pSick').onclick = sickDialog; $('#pSum').onclick = printSummaryAr; $('#pAi').onclick = aiPlan; $('#pChat').onclick = aiChatOpen;
+  $('#pRx').onclick = printRx; $('#pLab').onclick = labRequestDialog; $('#pEcho').onclick = echoDialog; $('#pFree').onclick = freeLetterDialog; $('#pRep').onclick = reportDialog; $('#pRef').onclick = referralDialog; $('#pSick').onclick = sickDialog; $('#pSum').onclick = printSummaryAr; $('#pAi').onclick = aiPlan; $('#pChat').onclick = aiChatOpen;
   $('#addLabs').onclick = () => addLabsDialog(x.date);
   $('#toCalc').onclick = () => location.hash = '#/calc?p=' + p.id + '&v=' + x.id;
   $('#delV').onclick = async () => { if (!confirm('Delete this visit (' + dmy(x.date) + ')?')) return; await saveVisitNow(); await api('DELETE', '/api/visit/' + x.id); location.hash = '#/p/' + p.id; };
@@ -930,7 +930,7 @@ function renderLabs() {
     const dir = b && a.value !== b.value ? (a.value > b.value ? 'arrow-up' : 'arrow-dn') : '';
     const cls = labCls(t, a.value);
     return { name: t.name, grp: t.code === 'BP' || t.code === 'WT' ? 'Vitals' : (t.grp || 'Other'), abn: !!cls, date: a.date,
-      html: `<tr class="click" data-c="${t.code}"><td>${esc(t.name)}</td><td class="num ${cls.replace('lab-', '')} ${a.source === 'imported' ? 'imp' : ''} ${dir}">${val}</td>
+      html: `<tr class="click" data-c="${t.code}"><td>${esc(t.name)}</td><td class="num ${cls.replace('lab-', '')} ${a.source === 'imported' || a.source === 'ocr' ? 'imp' : ''} ${dir}">${val}</td>
       <td class="muted small">${dmy(a.date)}</td><td>${s.length > 1 ? sparkline(s, t) : ''}</td></tr>` };
   }).filter(Boolean);
   (() => {   // text results (Positive / Negative …) — latest of each test
@@ -958,7 +958,7 @@ function renderLabs() {
   $('#labsCard').innerHTML = `<h3>Labs &amp; trends<span class="sp"></span><button class="small" id="lAdd">+ Add</button></h3>${bar}
     ${items.length ? `${rows ? `<table class="t labtbl${O.cols === 2 ? ' cols2' : ''}"><tbody>${rows}</tbody></table>` : '<div class="muted small">No result in this view.</div>'}
       ${hide && normals ? `<button class="small linkish" id="lAll">Show all (${normals} normal)</button>` : ''}
-      <div class="legend">Click a row for the chart. <i>Italic</i> = read from old notes — please verify. Red = high, blue = low.</div>` : '<div class="muted small">No lab results yet.</div>'}`;
+      <div class="legend">Click a row for the chart. <i>Italic</i> = read from old notes or from a result photo — please verify. Red = high, blue = low.</div>` : '<div class="muted small">No lab results yet.</div>'}`;
   $('#lAdd').onclick = () => addLabsDialog((P.visits.find(v => v.id === VIS.id) || {}).date || todayISO());
   $$('#labsCard tr[data-c]').forEach(tr => tr.onclick = () => chartDialog(tr.dataset.c));
   if (bar) {
@@ -1024,18 +1024,17 @@ function addLabsDialog(date) {
   /* every result is saved by itself as soon as it is typed (no Save button); a test with a value moves up to "Entered" */
   const tests = (L.lab_tests || []).filter(t => t.code !== 'EGFR');
   const groups = {}; tests.forEach(t => (groups[t.grp || 'Other'] = groups[t.grp || 'Other'] || []).push(t));
-  const row = t => `<div class="row lrow" data-row="${t.code}" style="align-items:center;flex-wrap:nowrap;margin:2px 0"><span style="flex:1;font-size:13px">${esc(t.name)}</span><input data-c="${t.code}" inputmode="decimal" dir="auto" style="width:80px;text-align:right"><span class="muted small" style="width:70px">${esc(t.unit || '')}</span><span class="lst small" style="width:18px"></span></div>`;
+  const row = t => `<div class="lrow" data-row="${t.code}"><span class="ln" title="${esc(t.name)}">${esc(t.name)}</span><input data-c="${t.code}" inputmode="decimal" dir="auto"><span class="lu muted" title="${esc(t.unit || '')}">${esc(t.unit || '')}</span><span class="lst small"></span></div>`;
   let D = date, changed = false;
   const flushAll = () => Object.values(TM).forEach(f => f());
   const TM = {};
   const close0 = modal(`<h2>Add lab results<span class="sp"></span><label class="small">Test date <input type="date" id="lDate" value="${date}"></label><button data-close>✕</button></h2>
-    <div id="lDone" class="hidden" style="margin-bottom:8px;padding:6px 8px;border-radius:8px;background:var(--accent-2)"><div class="muted small" style="font-weight:700">Entered — saved automatically</div><div id="lDoneList" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:2px 16px"></div></div>
-    <div id="lAll" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:4px 16px">
-    ${Object.entries(groups).map(([g, ts]) => `<div data-g="${esc(g)}"><div class="muted small" style="font-weight:700;margin-top:6px">${esc(g)}</div>${ts.map(row).join('')}</div>`).join('')}
+    <div id="lDone" class="hidden" style="margin-bottom:6px;padding:4px 8px;border-radius:8px;background:var(--accent-2)"><div class="muted small" style="font-weight:700">Entered — saved automatically</div><div id="lDoneList" class="labcols"></div></div>
+    <div id="lAll" class="labcols">
+    ${Object.entries(groups).map(([g, ts]) => `<div class="lgrp" data-g="${esc(g)}"><div class="lgh">${esc(g)}</div>${ts.map(row).join('')}</div>`).join('')}
     </div>
-    <div class="muted small" style="font-weight:700;margin-top:12px">Other tests <span style="font-weight:400">— any test not in the list above (it is added to the list for next time)</span></div>
-    <table class="t oth"><thead><tr><th>Test name</th><th>Result</th><th>Unit</th><th>Normal from</th><th>to</th><th></th></tr></thead><tbody id="othT"></tbody></table>
-    <button class="small" id="othAdd" style="margin-top:4px">+ Another test</button>
+    <div class="othbox"><button class="small" id="othAdd">+ Other test (not in the list — added to it for next time)</button>
+    <table class="t oth hidden" id="othTbl"><thead><tr><th>Test name</th><th>Result</th><th>Unit</th><th>Normal from</th><th>to</th><th></th></tr></thead><tbody id="othT"></tbody></table></div>
     <div class="foot"><span class="muted small" id="lInfo" style="margin-right:auto">Each result is saved as soon as you leave its box. Tab moves to the next box.</span><button class="primary" data-close>Done</button></div>`, () => { flushAll(); setTimeout(async () => { await waitQueue(); if (changed) { toast('Results saved'); reloadPatient(); } }, 60); });
   const saved = {};          // code → lab id already stored for this dialog
   const mark = (code, st) => { const s = $(`[data-row="${code}"] .lst`, $('#mbox')); if (s) { s.textContent = st === 'ok' ? '✓' : st === 'err' ? '!' : '…'; s.style.color = st === 'err' ? 'var(--warn)' : 'var(--ok, #1e7a46)'; } };
@@ -1108,7 +1107,9 @@ function addLabsDialog(date) {
     $('[data-ox]', tr).onclick = () => { if (tr.dataset.id) enqueue(() => api('DELETE', '/api/lab/' + tr.dataset.id)); changed = changed || !!tr.dataset.id; tr.remove(); };
     return tr;
   };
-  othRow(); $('#othAdd').onclick = () => $('[data-o=name]', othRow()).focus();
+  othRow(); $('#mbox').classList.add('wide-labs');
+  $('#othAdd').onclick = () => { const t = $('#othTbl');
+    if (t.classList.contains('hidden')) { t.classList.remove('hidden'); $('[data-o=name]', $('#othT')).focus(); } else $('[data-o=name]', othRow()).focus(); };
   $('[data-c]', $('#mbox')).focus();
   return close0;
 }
@@ -1322,7 +1323,7 @@ function labRequestDialog(pre) {
     <div class="meds" id="lrList"></div>
     <div class="small" style="margin-top:6px">Panels: ${[['Diabetes', ['FBS', 'HbA1c', 'S. creatinine', 'Urine albumin/creatinine ratio', 'Lipid profile']], ['Check-up', ['CBC', 'FBS', 'HbA1c', 'Lipid profile', 'Blood urea', 'S. creatinine', 'Liver function tests', 'TSH', 'Vitamin D', 'GUE']], ['Anaemia', ['CBC', 'Ferritin', 'Serum iron / TIBC', 'Vitamin B12']], ['Thyroid', ['TSH', 'Free T4']]]
       .map(([n, t]) => `<button class="small" data-panel="${esc(JSON.stringify(t))}">${n}</button>`).join(' ')}</div>
-    <label class="small" style="display:flex;gap:6px;margin-top:8px"><input type="checkbox" id="lrDx" checked> Print the clinical information (diagnosis)</label>
+    <label class="small" style="display:flex;gap:6px;margin-top:8px"><input type="checkbox" id="lrDx"${localStorageGet('lrDx') === '1' ? ' checked' : ''}> Print the clinical information (diagnosis) — off: only the tests are printed</label>
     <div id="lrWhy" class="small muted" style="margin-top:6px"></div>
     <div class="foot"><button id="lrAi" title="Suggests the tests from the file and today's visit — Settings → AI features for the model and your instructions">✨ Suggest with AI</button><span class="sp"></span><button data-close>Cancel</button><button class="primary" id="lrPrint">🖨 Print</button></div>`);
   const rows = list => {
@@ -1349,6 +1350,7 @@ function labRequestDialog(pre) {
     const x = curVisit(), sel = vals();
     if (!sel.length) return toast('Type at least one test', true);
     api('POST', '/api/vocab', { kind: 'labreq', items: sel }).then(loadLists).catch(() => { });
+    localStorageSet('lrDx', $('#lrDx').checked ? '1' : '0');
     printDoc(x.date, `<h1>Laboratory request</h1><p>Kindly do the following investigations:</p>
       <ol style="columns:${sel.length > 8 ? 2 : 1}">${sel.map(t => `<li>${esc(t)}</li>`).join('')}</ol>
       ${$('#lrDx').checked && x.diagnosis ? `<p style="margin-top:3mm"><b>Clinical information:</b> ${esc(x.diagnosis.replace(/\n/g, ', '))}</p>` : ''}${sig(false)}`);
@@ -1379,14 +1381,16 @@ async function aiDocFill(kind, btn, extra = {}) {
 }
 // referral + echo request: Arabic or English letter, editable before printing
 function letterDialog(kind) {
-  const titles = { ref: ['Referral letter', 'إحالة', 'Referral'], echo: ['Echo request', 'طلب فحص إيكو القلب', 'Echocardiography request'] };
+  const titles = { ref: ['Referral letter', 'إحالة', 'Referral'], echo: ['Echo request', 'طلب فحص إيكو القلب', 'Echocardiography request'], free: ['Letter (write freely)', 'رسالة', 'Letter'] };
   const close = modal(`<h2>${titles[kind][0]}<span class="sp"></span><select id="lgL"><option value="ar">العربية</option><option value="en">English</option></select><button data-close>✕</button></h2>
-    <div class="row"><label class="grow">${kind === 'echo' ? 'To (echo centre / doctor) — optional' : 'To (doctor / department / hospital)'}<input id="lgTo" dir="auto" data-lang="en"></label></div>
+    ${kind === 'free' ? `<div class="row"><label class="grow">Title printed on the page<input id="lgTitle" dir="auto" placeholder="e.g. طلب فحص / إحالة / Request for …" value="${esc(localStorageGet('lgTitle') || '')}"></label></div>` : ''}
+    <div class="row"><label class="grow">${kind === 'echo' ? 'To (echo centre / doctor) — optional' : kind === 'free' ? 'To — optional' : 'To (doctor / department / hospital)'}<input id="lgTo" dir="auto" data-lang="en"></label></div>
     <label class="small muted" style="display:block;margin-top:8px">Letter (edit freely)<textarea id="lgT" rows="13"></textarea></label>
-    <div class="foot"><button id="lgAi" title="Writes the letter from the file and today's visit — Settings → AI features for the model and your instructions">✨ Fill with AI</button><span class="sp"></span><button data-close>Cancel</button><button class="primary" id="lgP">🖨 Print</button></div>`);
+    <div class="foot"><button id="lgAi"${kind === 'free' ? ' class="hidden"' : ''} title="Writes the letter from the file and today's visit — Settings → AI features for the model and your instructions">✨ Fill with AI</button><span class="sp"></span><button data-close>Cancel</button><button class="primary" id="lgP">🖨 Print</button></div>`);
   const fill = () => {
     const ar = $('#lgL').value === 'ar', f = visitFacts(), g = arG(f.p), [, his, mr] = he(f.p), t = $('#lgT');
     t.dir = ar ? 'rtl' : 'ltr'; t.dataset.lang = ar ? 'ar' : 'en'; $('#lgTo').dataset.lang = ar ? 'ar' : 'en'; $('#lgTo').dir = ar ? 'rtl' : 'auto';
+    if (kind === 'free') { if (!t.value.trim()) t.value = ar ? `${g.pt} (${f.p.name}) ${g.age} من العمر ${f.age != null ? f.age : '...'} سنة.\n\n` : `${mr} ${f.p.name}, ${f.age != null ? f.age + ' years old' : ''}.\n\n`; return; }
     if (kind === 'ref') t.value = ar
       ? `الزميل المحترم\nتحية طيبة\n\nنحيل إليكم ${g.pt} (${f.p.name}) ${g.age} من العمر ${f.age != null ? f.age : '...'} سنة${f.cc ? '، الذي ' + g.comp + ' من ' + f.cc : ''}.\n${f.dx ? 'التشخيص المبدئي: ' + f.dx + '\n' : ''}${f.chronic ? 'الأمراض المزمنة: ' + f.chronic + '\n' : ''}${f.vit ? f.vit + '\n' : ''}${f.labs ? 'آخر التحاليل: ' + f.labs + '\n' : ''}${f.meds.length ? 'العلاج الحالي: ' + f.meds.join('؛ ') + '\n' : ''}${f.allergy ? 'الحساسية: ' + f.allergy + '\n' : ''}\nسبب الإحالة: \n\nنرجو التفضل بالاطلاع وإجراء اللازم مع التقدير.`
       : `Dear colleague,\n\nKindly see ${mr} ${f.p.name}, ${f.age != null ? f.age + ' years old' : ''}${f.cc ? ', who presented with ' + f.cc : ''}.\n${f.dx ? 'Provisional diagnosis: ' + f.dx + '\n' : ''}${f.chronic ? 'Background: ' + f.chronic + '\n' : ''}${f.vit ? f.vit + '\n' : ''}${f.labs ? 'Recent labs: ' + f.labs + '\n' : ''}${f.meds.length ? 'Current medications: ' + f.meds.join('; ') + '\n' : ''}${f.allergy ? 'ALLERGIES: ' + f.allergy + '\n' : ''}\nReason for referral: \n\nThank you for seeing ${his === 'her' ? 'her' : 'him'}.`;
@@ -1402,13 +1406,16 @@ function letterDialog(kind) {
   $('#lgP').onclick = async () => {
     await saveVisitNow();
     const ar = $('#lgL').value === 'ar', to = $('#lgTo').value.trim(), dir = ar ? 'rtl' : 'ltr', al = ar ? 'right' : 'left';
-    printDoc(curVisit().date, `<h1>${ar ? titles[kind][1] : titles[kind][2]}</h1>${to ? `<p dir="${dir}" style="text-align:${al}"><b>${ar ? 'إلى: ' : 'To: '}${esc(to)}</b></p>` : ''}
+    const ttl = kind === 'free' ? ($('#lgTitle').value.trim() || (ar ? titles.free[1] : titles.free[2])) : (ar ? titles[kind][1] : titles[kind][2]);
+    if (kind === 'free') localStorageSet('lgTitle', $('#lgTitle').value.trim());
+    printDoc(curVisit().date, `<h1>${esc(ttl)}</h1>${to ? `<p dir="${dir}" style="text-align:${al}"><b>${ar ? 'إلى: ' : 'To: '}${esc(to)}</b></p>` : ''}
       <p dir="${dir}" style="text-align:${al}">${esc($('#lgT').value)}</p>${sig(ar)}`);
     close();
   };
 }
 const referralDialog = () => letterDialog('ref');
 const echoDialog = () => letterDialog('echo');
+const freeLetterDialog = () => letterDialog('free');
 function reportText(lang) {
   const f = visitFacts(), p = f.p, g = arG(p), first = P.visits[P.visits.length - 1];
   const dx = [...new Set(P.visits.flatMap(v => (v.diagnosis || '').split('\n').map(s => s.trim()).filter(Boolean)))].slice(0, 6);

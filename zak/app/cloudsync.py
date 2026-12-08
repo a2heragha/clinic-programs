@@ -444,6 +444,8 @@ def import_phone_file(conn, url, token, write_lock, f):
                            (pid, d, str(f.get('name') or '') or 'result', 'Result from the secretary', str(f.get('mime') or ''), rel,
                             len(data), str(f.get('by') or 'phone'))).lastrowid
         conn.commit()
+    if PATHS.get('on_file'):
+        PATHS['on_file'](fid)                        # its values read at once (server.auto_read)
     return fid
 
 
