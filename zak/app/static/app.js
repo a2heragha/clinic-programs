@@ -922,22 +922,61 @@ function renderLabs() {
   const extra = [];
   if (P.visits.some(v => v.bp_sys)) extra.push({ code: 'BP', name: 'Blood pressure', unit: 'mmHg', high: 140, target: 130 });
   if (P.visits.some(v => v.weight)) extra.push({ code: 'WT', name: 'Weight', unit: 'kg' });
-  const rows = extra.concat(have).map(t => {
-    const s = derivedSeries(t.code); if (!s.length) return '';
+  // one item per test: latest value, ↑↓ against the previous one, sparkline; group and abnormal flag for the view options
+  const items = extra.concat(have).map(t => {
+    const s = derivedSeries(t.code); if (!s.length) return null;
     const a = s[s.length - 1], b = s.length > 1 ? s[s.length - 2] : null;
     const val = t.code === 'BP' ? a.value + '/' + (a.value2 || '?') : fnum(a.value, 2);
     const dir = b && a.value !== b.value ? (a.value > b.value ? 'arrow-up' : 'arrow-dn') : '';
-    return `<tr class="click" data-c="${t.code}"><td>${esc(t.name)}</td><td class="num ${labCls(t, a.value).replace('lab-', '')} ${a.source === 'imported' ? 'imp' : ''} ${dir}">${val}</td>
-      <td class="muted small">${dmy(a.date)}</td><td>${s.length > 1 ? sparkline(s, t) : ''}</td></tr>`;
-  }).join('') + (() => {   // text results (Positive / Negative …) — latest of each test
+    const cls = labCls(t, a.value);
+    return { name: t.name, grp: t.code === 'BP' || t.code === 'WT' ? 'Vitals' : (t.grp || 'Other'), abn: !!cls, date: a.date,
+      html: `<tr class="click" data-c="${t.code}"><td>${esc(t.name)}</td><td class="num ${cls.replace('lab-', '')} ${a.source === 'imported' ? 'imp' : ''} ${dir}">${val}</td>
+      <td class="muted small">${dmy(a.date)}</td><td>${s.length > 1 ? sparkline(s, t) : ''}</td></tr>` };
+  }).filter(Boolean);
+  (() => {   // text results (Positive / Negative …) — latest of each test
     const last = {}; P.labs.filter(l => l.value == null && l.text).forEach(l => { if (!last[l.code] || l.date >= last[l.code].date) last[l.code] = l; });
-    return Object.values(last).map(l => { const t = tests.find(x => x.code === l.code) || { name: l.code };
-      return `<tr><td>${esc(t.name)}</td><td class="num" dir="auto">${esc(l.text)}</td><td class="muted small">${dmy(l.date)}</td><td></td></tr>`; }).join('');
+    Object.values(last).forEach(l => { const t = tests.find(x => x.code === l.code) || { name: l.code };
+      items.push({ name: t.name, grp: t.grp || 'Other', abn: false, date: l.date,
+        html: `<tr><td>${esc(t.name)}</td><td class="num" dir="auto">${esc(l.text)}</td><td class="muted small">${dmy(l.date)}</td><td></td></tr>` }); });
   })();
-  $('#labsCard').innerHTML = `<h3>Labs &amp; trends<span class="sp"></span><button class="small" id="lAdd">+ Add</button></h3>
-    ${rows ? `<table class="t labtbl"><tbody>${rows}</tbody></table><div class="legend">Click a row for the chart. <i>Italic</i> = read from old notes — please verify. Red = high, blue = low.</div>` : '<div class="muted small">No lab results yet.</div>'}`;
+  const O = labView();
+  const groups = [...new Set(items.map(i => i.grp))];
+  if (O.grp !== 'all' && !groups.includes(O.grp)) O.grp = 'all';
+  const q = (LABQ || '').trim().toLowerCase();
+  let list = items.filter(i => (O.grp === 'all' || i.grp === O.grp) && (!q || i.name.toLowerCase().includes(q)));
+  if (O.abnFirst) list = list.filter(i => i.abn).concat(list.filter(i => !i.abn));
+  const normals = list.filter(i => !i.abn).length;
+  const hide = O.hideNormal && !q && !LAB_SHOWALL;
+  const shown = hide ? list.filter(i => i.abn) : list;
+  const rows = shown.map(i => i.html).join('');
+  const bar = items.length > 6 ? `<div class="labbar">
+      <input id="lQ" placeholder="Search a test…" value="${esc(LABQ || '')}" data-lang="en">
+      <select id="lGrp" title="Group"><option value="all">All groups</option>${groups.map(g => `<option${O.grp === g ? ' selected' : ''}>${esc(g)}</option>`).join('')}</select>
+      <label title="Abnormal results at the top"><input type="checkbox" id="lAbn"${O.abnFirst ? ' checked' : ''}> Abnormal first</label>
+      <label title="Show only abnormal results; the normal ones behind 'Show all'"><input type="checkbox" id="lHide"${O.hideNormal ? ' checked' : ''}> Hide normal</label>
+      <label title="Two columns"><input type="checkbox" id="lCols"${O.cols === 2 ? ' checked' : ''}> 2 columns</label></div>` : '';
+  $('#labsCard').innerHTML = `<h3>Labs &amp; trends<span class="sp"></span><button class="small" id="lAdd">+ Add</button></h3>${bar}
+    ${items.length ? `${rows ? `<table class="t labtbl${O.cols === 2 ? ' cols2' : ''}"><tbody>${rows}</tbody></table>` : '<div class="muted small">No result in this view.</div>'}
+      ${hide && normals ? `<button class="small linkish" id="lAll">Show all (${normals} normal)</button>` : ''}
+      <div class="legend">Click a row for the chart. <i>Italic</i> = read from old notes — please verify. Red = high, blue = low.</div>` : '<div class="muted small">No lab results yet.</div>'}`;
   $('#lAdd').onclick = () => addLabsDialog((P.visits.find(v => v.id === VIS.id) || {}).date || todayISO());
   $$('#labsCard tr[data-c]').forEach(tr => tr.onclick = () => chartDialog(tr.dataset.c));
+  if (bar) {
+    const set = (k, v) => { O[k] = v; localStorageSet('labView', JSON.stringify(O)); renderLabs(); };
+    $('#lGrp').onchange = e => set('grp', e.target.value);
+    $('#lAbn').onchange = e => set('abnFirst', e.target.checked);
+    $('#lHide').onchange = e => { LAB_SHOWALL = false; set('hideNormal', e.target.checked); };
+    $('#lCols').onchange = e => set('cols', e.target.checked ? 2 : 1);
+    const qi = $('#lQ');
+    qi.oninput = () => { LABQ = qi.value; const pos = qi.selectionStart; renderLabs(); const n = $('#lQ'); n.focus(); n.setSelectionRange(pos, pos); };
+  }
+  const all = $('#lAll'); if (all) all.onclick = () => { LAB_SHOWALL = true; renderLabs(); };
+}
+// the doctor's choice for the labs list — kept on this device
+let LABQ = '', LAB_SHOWALL = false;
+function labView() {
+  let o = {}; try { o = JSON.parse(localStorageGet('labView') || '{}') || {}; } catch (e) { }
+  return Object.assign({ grp: 'all', abnFirst: true, hideNormal: false, cols: 1 }, o);
 }
 function sparkline(s, t) {
   const W = 70, H = 20, xs = s.slice(-12), vals = xs.map(p => p.value), mn = Math.min(...vals), mx = Math.max(...vals), r = mx - mn || 1;

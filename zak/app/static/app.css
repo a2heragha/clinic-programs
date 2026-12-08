@@ -518,3 +518,13 @@ html.dark .sv textarea,html.dark .rxcol{background:var(--card)}
 .aibtn.chatbtn{background:linear-gradient(135deg,#0f766e,#14b8a6)!important}
 
 #updBtn{background:#16a34a!important;color:#fff!important;border-color:#16a34a!important;font-weight:600}
+
+/* labs list: view options (search, group, abnormal first, hide normal, two columns) */
+.labbar{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin:0 0 6px;font-size:12px}
+.labbar input#lQ{flex:1 1 120px;min-width:100px;padding:3px 6px}
+.labbar select{padding:2px 4px}
+.labbar label{display:flex;align-items:center;gap:3px;white-space:nowrap}
+.labtbl.cols2 tbody{display:grid;grid-template-columns:1fr 1fr;column-gap:14px}
+.labtbl.cols2 tr{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;align-items:center;border-bottom:1px solid #eef1f4}
+.labtbl.cols2 td:last-child svg{width:44px}
+#labsCard .linkish{margin:4px 0}
