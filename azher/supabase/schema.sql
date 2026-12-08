@@ -259,7 +259,7 @@ begin
   when 'patients' then
     delete from patients where true;
     insert into patients (id, name, age, phone, area, nm)
-      select e->>0, e->>1, e->>2, e->>3, e->>4, _norm(e->>1) from jsonb_array_elements(coalesce(req->'rows', '[]'::jsonb)) e
+      select pr->>0, pr->>1, pr->>2, pr->>3, pr->>4, _norm(pr->>1) from jsonb_array_elements(coalesce(req->'rows', '[]'::jsonb)) pr
       on conflict (id) do nothing;
     get diagnostics n = row_count;
     return jsonb_build_object('ok', true, 'count', n);
