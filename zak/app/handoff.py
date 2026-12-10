@@ -821,6 +821,7 @@ def prepare_multi(c, cursor):
     init_schema(c)
     opsync.install(c, META_KEYS)
     c.execute('DELETE FROM oplog')
+    c.execute('DELETE FROM sync_batch')
     set_cursor(c, cursor)
 
 
@@ -912,6 +913,10 @@ def start_multi(L, db_path, files_dir):
         with CTX['write_lock']:
             opsync.install(c, META_KEYS)          # new columns since the last start are included
             c.commit()
+            gone = opsync.dedupe(c)               # copies left by a batch sent twice
+            c.commit()
+            if gone:
+                _log_fn('sync', 'removed %d repeated medicine / lab lines' % gone)
     finally:
         c.close()
     STATE['opseq'] = get_cursor() or 0

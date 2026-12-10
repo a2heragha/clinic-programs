@@ -47,6 +47,9 @@ def install(conn, meta_keys=()):
     conn.execute('CREATE TABLE IF NOT EXISTS oplog (lid INTEGER PRIMARY KEY, tbl TEXT NOT NULL, k TEXT NOT NULL, op TEXT NOT NULL, '
                  'new TEXT, old TEXT, t INTEGER)')
     conn.execute('CREATE TABLE IF NOT EXISTS sync_ctl (v INTEGER NOT NULL)')
+    # a sent batch whose answer did not arrive (no internet / time-out): sent again with the same number, so the script
+    # answers it from its memory instead of adding the same new rows a second time
+    conn.execute('CREATE TABLE IF NOT EXISTS sync_batch (batch TEXT NOT NULL, last INTEGER NOT NULL, lids TEXT)')
     # the place in the change list of this device's own latest value of a field: an older change of another device
     # that arrives later must not overwrite it
     conn.execute('CREATE TABLE IF NOT EXISTS sync_mine (tbl TEXT, k TEXT, col TEXT, seq INTEGER, PRIMARY KEY (tbl, k, col))')
@@ -80,6 +83,20 @@ def install(conn, meta_keys=()):
                      "VALUES('%s', %s, 'u', %s, %s, %s); END" % (t, t, w_new, t, key('NEW'), js('NEW'), js('OLD'), stamp))
         conn.execute('CREATE TRIGGER ol_%s_d AFTER DELETE ON %s WHEN %s BEGIN INSERT INTO oplog(tbl,k,op,old,t) '
                      "VALUES('%s', %s, 'd', %s, %s); END" % (t, t, w_old, t, key('OLD'), js('OLD'), stamp))
+
+
+def dedupe(conn):
+    """remove the copies made by a batch that was sent twice (before 2026-12-10 an unanswered batch was sent again as
+    a new one): the same medicine line twice in one visit, the same lab result twice. The newest copy is kept — it is
+    the one the device that wrote the line has too. Deleted the normal way, so every device deletes the same rows."""
+    n = 0
+    have = _tables(conn)
+    if 'visit_meds' in have:
+        n += conn.execute('DELETE FROM visit_meds WHERE id NOT IN (SELECT MAX(id) FROM visit_meds GROUP BY visit_id, line)').rowcount
+    if 'labs' in have:
+        n += conn.execute('DELETE FROM labs WHERE id NOT IN (SELECT MAX(id) FROM labs GROUP BY patient_id, date, code, '
+                          "COALESCE(value, ''), COALESCE(text, ''))").rowcount
+    return n
 
 
 def pending(conn):
@@ -146,11 +163,27 @@ def _key_of(t, row):
 def push(conn, call, write_lock, device):
     """send the waiting changes. Returns the number sent."""
     with write_lock:
+        prev = conn.execute('SELECT batch, last, lids FROM sync_batch').fetchone()
         ops = outgoing(conn)
+        if prev:                                            # the same changes as the unanswered try, nothing more
+            ops = [o for o in ops if o['lid'] <= prev[1]]
+            if json.dumps(sorted({o['lid'] for o in ops})) != (prev[2] or ''):
+                prev = None                                 # those changes are no longer all waiting: a new batch
+                ops = outgoing(conn)
         floor = id_max(conn, synced_only=True)
+        if ops and not prev:
+            lids = sorted({o['lid'] for o in ops})
+            prev = (uuid.uuid4().hex, lids[-1], json.dumps(lids))
+            conn.execute('DELETE FROM sync_batch')
+            conn.execute('INSERT INTO sync_batch(batch, last, lids) VALUES(?,?,?)', prev)
+            conn.commit()
     if not ops:
+        if prev:
+            with write_lock:
+                conn.execute('DELETE FROM sync_batch')
+                conn.commit()
         return 0
-    batch = uuid.uuid4().hex
+    batch = prev[0]
     sent = [o for o in ops if o['op'] != 'n']
     r = call('ops_push', timeout=180, batch=batch, device=device, floor=floor,
              ops=[{'tbl': o['tbl'], 'k': o['k'], 'op': o['op'], 'data': o['data']} for o in sent]) if sent else {'remap': []}
@@ -160,6 +193,7 @@ def push(conn, call, write_lock, device):
         try:
             conn.execute('PRAGMA defer_foreign_keys=ON')
             conn.execute('DELETE FROM oplog WHERE lid<=?', (last,))
+            conn.execute('DELETE FROM sync_batch')
             seq = int(r.get('from') or 0)
             remap = {(m['tbl'], str(m['old'])): str(m['new']) for m in r.get('remap') or []}
             for o in sent:                                  # remember where our values stand in the change list
