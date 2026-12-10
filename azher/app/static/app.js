@@ -71,6 +71,8 @@ document.addEventListener('keydown', e => {
   let lang = t && t.dataset && t.dataset.lang;
   if (lang === 'en+') lang = t.dataset.cur === 'ar' ? 'ar' : 'en';
   if (!lang || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return;
+  // Shift held down repeats its own key: it must not cancel the drop of the second letter (Shift+B = لآ gave "Bآ")
+  if (['Shift', 'CapsLock', 'Control', 'Alt', 'Meta'].includes(e.key)) return;
   const arKey = /[\u0600-\u06FF]/.test(e.key || '');
   // the second letter of a two-letter key (Arabic B = ل + ا) arrives as a key of its own: dropped
   if (arKey && e.key.length === 1 && Date.now() < SKIP_UNTIL && (!e.code || e.code === SKIP_CODE)) { e.preventDefault(); return; }

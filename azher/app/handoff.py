@@ -452,6 +452,7 @@ def prepare_multi(c, cursor):
     init_schema(c)
     opsync.install(c, META_KEYS)
     c.execute('DELETE FROM oplog')
+    c.execute('DELETE FROM sync_batch')
     set_cursor(c, cursor)
 
 
