@@ -387,6 +387,19 @@ def remember(conn, table, col, value):
         conn.execute('UPDATE %s SET uses=uses+1 WHERE %s=?' % (table, col), (value,))
 
 
+def follow(conn, t, i):
+    """the number a row has now, if the sync gave it a new one (opsync.renumber keeps old → new)"""
+    for _ in range(10):
+        try:
+            r = conn.execute('SELECT new FROM renum WHERE tbl=? AND old=?', (t, i)).fetchone()
+        except sqlite3.Error:
+            return i
+        if not r:
+            return i
+        i = r[0]            # the old number may belong to another device's row now: never write into that one
+    return i
+
+
 def save_visit(conn, vid, b):
     if vid is None and not b.get('weight') and b.get('patient_id'):
         w = conn.execute('SELECT weight FROM appointments WHERE patient_id=? AND date=? AND weight IS NOT NULL AND COALESCE(deleted,0)=0 ORDER BY id DESC',
@@ -1017,6 +1030,9 @@ class Handler(BaseHTTPRequestHandler):
     def _get(self, conn, parts, qs, user):
         p0 = parts[0] if parts else ''
         arg = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else None
+        tb = {'visit': 'visits', 'patient': 'patients', 'lab': 'labs', 'file': 'files'}.get(p0)
+        if arg and tb:
+            arg = follow(conn, tb, arg)             # a number the sync changed: the same row under its new number
         if p0 == 'me':
             m = meta(conn)
             return {'user': user, 'setup': not conn.execute("SELECT 1 FROM users WHERE pin IS NOT NULL").fetchone(),
@@ -1113,6 +1129,23 @@ class Handler(BaseHTTPRequestHandler):
     def _write(self, conn, method, parts, b, user):
         p0 = parts[0] if parts else ''
         arg = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else None
+        # a page opened before the sync gave a new row a new number still sends the old one: follow it
+        tb = {'visit': 'visits', 'patient': 'patients', 'lab': 'labs', 'file': 'files'}.get(p0)
+        if arg and tb:
+            arg = follow(conn, tb, arg)
+        if isinstance(b, dict):
+            for k, t in (('patient_id', 'patients'), ('visit_id', 'visits')):
+                if str(b.get(k) or '').isdigit():
+                    b[k] = follow(conn, t, int(b[k]))
+        if p0 == 'visit' and arg and method == 'PUT' and not conn.execute('SELECT 1 FROM visits WHERE id=?', (arg,)).fetchone():
+            try:                                   # keep what was typed, so nothing is lost silently
+                import errlog
+                errlog.log('lost', 'a change of visit %s was not saved: the visit no longer exists' % arg,
+                           json.dumps(b, ensure_ascii=False)[:20000])
+            except Exception:
+                pass
+            raise ApiError('This visit no longer exists (deleted, or its patient was deleted or merged). '
+                           'What you typed is kept in the error log — reopen the patient.', 410)
 
         if p0 == 'setup' and method == 'POST':
             if conn.execute('SELECT 1 FROM users WHERE pin IS NOT NULL').fetchone():

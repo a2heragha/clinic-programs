@@ -187,7 +187,7 @@ def call(url, token, action, timeout=60, **payload):
     payload.update({'token': token, 'action': action, 'v': 2})     # v: the script refuses programs too old for several devices
     data = json.dumps(payload, ensure_ascii=False).encode('utf-8')
     # answers cut half way (mobile data) are asked again — only for questions that change nothing on Google
-    tries = 6 if action in READ_ONLY else 1
+    tries = 6 if action in READ_ONLY or action == 'ops_push' else 1     # ops_push: same batch number = answered once
     for n in range(tries):
         try:
             body = _post(url, data, timeout)
@@ -200,6 +200,11 @@ def call(url, token, action, timeout=60, **payload):
     try:
         res = json.loads(body)
     except ValueError:
+        try:                                   # what Google sent (a quota or error page) — to know why next time
+            import errlog
+            errlog.log('net', 'Google sent a page, not data (%s)' % action, body[:600].decode('utf-8', 'replace') if isinstance(body, bytes) else str(body)[:600])
+        except Exception:
+            pass
         raise RuntimeError('Unexpected answer from Google — check the link and that the script is deployed with access "Anyone"')
     mv = res.get('moved')
     if isinstance(mv, str) and mv.startswith(_SCRIPT) and mv != url and url not in MOVED.values():

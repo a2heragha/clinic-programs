@@ -481,7 +481,7 @@ async function pcCheck() {
       };
       go(false);
     };
-    $('#who').before(b);
+    if ($('#who')) $('#who').before(b);
   }
   if (h.readonly && $('#pcOff')) $('#pcOff').remove();
   // a new version was downloaded: it is used from the next start — say so, and offer the restart

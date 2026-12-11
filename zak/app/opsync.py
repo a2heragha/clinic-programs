@@ -49,6 +49,10 @@ def install(conn, meta_keys=()):
     conn.execute('CREATE TABLE IF NOT EXISTS sync_ctl (v INTEGER NOT NULL)')
     # a sent batch whose answer did not arrive (no internet / time-out): sent again with the same number, so the script
     # answers it from its memory instead of adding the same new rows a second time
+    # old → new number of this device's rows renumbered by the sync: an open page still sending the old number follows it
+    conn.execute('CREATE TABLE IF NOT EXISTS renum (tbl TEXT NOT NULL, old INTEGER NOT NULL, new INTEGER NOT NULL, t INTEGER, '
+                 'PRIMARY KEY (tbl, old))')
+    conn.execute("DELETE FROM renum WHERE t < CAST((julianday('now') - 2440587.5 - 7) * 86400000 AS INTEGER)")
     conn.execute('CREATE TABLE IF NOT EXISTS sync_batch (batch TEXT NOT NULL, last INTEGER NOT NULL, lids TEXT)')
     # the place in the change list of this device's own latest value of a field: an older change of another device
     # that arrives later must not overwrite it
@@ -348,6 +352,11 @@ def renumber(conn, t, old, new):
     if conn.execute('SELECT 1 FROM %s WHERE id=?' % t, (new,)).fetchone():        # also taken here: move that one aside first
         renumber(conn, t, new, max(id_max(conn).get(t, 0), new) + 1)
     conn.execute('UPDATE %s SET id=? WHERE id=?' % t, (new, old))
+    try:
+        conn.execute('DELETE FROM renum WHERE tbl=? AND old=?', (t, new))      # that number is this row's own now
+        conn.execute('INSERT OR REPLACE INTO renum(tbl, old, new, t) VALUES(?,?,?,?)', (t, old, new, int(time.time() * 1000)))
+    except sqlite3.Error:
+        pass
     for ct, m in FK.items():
         for c, pt in m.items():
             if pt == t:

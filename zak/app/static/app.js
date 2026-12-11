@@ -86,10 +86,22 @@ async function runQueue() {
   Q.running = true;
   while (Q.items.length) {
     try { await Q.items[0](); Q.items.shift(); Q.failing = false; }
-    catch (e) { if (e instanceof HttpError) { Q.items.shift(); toast(e.message, true); } else { Q.failing = true; netState(); await sleep(3000); } }
+    catch (e) { if (e instanceof HttpError) { Q.items.shift(); saveFailed(e); } else { Q.failing = true; netState(); await sleep(3000); } }
     netState();
   }
   Q.running = false; netState();
+}
+// a change the program refused is not saved: a short toast was easy to miss while typing (on 10 Dec a visit's
+// changes failed for 20 minutes), so a refused save is shown in a box that stays until it is read
+let SAVE_WARNED = {};
+function saveFailed(e) {
+  toast(e.message, true);
+  if (e.status === 410 || e.status >= 500) {
+    const k = e.message, now = Date.now();
+    if (now - (SAVE_WARNED[k] || 0) < 60000) return;
+    SAVE_WARNED[k] = now;
+    alert('⚠️ NOT SAVED\n\n' + e.message + '\n\nلم يُحفظ آخر تعديل. أعد فتح ملف المريض وتأكد من البيانات.');
+  }
 }
 function netState() {
   const el = $('#net');
@@ -118,6 +130,7 @@ function modal(html, onClose) {
 
 /* ------------------------------------------------------------ autocomplete for any input */
 function combo(input, source, onPick, opts = {}) {
+  if (!input) return;                      // the page was left before it was drawn
   const box = $('#combo');
   let items = [], sel = -1;
   const render = () => {
