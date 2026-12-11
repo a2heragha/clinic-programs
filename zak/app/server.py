@@ -400,6 +400,77 @@ def follow(conn, t, i):
     return i
 
 
+def visit_empty(conn, vid):
+    """nothing written in the visit: no text, vitals, follow-up, medicines, labs or files"""
+    v = conn.execute('SELECT * FROM visits WHERE id=?', (vid,)).fetchone()
+    if not v:
+        return None
+    if any(str(v[k] or '').strip() for k in VISIT_TEXT) or any(v[k] not in (None, '') for k in VISIT_INT + ['temp', 'weight', 'rbs', 'waist']):
+        return False
+    if (v['follow_up'] or '').strip():
+        return False
+    for t in ('visit_meds', 'labs', 'files'):
+        if conn.execute('SELECT 1 FROM %s WHERE visit_id=? LIMIT 1' % t, (vid,)).fetchone():
+            return False
+    return v
+
+
+def tidy_visit(conn, vid):
+    """leaving an empty visit: it is removed when the patient has another visit that day (opened twice by mistake)
+    or when it has no fee — an empty visit with its fee is a real consultation and stays"""
+    v = visit_empty(conn, vid)
+    if not v or v['date'] != today() or (v['created_at'] or '')[:10] != today():     # only a visit made today
+        return False
+    twin = conn.execute('SELECT 1 FROM visits WHERE patient_id=? AND date=? AND id<>?', (v['patient_id'], v['date'], vid)).fetchone()
+    if twin or not (v['price'] or 0):
+        conn.execute('DELETE FROM visits WHERE id=?', (vid,))
+        return True
+    return False
+
+
+def dup_groups(conn, limit=100):
+    """files that look like the same patient: the same name, or the same phone and the same first name"""
+    try:
+        ign = set(json.loads(meta(conn).get('dup_ignore') or '[]'))
+    except ValueError:
+        ign = set()
+    pairs = {}
+    q1 = 'SELECT a.id, b.id FROM patients a JOIN patients b ON b.name_norm=a.name_norm AND b.id>a.id'
+    q2 = ("SELECT a.id, b.id FROM patients a JOIN patients b ON b.phone_norm=a.phone_norm AND b.id>a.id "
+          "WHERE COALESCE(a.phone_norm,'')<>'' AND substr(a.name_norm,1,instr(a.name_norm||' ',' ')-1)=substr(b.name_norm,1,instr(b.name_norm||' ',' ')-1)")
+    for q in (q1, q2):
+        for a, b in conn.execute(q):
+            if '%d-%d' % (a, b) not in ign:
+                pairs[(a, b)] = 1
+    # pairs → groups
+    parent = {}
+    def root(x):
+        while parent.get(x, x) != x:
+            x = parent[x]
+        return x
+    for a, b in pairs:
+        parent[root(b)] = root(a)
+    groups = {}
+    for a, b in pairs:
+        for x in (a, b):
+            groups.setdefault(root(x), set()).add(x)
+    out = []
+    for ids in sorted(groups.values(), key=lambda g: -max(g))[:limit]:
+        rows = []
+        for i in sorted(ids):
+            r = conn.execute('SELECT id,name,birth_year,dob,phone,address,created_at FROM patients WHERE id=?', (i,)).fetchone()
+            if not r:
+                continue
+            d = dict(r)
+            d['age'] = age_of(d)
+            d['visits'] = conn.execute('SELECT COUNT(*) FROM visits WHERE patient_id=?', (i,)).fetchone()[0]
+            d['last_visit'] = conn.execute('SELECT MAX(date) FROM visits WHERE patient_id=?', (i,)).fetchone()[0]
+            rows.append(d)
+        if len(rows) > 1:
+            out.append(rows)
+    return out
+
+
 def save_visit(conn, vid, b):
     if vid is None and not b.get('weight') and b.get('patient_id'):
         w = conn.execute('SELECT weight FROM appointments WHERE patient_id=? AND date=? AND weight IS NOT NULL AND COALESCE(deleted,0)=0 ORDER BY id DESC',
@@ -911,6 +982,12 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         threading.Thread(target=_close_later, args=(0.3 if ok else 10,), daemon=True).start()   # uploaded: closes at once
                         res = {'ok': True, 'uploaded': ok, 'handoff': handoff.STATE['enabled']}
+                elif p0 == 'diag_now' and method == 'POST':
+                    import diag
+                    try:
+                        res = {'ok': True, 'rows': diag.send_once(connect, DB_PATH, WRITE_LOCK)}
+                    except Exception as e:
+                        raise ApiError('Not sent: %s' % e)
                 elif p0 in ('restore', 'ai_ocr', 'ai_summary', 'ai_test', 'ai_plan', 'ai_doc', 'ai_chat', 'ai_chat_apply') and method == 'POST':
                     res = self._special(conn, p0, body, user)
                 elif method == 'GET':
@@ -1111,12 +1188,29 @@ class Handler(BaseHTTPRequestHandler):
             return features.stats(conn, qs.get('from') or (t - datetime.timedelta(days=30)).isoformat(), qs.get('to') or t.isoformat())
         if p0 == 'backups':
             return features.list_backups(CFG, ROOT)
-        if p0 == 'health':                       # backup monitor for the top bar
+        if p0 == 'dups':
+            return dup_groups(conn)
+        if p0 == 'health':                       # backup monitor for the top bar + the "System health" page
             url, token = cloudsync.config(conn)
-            return {'local_last': BACKUP_STATE.get('last'), 'local_error': BACKUP_STATE.get('error'),
-                    'drive': bool(url and token), 'drive_last_ms': int(float(meta(conn).get('sync_backup_t') or 0)), 'sync_error': cloudsync.STATE.get('error')}
+            res = {'local_last': BACKUP_STATE.get('last'), 'local_error': BACKUP_STATE.get('error'),
+                   'drive': bool(url and token), 'drive_last_ms': int(float(meta(conn).get('sync_backup_t') or 0)), 'sync_error': cloudsync.STATE.get('error')}
+            if qs.get('full'):
+                import diag
+                st = handoff.STATE
+                errs = {}
+                for src, n in conn.execute("SELECT src, COUNT(*) FROM errlog WHERE t >= date('now','localtime') GROUP BY src"):
+                    errs[src] = n
+                res.update(pc=errlog.PC, ver=errlog.VER, multi=st.get('multi'), offline=st.get('offline'), error=st.get('error'),
+                           last_ok_t=st.get('last_ok_t'), pending=handoff.pending_now() if st.get('multi') else None,
+                           snapshot_t=handoff.CTX.get('snap_t'), appt_sync_ok=cloudsync.STATE.get('last_ok'),
+                           update=updater.STATE.get('error'), errors_today=errs, diag_last=diag.STATE.get('last'), diag_error=diag.STATE.get('error'),
+                           patients=conn.execute('SELECT COUNT(*) FROM patients').fetchone()[0],
+                           visits=conn.execute('SELECT COUNT(*) FROM visits').fetchone()[0],
+                           db_mb=round(os.path.getsize(DB_PATH) / 1048576, 1))
+            return res
         if p0 == 'pc':
-            return dict(handoff.STATE, me=handoff.pc_name(), unsent=handoff.unsent_late(), update_ready=bool(updater.STATE.get('staged')))
+            return dict(handoff.STATE, me=handoff.pc_name(), unsent=handoff.unsent_late(), update_ready=bool(updater.STATE.get('staged')),
+                        pending=handoff.pending_now() if handoff.STATE.get('multi') else 0, now_t=time.time())
         if p0 == 'status':
             return {'backup': BACKUP_STATE, 'db': DB_PATH,
                     'patients': conn.execute('SELECT COUNT(*) FROM patients').fetchone()[0],
@@ -1232,6 +1326,17 @@ class Handler(BaseHTTPRequestHandler):
             f = {k: (json.dumps(b[k], ensure_ascii=False) if b[k] is not None else None) for k in ('ai_chat', 'ai_plan') if k in b}
             if f:
                 conn.execute('UPDATE visits SET %s WHERE id=?' % ', '.join('%s=?' % k for k in f), list(f.values()) + [arg])
+            return {'ok': True}
+        if p0 == 'visit_tidy' and method == 'POST':          # leaving a visit with nothing written in it
+            return {'removed': tidy_visit(conn, follow(conn, 'visits', int(b.get('id') or 0)))}
+        if p0 == 'dup_ignore' and method == 'POST':          # "not the same patient" in the duplicates list
+            ids = sorted(int(x) for x in (b.get('ids') or []))
+            try:
+                ign = set(json.loads(meta(conn).get('dup_ignore') or '[]'))
+            except ValueError:
+                ign = set()
+            ign |= {'%d-%d' % (a, c) for i, a in enumerate(ids) for c in ids[i + 1:]}
+            conn.execute("INSERT OR REPLACE INTO meta(k,v) VALUES('dup_ignore',?)", (json.dumps(sorted(ign)),))
             return {'ok': True}
         if p0 == 'visit':
             if method == 'POST':
@@ -1613,6 +1718,11 @@ def main():
     if handoff.STATE['enabled']:
         threading.Thread(target=handoff.loop, daemon=True).start()
         handoff.install_close_handler()
+    try:
+        import diag
+        diag.start(connect, DB_PATH, WRITE_LOCK)         # hourly error summary to the Google sheet "diag"
+    except Exception as e:
+        print(' Error summary not started: %s' % e)
     print('=' * 60)
     print(' Clinic server is running - do not close this window')
     print(' On this computer:     http://localhost:%d' % port)

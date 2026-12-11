@@ -281,7 +281,12 @@ function startApp() {
 window.addEventListener('hashchange', () => { if (ME) route(); });
 async function route() {
   await saveVisitNow();
+  const leaving = VIS.id;
   if (ROUTE_CLEANUP) { ROUTE_CLEANUP(); ROUTE_CLEANUP = null; }
+  // an empty visit of today opened twice (or without a fee) is removed when it is left
+  if (leaving && ME && ME.role === 'doctor' && !(location.hash.includes('v=' + leaving))) {
+    try { await api('POST', '/api/visit_tidy', { id: leaving }); } catch (e) { }
+  }
   const h = location.hash.slice(2);
   const [path, qs] = h.split('?');
   const parts = path.split('/');
@@ -510,14 +515,28 @@ async function saveVisitNow() {
   if (VIS.timer) { clearTimeout(VIS.timer); VIS.timer = null; flushVisit(); }
   await flushed();
 }
+// what is typed in a visit is also kept in this browser until the program confirms it is saved: a failed save,
+// a closed page or a lost connection no longer loses it — it is offered back when the visit is opened again
+const DRAFT = {
+  key: id => 'vdraft:' + id,
+  get(id) { try { return JSON.parse(localStorageGet(this.key(id)) || 'null'); } catch (e) { return null; } },
+  put(id, k, v) { if (!id) return; const d = this.get(id) || { t: Date.now(), f: {} }; d.f[k] = v; d.t = Date.now(); localStorageSet(this.key(id), JSON.stringify(d)); },
+  saved(id, b) {
+    const d = this.get(id); if (!d) return;
+    for (const k in b) if (JSON.stringify(d.f[k]) === JSON.stringify(b[k])) delete d.f[k];
+    if (Object.keys(d.f).length) localStorageSet(this.key(id), JSON.stringify(d)); else try { localStorage.removeItem(this.key(id)); } catch (e) { }
+  },
+  drop(id) { try { localStorage.removeItem(this.key(id)); } catch (e) { } },
+};
 function flushVisit() {
   VIS.timer = null;
   const id = VIS.id, b = VIS.pending; VIS.pending = {};
   if (!id || !Object.keys(b).length) return;
-  enqueue(() => api('PUT', '/api/visit/' + id, b));
+  enqueue(() => api('PUT', '/api/visit/' + id, b).then(r => { DRAFT.saved(id, b); return r; }));
 }
 function visitChanged(k, val) {
   VIS.pending[k] = val;
+  DRAFT.put(VIS.id, k, val);
   const v = P && P.visits.find(x => x.id === VIS.id); if (v) v[k] = val;
   clearTimeout(VIS.timer); VIS.timer = setTimeout(flushVisit, 700);
 }
@@ -604,7 +623,18 @@ async function viewPatient(v, pid, params) {
   $('#editP').onclick = () => location.hash = '#/edit/' + pid;
   $('#mergeP').onclick = () => mergeDialog(p);
   $('#expP').onclick = () => exportFile();
-  $('#newV').onclick = async () => { await saveVisitNow(); const r = await api('POST', '/api/visit', { patient_id: pid }); location.hash = '#/p/' + pid + '?v=' + r.id; };
+  $('#newV').onclick = async () => {
+    await saveVisitNow();
+    const make = async () => { const r = await api('POST', '/api/visit', { patient_id: pid }); location.hash = '#/p/' + pid + '?v=' + r.id; };
+    const td = P.visits.find(x => x.date === todayISO());
+    if (!td) return make();
+    const close = modal(`<h2>This patient already has a visit today<span class="sp"></span><button data-close>✕</button></h2>
+      <p>Open today's visit, or start a second visit for today?</p>
+      <div class="actions"><button class="primary" id="nvOpen">Open today's visit</button><button id="nvNew">Second visit today</button></div>`);
+    $('#nvOpen').onclick = () => { close(); PT_TAB = 'visit'; const h = '#/p/' + pid + '?v=' + td.id; if (location.hash === h) ptShow('visit'); else location.hash = h; };
+    $('#nvNew').onclick = () => { close(); make(); };
+    $('#nvOpen').focus();
+  };
   renderFamily(d);
   renderVisitList(vid);
   renderSummary(vid);
@@ -673,6 +703,17 @@ function openVisit(vid) {
   const x = P.visits.find(y => y.id === vid);
   if (!x) return;
   VIS.id = vid; VIS.pending = {};
+  const dr = DRAFT.get(vid);
+  if (dr) {
+    const diff = Object.keys(dr.f).filter(k => JSON.stringify(dr.f[k]) !== JSON.stringify(x[k] === undefined ? null : x[k]));
+    if (!diff.length) DRAFT.drop(vid);
+    else if (confirm('Text typed in this visit on ' + new Date(dr.t).toLocaleString() + ' was not saved:\n\n'
+      + diff.map(k => '• ' + k + ': ' + String(Array.isArray(dr.f[k]) ? dr.f[k].join(' | ') : dr.f[k] ?? '').slice(0, 120)).join('\n')
+      + '\n\nOK = put it back into the visit and save it · Cancel = discard it')) {
+      diff.forEach(k => { x[k] = dr.f[k]; VIS.pending[k] = dr.f[k]; });
+      setTimeout(flushVisit, 300);
+    } else DRAFT.drop(vid);
+  }
   const p = P.patient;
   const today = x.date === todayISO();
   const VT = [['bp_sys', 'BP sys', '🩸'], ['bp_dia', 'BP dia', '🩸'], ['hr', 'Pulse', '💓'], ['rr', 'RR', '🌬️'], ['temp', 'Temp °C', '🌡️'], ['spo2', 'SpO₂ %', '💨'],

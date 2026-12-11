@@ -445,6 +445,13 @@ async function pcCheck() {
     : `الحاسبة الأخرى (${h.other || '?'}) حفظت بيانات أحدث بينما كانت هذه الحاسبة بلا إنترنت. لا تُدخل بيانات هنا وتواصل مع الدعم.`;
   else if (h.enabled && h.offline) { cls = 'warn'; msg = en ? 'No internet — data is saved on this PC only; it will be uploaded when the connection returns. Do not use the other PC meanwhile.'
     : 'لا يوجد إنترنت — البيانات تُحفظ في هذه الحاسبة فقط وستُرفع عند عودة الاتصال. لا تستخدموا الحاسبة الأخرى الآن.'; }
+  else if (h.enabled && h.multi && h.last_ok_t && h.now_t - h.last_ok_t > 600) {
+    // no successful exchange with Google for 10 minutes (not only "no internet": Google errors too)
+    const min = Math.round((h.now_t - h.last_ok_t) / 60), n = h.pending || 0;
+    cls = 'warn';
+    msg = en ? `⚠️ No sync for ${min} minutes — ${n} change${n === 1 ? '' : 's'} not uploaded yet. Work goes on and is saved on this PC; it is uploaded when the connection returns.`
+      : `⚠️ لا مزامنة منذ ${min} دقيقة — ${n} تعديل لم يُرفع بعد. العمل مستمر ويُحفظ في هذه الحاسبة، ويُرفع عند عودة الاتصال.`;
+  }
   let bar = $('#pcBar');
   if (!msg) { if (bar) bar.remove(); }
   else {
@@ -501,3 +508,59 @@ async function pcCheck() {
   up.title = pend ? (en ? 'Some changes are on this PC only' + (h.offline ? ' — no internet' : ' — the upload is late') : 'بعض التعديلات في هذه الحاسبة فقط' + (h.offline ? ' — لا يوجد إنترنت' : ' — تأخر الرفع')) + (h.error ? ' (' + h.error + ')' : '')
     : (en ? 'All data is on Google Drive' + (h.last_push ? ' (last upload ' + h.last_push + ')' : '') : 'كل البيانات في Google Drive' + (h.last_push ? ' (آخر رفع ' + h.last_push + ')' : ''));
 }
+
+
+/* ============================================================ system health + duplicate files (2026-12-11) */
+SET_TABS.splice(SET_TABS.findIndex(t => t[0] === 'errors'), 0, ['health', 'System health']);
+TAB_ICON.health = 'data';
+const agoMin = t => { if (!t) return '—'; const m = Math.round((Date.now() / 1000 - t) / 60); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' days ago'; };
+EXTRA_TABS.health = async (pane, card) => {
+  const draw = async () => {
+    let h; try { h = await api('GET', '/api/health?full=1'); } catch (e) { return; }
+    if (localStorageGet('setTab') !== 'health' || !location.hash.startsWith('#/settings') || !pane.isConnected) return;   // left meanwhile
+    const ok = (good, txt) => `<span style="color:${good ? 'var(--ok)' : 'var(--warn)'};font-weight:600">${good ? '✅' : '⚠️'} ${txt}</span>`;
+    const syncAge = h.last_ok_t ? Date.now() / 1000 - h.last_ok_t : 1e9;
+    const errs = Object.entries(h.errors_today || {}).sort((a, b) => b[1] - a[1]);
+    const rows = [
+      ['Sync with the other devices', h.multi ? ok(syncAge < 600, 'last ' + agoMin(h.last_ok_t)) + (h.offline ? ' · no internet' : '') + (h.error ? ' · ' + esc(h.error) : '') : '<span class="muted">—</span>'],
+      ['Changes waiting to upload', h.pending == null ? '—' : ok(!h.pending, String(h.pending))],
+      ['Appointments / phone page', h.appt_sync_ok ? ok(!h.sync_error, esc(h.appt_sync_ok)) + (h.sync_error ? ' · ' + esc(h.sync_error) : '') : '<span class="muted">—</span>'],
+      ['Full copy on Google Drive', h.snapshot_t ? ok(Date.now() / 1000 - h.snapshot_t < 6 * 3600, agoMin(h.snapshot_t)) : '<span class="muted">not since the program started</span>'],
+      ['Daily backup on Google Drive', h.drive_last_ms ? ok(Date.now() - h.drive_last_ms < 26 * 3600e3, agoMin(h.drive_last_ms / 1000)) : ok(false, 'none')],
+      ['Local backup', h.local_error ? ok(false, esc(h.local_error)) : ok(!!h.local_last, esc(h.local_last || 'none'))],
+      ['Error summary to Google (hourly)', h.diag_error ? ok(false, esc(h.diag_error)) : h.diag_last ? ok(true, esc(h.diag_last)) : '<span class="muted">not sent yet</span>'],
+      ['Errors today', errs.length ? errs.map(([k, n]) => esc(k) + ' ' + n).join(' · ') + ' — <a href="#/settings?tab=errors">error log</a>' : ok(true, 'none')],
+      ['Program', esc(h.pc || '') + ' · version ' + esc(h.ver || '?') + (h.update ? ' · update: ' + esc(h.update) : '')],
+      ['Database', `${h.patients} patients · ${h.visits} visits · ${h.db_mb} MB`],
+    ];
+    pane.innerHTML = card('System health', `<table class="tbl" id="hlT">${rows.map(([a, b]) => `<tr><td class="muted" style="width:230px">${a}</td><td>${b}</td></tr>`).join('')}</table>
+      <div class="actions"><button id="hlDiag">Send the error summary to Google now</button><button id="hlSync">Sync now</button></div>`, ' style="max-width:900px"');
+    $('#hlDiag').onclick = async () => { try { const r = await api('POST', '/api/diag_now', {}); toast('Sent (' + r.rows + ' lines)'); draw(); } catch (e) { toast(e.message, true); } };
+    $('#hlSync').onclick = async () => { await api('POST', '/api/sync_now', {}); toast('Syncing…'); setTimeout(draw, 4000); };
+  };
+  await draw();
+  const t = setInterval(() => { if (!document.getElementById('hlT')) return clearInterval(t); draw(); }, 10000);
+};
+EXTRA_TABS.dups = async (pane, card) => {
+  const groups = await api('GET', '/api/dups');
+  const row = p => `<tr><td class="ar">${esc(p.name)}</td><td class="small">#${p.id}</td><td class="small">${p.age != null ? p.age + 'y' : ''}</td><td class="small">${esc(p.phone || '')}</td>
+    <td class="small ar">${esc(p.address || '')}</td><td class="small">${p.visits} visit${p.visits === 1 ? '' : 's'}${p.last_visit ? ' · last ' + dmy(p.last_visit) : ''}</td>
+    <td class="small muted">${esc((p.created_at || '').slice(0, 10))}</td>
+    <td style="white-space:nowrap"><a class="small" href="#/p/${p.id}">open</a> <button class="small primary" data-keep="${p.id}">Keep this file</button></td></tr>`;
+  pane.innerHTML = card('Duplicate files — ' + groups.length + ' group' + (groups.length === 1 ? '' : 's'), groups.length ? `
+    <div class="small muted" style="margin-bottom:8px">Files with the same name, or the same phone and first name. <b>Keep this file</b> moves all visits, labs, appointments and attached files of the other files of the group into it, then deletes the others. <b>Not the same patient</b> hides the group.</div>
+    ${groups.map((g, i) => `<div class="card" style="margin:8px 0;padding:8px" data-g="${i}"><table class="tbl">${g.map(row).join('')}</table>
+      <div class="actions" style="margin-top:4px"><button class="small" data-ign="${i}">Not the same patient</button></div></div>`).join('')}`
+    : '<div class="muted">No duplicate files found. 🎉</div>', ' style="max-width:1100px"');
+  $$('[data-keep]', pane).forEach(b => b.onclick = async () => {
+    const box = b.closest('[data-g]'), g = groups[+box.dataset.g], keep = +b.dataset.keep, others = g.filter(p => p.id !== keep);
+    const k = g.find(p => p.id === keep);
+    if (!confirm('Keep "' + k.name + '" (#' + keep + ') and merge ' + others.map(p => '#' + p.id).join(', ') + ' into it?\n\nThis cannot be undone.')) return;
+    try { for (const p of others) await api('POST', '/api/merge', { keep, drop: p.id }); toast('Merged'); EXTRA_TABS.dups(pane, card); }
+    catch (e) { toast(e.message, true); }
+  });
+  $$('[data-ign]', pane).forEach(b => b.onclick = async () => {
+    const g = groups[+b.dataset.ign];
+    await api('POST', '/api/dup_ignore', { ids: g.map(p => p.id) }); b.closest('[data-g]').remove(); toast('Hidden');
+  });
+};

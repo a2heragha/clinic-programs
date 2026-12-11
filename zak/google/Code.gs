@@ -364,6 +364,16 @@ function doPost(e) {
         files.slice(KEEP_BACKUPS).forEach(f => drop_(f));
         return json_({ ok: true, name: req.name });
       }
+      case 'diag': {              // an hourly summary of each device's error log — read from the sheet "diag", no visit to the PC
+        const D_COLS = ['sent', 'pc', 'ver', 'src', 'msg', 'n', 'first', 'last', 'detail'];
+        const sh = sheetOf_('diag', D_COLS), now = Utilities.formatDate(new Date(), 'Asia/Baghdad', 'yyyy-MM-dd HH:mm');
+        const rows = (req.rows || []).slice(0, 300).map(r => [now, String(req.pc || ''), String(req.ver || '')].concat(
+          [r.src, r.msg, r.n, r.first, r.last, r.detail].map(x => String(x == null ? '' : x).slice(0, 2000))));
+        if (rows.length) sh.getRange(sh.getLastRow() + 1, 1, rows.length, D_COLS.length).setNumberFormat('@').setValues(rows);
+        const extra = sh.getLastRow() - 1 - 5000;          // keep the newest 5000 lines
+        if (extra > 0) sh.deleteRows(2, extra);
+        return json_({ ok: true, n: rows.length });
+      }
       default:
         return json_({ ok: false, error: 'Unknown action' });
     }

@@ -21,7 +21,7 @@ HANDOVER_WAIT = 180       # seconds a starting PC waits for the other PC to uplo
 POLL = 4                  # seconds between lease checks while waiting
 STATE = {'enabled': False, 'holder': False, 'readonly': False, 'offline': False, 'conflict': False,
          'other': '', 'seq': 0, 'last_push': None, 'error': None, 'files_up': 0, 'files_down': 0,
-         'multi': False, 'pending': 0, 'opseq': 0, 'last_sync': None}
+         'multi': False, 'pending': 0, 'opseq': 0, 'last_sync': None, 'last_ok_t': time.time()}
 META_KEYS = ()            # settings copied between devices (set by the server)
 SNAPSHOT_EVERY = 3 * 3600  # several devices: a full copy on Google Drive for new devices and safety
 _push_lock = threading.Lock()
@@ -617,6 +617,7 @@ def tick():
             return
         NET['fails'] = 0
         STATE['offline'] = False
+        STATE['last_ok_t'] = time.time()
         if not STATE['holder']:                 # started without internet
             st = load_local(CTX['db'])
             if alive_other(L) or int(L.get('seq') or 0) > int(st.get('seq') or 0):
@@ -657,7 +658,18 @@ def tick():
 def loop(every=20):
     while True:
         tick()
-        time.sleep(every)
+        f = NET['fails']                       # no line: try less often (40, 80, 120 s), at once again when it answers
+        time.sleep(every if not f else min(every * 2 ** min(f, 3), 120))
+
+
+def online(timeout=4):
+    """a quick look whether Google can be reached at all (the Close button must not wait minutes for nothing)"""
+    import socket
+    try:
+        socket.create_connection(('script.google.com', 443), timeout=timeout).close()
+        return True
+    except OSError:
+        return False
 
 
 def unsent_late(grace=75):
@@ -1020,6 +1032,7 @@ def tick_multi():
         NET['fails'] = 0
         STATE['offline'] = False
         STATE['error'] = None
+        STATE['last_ok_t'] = time.time()
     except (urllib.error.URLError, OSError) as e:
         NET['fails'] += 1
         _net_log('sync failed (%d)' % NET['fails'], e)
@@ -1045,6 +1058,11 @@ def tick_multi():
 def final_multi():
     """Close button: everything of this device to Google before the program stops"""
     STATE['closing'] = True
+    if not online():
+        STATE['closing'] = False
+        return False, 'No internet connection'
+    import cloudsync
+    cloudsync.FAST['on'] = True
     try:
         sync_round()
         try:
@@ -1059,3 +1077,5 @@ def final_multi():
         STATE['closing'] = False
         print(' Last upload failed: %s' % e)
         return False, str(e)
+    finally:
+        cloudsync.FAST['on'] = False

@@ -174,6 +174,7 @@ def _post(url, data, timeout):
         return r.read().decode('utf-8')
 
 
+FAST = {'on': False}     # set while the Close button waits for the last upload
 READ_ONLY = ('db_pull', 'ops_pull', 'pull', 'file_get', 'files_list', 'ping', 'lease_get')
 
 
@@ -187,7 +188,9 @@ def call(url, token, action, timeout=60, **payload):
     payload.update({'token': token, 'action': action, 'v': 2})     # v: the script refuses programs too old for several devices
     data = json.dumps(payload, ensure_ascii=False).encode('utf-8')
     # answers cut half way (mobile data) are asked again — only for questions that change nothing on Google
-    tries = 6 if action in READ_ONLY or action == 'ops_push' else 1     # ops_push: same batch number = answered once
+    tries = 6 if action in READ_ONLY else 3 if action == 'ops_push' else 1     # ops_push: same batch number = answered once
+    if FAST['on']:                             # closing the program: a short wait, the user is waiting
+        tries, timeout = min(tries, 2), min(timeout, 25)
     for n in range(tries):
         try:
             body = _post(url, data, timeout)
@@ -626,9 +629,14 @@ def sync_once(connect, db_path, write_lock, backup=False, full=False):
 
 def loop(connect, db_path, write_lock, every=20):
     time.sleep(5)
+    fails = 0
     while True:
+        r = None
         try:
-            sync_once(connect, db_path, write_lock)
+            r = sync_once(connect, db_path, write_lock)
         except Exception as e:      # never let the thread die
             STATE['error'] = str(e)
-        time.sleep(every)
+            r = {'error': str(e)}
+        # Google or the line failing: ask less often (40 s, 80 s, 120 s) instead of every 20 s — fewer half-answered calls
+        fails = fails + 1 if isinstance(r, dict) and r.get('error') else 0
+        time.sleep(every if not fails else min(every * 2 ** min(fails, 3), 120))
