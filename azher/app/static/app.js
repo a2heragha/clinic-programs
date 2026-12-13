@@ -72,6 +72,8 @@ document.addEventListener('keydown', e => {
   let lang = t && t.dataset && t.dataset.lang;
   if (lang === 'en+') lang = t.dataset.cur === 'ar' ? 'ar' : 'en';
   if (!lang || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return;
+  // the B key (لا) in an English field: whatever this handler does below, an alef that lands right after it is removed
+  if (lang === 'en' && e.code === 'KeyB') BKEY = { t, until: Date.now() + 700 };
   // Shift held down repeats its own key: it must not cancel the drop of the second letter (Shift+B = لآ gave "Bآ")
   if (['Shift', 'CapsLock', 'Control', 'Alt', 'Meta'].includes(e.key)) return;
   const arKey = /[\u0600-\u06FF]/.test(e.key || '');
@@ -103,7 +105,33 @@ document.addEventListener('keydown', e => {
   }
 }, true);
 const AR_RE = /[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
-let LEAK = null;
+let LEAK = null, BKEY = null;
+document.addEventListener('input', e => {
+  const b = BKEY;
+  if (b && e.target === b.t && Date.now() < b.until && typeof b.t.selectionStart === 'number') {
+    const t = b.t, p = t.selectionStart;
+    // the letter just before the cursor is an alef and the one before it is a Latin letter (b/B): remove the alef
+    if (p >= 2 && ALEF.test(t.value[p - 1]) && /[A-Za-z]/.test(t.value[p - 2])) {
+      t.value = t.value.slice(0, p - 1) + t.value.slice(p);
+      t.setSelectionRange(p - 1, p - 1);
+      BKEY = null;
+      return;
+    }
+  }
+}, true);
+// and once more when the key is let go (some Windows versions insert the second letter without any event we can stop)
+document.addEventListener('keyup', e => {
+  const b = BKEY;
+  if (e.code !== 'KeyB' || !b || e.target !== b.t) return;
+  setTimeout(() => {
+    const t = b.t, p = t.selectionStart;
+    if (typeof p === 'number' && p >= 2 && ALEF.test(t.value[p - 1]) && /[A-Za-z]/.test(t.value[p - 2])) {
+      t.value = t.value.slice(0, p - 1) + t.value.slice(p);
+      t.setSelectionRange(p - 1, p - 1);
+      t.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  }, 30);
+}, true);
 document.addEventListener('input', e => {
   const g = LEAK;
   if (!g || e.target !== g.t) return;
