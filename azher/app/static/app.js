@@ -62,10 +62,11 @@ document.addEventListener('keydown', e => {
   }
 }, true);
 let SKIP_UNTIL = 0, SKIP_CODE = '';
+const ALEF = /^[\u0627\u0622\u0623\u0625]$/;     // the second letter of لا / لآ / لأ / لإ — only this is ever dropped
 document.addEventListener('beforeinput', e => {
-  if (Date.now() < SKIP_UNTIL && e.inputType === 'insertText' && e.data && e.data.length === 1 && /[\u0600-\u06FF]/.test(e.data)) { e.preventDefault(); }
+  if (Date.now() < SKIP_UNTIL && e.inputType === 'insertText' && e.data && ALEF.test(e.data)) { e.preventDefault(); }
 }, true);
-document.addEventListener('keypress', e => { if (Date.now() < SKIP_UNTIL && /[\u0600-\u06FF]/.test(e.key || '')) e.preventDefault(); }, true);
+document.addEventListener('keypress', e => { if (Date.now() < SKIP_UNTIL && ALEF.test(e.key || '')) e.preventDefault(); }, true);
 document.addEventListener('keydown', e => {
   const t = e.target;
   let lang = t && t.dataset && t.dataset.lang;
@@ -75,10 +76,10 @@ document.addEventListener('keydown', e => {
   if (['Shift', 'CapsLock', 'Control', 'Alt', 'Meta'].includes(e.key)) return;
   const arKey = /[\u0600-\u06FF]/.test(e.key || '');
   // the second letter of a two-letter key (Arabic B = ل + ا) arrives as a key of its own: dropped
-  if (arKey && e.key.length === 1 && Date.now() < SKIP_UNTIL && (!e.code || e.code === SKIP_CODE)) { e.preventDefault(); return; }
+  if (ALEF.test(e.key || '') && Date.now() < SKIP_UNTIL && (!e.code || e.code === SKIP_CODE)) { e.preventDefault(); return; }
   SKIP_UNTIL = 0;                           // any other key: nothing is dropped after it
   const two = (AR[e.code] || [])[e.shiftKey ? 1 : 0] || '';
-  if (arKey && two.length === 2 && e.key !== two) { SKIP_UNTIL = Date.now() + 250; SKIP_CODE = e.code; }
+  if (arKey && two.length === 2 && e.key !== two) { SKIP_UNTIL = Date.now() + 400; SKIP_CODE = e.code; }
   const map = lang === 'ar' ? AR : EN;
   const pair = map[e.code];
   if (!pair) return;
@@ -89,11 +90,29 @@ document.addEventListener('keydown', e => {
   e.preventDefault();
   // a key that types two letters in the Windows layout (Arabic B = لا) sends a second letter of its own after this one:
   // it is stopped, or B in an English field gave "b" + "ا"
-  if (e.key && e.key.length > 1 && !/^[A-Z][a-z]/.test(e.key)) { SKIP_UNTIL = Date.now() + 250; SKIP_CODE = e.code; }
+  if (e.key && e.key.length > 1 && !/^[A-Z][a-z]/.test(e.key)) { SKIP_UNTIL = Date.now() + 400; SKIP_CODE = e.code; }
   if (!document.execCommand('insertText', false, ch)) {
     const s = t.selectionStart, en = t.selectionEnd;
     t.setRangeText(ch, s, en, 'end');
     t.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  // last safety net: whatever way Windows delivers the second letter of لا / لآ (a key, a keypress, a late input),
+  // an Arabic letter that lands right after the English letter just typed is taken out again
+  if (Date.now() < SKIP_UNTIL && !AR_RE.test(ch) && typeof t.selectionStart === 'number') {
+    LEAK = { t, at: t.selectionStart, until: Date.now() + 600 };
+  }
+}, true);
+const AR_RE = /[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+let LEAK = null;
+document.addEventListener('input', e => {
+  const g = LEAK;
+  if (!g || e.target !== g.t) return;
+  if (Date.now() > g.until) { LEAK = null; return; }
+  const t = g.t, p = t.selectionStart, extra = t.value.slice(g.at, p);
+  if (extra && ALEF.test(extra)) {
+    t.value = t.value.slice(0, g.at) + t.value.slice(p);
+    t.setSelectionRange(g.at, g.at);
+    LEAK = null;
   }
 }, true);
 
