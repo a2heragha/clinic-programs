@@ -546,24 +546,57 @@ EXTRA_TABS.health = async (pane, card) => {
 };
 EXTRA_TABS.dups = async (pane, card) => {
   const groups = await api('GET', '/api/dups');
-  const row = p => `<tr><td class="ar">${esc(p.name)}</td><td class="small">#${p.id}</td><td class="small">${p.age != null ? p.age + 'y' : ''}</td><td class="small">${esc(p.phone || '')}</td>
-    <td class="small ar">${esc(p.address || '')}</td><td class="small">${p.visits} visit${p.visits === 1 ? '' : 's'}${p.last_visit ? ' · last ' + dmy(p.last_visit) : ''}</td>
-    <td class="small muted">${esc((p.created_at || '').slice(0, 10))}</td>
-    <td style="white-space:nowrap"><a class="small" href="#/p/${p.id}">open</a> <button class="small primary" data-keep="${p.id}">Keep this file</button></td></tr>`;
+  // each file as a small card (fits the phone): its details, 👁 View (opens the file in a box, this list stays where it was)
+  // and ✔ Keep this file (merges the others of the group into it)
+  const one = p => `<div class="dupf">
+      <div class="dupn"><b class="ar">${esc(p.name)}</b> <span class="muted small">#${p.id}</span></div>
+      <div class="small">${[p.age != null ? p.age + ' y' : '', p.phone ? `<span dir="ltr">${esc(p.phone)}</span>` : '', p.address ? `<span class="ar">${esc(p.address)}</span>` : ''].filter(Boolean).join(' · ') || '<span class="muted">no details</span>'}</div>
+      <div class="small muted">${p.visits} visit${p.visits === 1 ? '' : 's'}${p.last_visit ? ' · last ' + dmy(p.last_visit) : ''}${p.created_at ? ' · file made ' + dmy(p.created_at.slice(0, 10)) : ''}</div>
+      <div class="dupb"><button class="small" data-view="${p.id}">👁 View</button><button class="small primary" data-keep="${p.id}">✔ Keep this file</button></div>
+    </div>`;
   pane.innerHTML = card('Duplicate files — ' + groups.length + ' group' + (groups.length === 1 ? '' : 's'), groups.length ? `
-    <div class="small muted" style="margin-bottom:8px">Files with the same name, or the same phone and first name. <b>Keep this file</b> moves all visits, labs, appointments and attached files of the other files of the group into it, then deletes the others. <b>Not the same patient</b> hides the group.</div>
-    ${groups.map((g, i) => `<div class="card" style="margin:8px 0;padding:8px" data-g="${i}"><table class="tbl">${g.map(row).join('')}</table>
-      <div class="actions" style="margin-top:4px"><button class="small" data-ign="${i}">Not the same patient</button></div></div>`).join('')}`
+    <div class="small muted" style="margin-bottom:8px">Files with the same name, or the same phone and first name. <b>👁 View</b> shows a file without leaving this list.
+      <b>✔ Keep this file</b> moves all visits, labs, appointments and attached files of the other files of the group into it, then deletes the others. <b>Not the same patient</b> hides the group.</div>
+    ${groups.map((g, i) => `<div class="dupg" data-g="${i}"><div class="dupfs">${g.map(one).join('')}</div>
+      <div class="actions" style="margin-top:6px"><button class="small" data-ign="${i}">✕ Not the same patient</button></div></div>`).join('')}`
     : '<div class="muted">No duplicate files found. 🎉</div>', ' style="max-width:1100px"');
-  $$('[data-keep]', pane).forEach(b => b.onclick = async () => {
-    const box = b.closest('[data-g]'), g = groups[+box.dataset.g], keep = +b.dataset.keep, others = g.filter(p => p.id !== keep);
-    const k = g.find(p => p.id === keep);
-    if (!confirm('Keep "' + k.name + '" (#' + keep + ') and merge ' + others.map(p => '#' + p.id).join(', ') + ' into it?\n\nThis cannot be undone.')) return;
-    try { for (const p of others) await api('POST', '/api/merge', { keep, drop: p.id }); toast('Merged'); EXTRA_TABS.dups(pane, card); }
-    catch (e) { toast(e.message, true); }
-  });
-  $$('[data-ign]', pane).forEach(b => b.onclick = async () => {
-    const g = groups[+b.dataset.ign];
-    await api('POST', '/api/dup_ignore', { ids: g.map(p => p.id) }); b.closest('[data-g]').remove(); toast('Hidden');
-  });
+  let y0 = 0; try { y0 = +sessionStorage.getItem('dupY') || 0; sessionStorage.removeItem('dupY'); } catch (e) { }
+  if (y0) setTimeout(() => scrollTo(0, y0), 60);
+  pane.onclick = async e => {
+    const vb = e.target.closest('[data-view]');
+    if (vb) return dupView(+vb.dataset.view);
+    const kb = e.target.closest('[data-keep]');
+    if (kb) {
+      const box = kb.closest('[data-g]'), g = groups[+box.dataset.g], keep = +kb.dataset.keep, others = g.filter(p => p.id !== keep);
+      const k = g.find(p => p.id === keep);
+      if (!confirm('Keep "' + k.name + '" (#' + keep + ') and merge ' + others.map(p => '"' + p.name + '" #' + p.id).join(', ') + ' into it?\n\nAll their visits, labs and files move to #' + keep + '. This cannot be undone.')) return;
+      try {
+        for (const p of others) await api('POST', '/api/merge', { keep, drop: p.id });
+        toast('Merged into #' + keep);
+        box.innerHTML = `<div class="small" style="color:var(--ok)">✔ Merged into <a href="#/p/${keep}" class="ar">${esc(k.name)}</a> #${keep}</div>`;
+      } catch (er) { toast(er.message, true); }
+      return;
+    }
+    const ib = e.target.closest('[data-ign]');
+    if (ib) {
+      const g = groups[+ib.dataset.ign];
+      await api('POST', '/api/dup_ignore', { ids: g.map(p => p.id) }); ib.closest('[data-g]').remove(); toast('Hidden');
+    }
+  };
 };
+async function dupView(id) {
+  const d = await api('GET', '/api/patient/' + id);
+  const p = d.patient || d, vs = (d.visits || []).slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  const ln = t => (t || '').split('\n').map(x => x.trim()).filter(Boolean);
+  const close = modal(`<h2><span class="ar">${esc(p.name)}</span> <span class="muted small">#${p.id}</span><span class="sp"></span><button data-close>✕</button></h2>
+    <div class="small">${[p.phone ? `<span dir="ltr">${esc(p.phone)}</span>` : '', p.address ? `<span class="ar">${esc(p.address)}</span>` : '', p.occupation ? esc(p.occupation) : ''].filter(Boolean).join(' · ')}</div>
+    ${ln(p.allergies).length ? `<div class="small" style="color:var(--warn)">⚠️ ${ln(p.allergies).map(esc).join(', ')}</div>` : ''}
+    ${ln(p.chronic).length ? `<div class="small">🩺 ${ln(p.chronic).map(esc).join(', ')}</div>` : ''}
+    ${ln(p.long_meds).length ? `<div class="small">💊 ${ln(p.long_meds).map(esc).join(', ')}</div>` : ''}
+    <h3 style="margin-top:10px">Visits (${vs.length})</h3>
+    <div style="max-height:50vh;overflow:auto">${vs.length ? vs.slice(0, 20).map(v => `<div class="dupv"><b>${dmy(v.date)}</b> ${esc([v.complaint, v.diagnosis].filter(Boolean).join(' — ').slice(0, 160))}
+      ${(v.meds || []).length ? `<div class="small muted">💊 ${(v.meds || []).slice(0, 6).map(m => esc(typeof m === 'string' ? m : (m.line || m.drug || ''))).join(' · ')}</div>` : ''}</div>`).join('') : '<div class="muted small">No visits.</div>'}</div>
+    <div class="actions"><button id="dvOpen">Open the full file</button><button data-close class="primary">Back to the list</button></div>`);
+  // the browser's Back from the file returns to this list at the same place
+  $('#dvOpen').onclick = () => { try { sessionStorage.setItem('dupY', String(scrollY)); } catch (e) { } close(); location.hash = '#/p/' + p.id; };
+}
