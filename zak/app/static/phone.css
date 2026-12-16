@@ -89,7 +89,11 @@
   .meds .m button[data-mu]{display:none}
   .sum dl{grid-template-columns:82px 1fr}
   .thumbs{grid-template-columns:repeat(auto-fill,minmax(70px,1fr))}
-  .labtbl td{font-size:13px}
+  .labtbl td{font-size:15px}
+  /* labs: one column on the phone (two columns overlapped), the "2 columns" choice is for the PC */
+  .labtbl.cols2 tbody{display:table-row-group}
+  .labtbl.cols2 tr{display:table-row}
+  .labbar label:has(#lCols){display:none}
 
   /* ---------- tables that cannot be squeezed scroll sideways inside their card */
   table.t:not(#tb):not(.labtbl){display:block;overflow-x:auto;-webkit-overflow-scrolling:touch}

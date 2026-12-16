@@ -346,8 +346,13 @@ function timeSelect(id, sel = '', counts = {}, style = '') {
   return `<select id="${id}" style="${style}"><option value="">— no time —</option>${odd}${work.map(opt).join('')}${other.length ? `<optgroup label="Outside working hours">${other.map(opt).join('')}</optgroup>` : ''}</select>`;
 }
 const ST = { '': 'Booked', waiting: 'Waiting', in: 'With doctor', done: 'Done', noshow: 'No-show' };
+let TODAY_TIMER = null;
 async function viewToday(v, date) {
+  // the page redraws itself every 30 s and after each change: each redraw used to leave its own 30-s timer running,
+  // and one of them, made for today, brought the page back to today after another day was chosen
+  if (TODAY_TIMER) { clearInterval(TODAY_TIMER); TODAY_TIMER = null; }
   const rows = await api('GET', '/api/appts?date=' + date);
+  if (!location.hash.startsWith('#/today') || (new URLSearchParams(location.hash.split('?')[1] || '').get('date') || todayISO()) !== date) return;
   const counts = {}; rows.forEach(r => counts[r.status || ''] = (counts[r.status || ''] || 0) + 1);
   v.innerHTML = `<div class="card"><h3>Appointments &amp; waiting list
 
@@ -414,7 +419,12 @@ async function viewToday(v, date) {
     if (e.target.hasAttribute('data-up')) { const ids = rows.map(x => x.id); const i = ids.indexOf(id); if (i > 0) { [ids[i - 1], ids[i]] = [ids[i], ids[i - 1]]; await api('PUT', '/api/appt_order', { ids }); viewToday(v, date); } return; }
     if (e.target.dataset.reg) { location.hash = '#/new?appt=' + id + '&name=' + encodeURIComponent(r.name || '') + '&phone=' + encodeURIComponent(r.phone || '') + '&by=' + (r.age && +r.age ? new Date().getFullYear() - +r.age : ''); }
   };
-  ROUTE_CLEANUP = (() => { const t = setInterval(() => { if (location.hash.startsWith('#/today') && !document.activeElement.closest('#view input')) viewToday(v, date); }, 30000); return () => clearInterval(t); })();
+  if (TODAY_TIMER) clearInterval(TODAY_TIMER);
+  TODAY_TIMER = setInterval(() => {
+    const cur = new URLSearchParams(location.hash.split('?')[1] || '').get('date') || todayISO();
+    if (location.hash.startsWith('#/today') && cur === date && !document.activeElement.closest('#view input')) viewToday(v, date);
+  }, 30000);
+  ROUTE_CLEANUP = () => { if (TODAY_TIMER) { clearInterval(TODAY_TIMER); TODAY_TIMER = null; } };
 }
 async function startVisit(pid) {
   const d = await api('GET', '/api/patient/' + pid);
@@ -1010,7 +1020,7 @@ function renderLabs() {
       <label title="Show only abnormal results; the normal ones behind 'Show all'"><input type="checkbox" id="lHide"${O.hideNormal ? ' checked' : ''}> Hide normal</label>
       <label title="Two columns"><input type="checkbox" id="lCols"${O.cols === 2 ? ' checked' : ''}> 2 columns</label></div>` : '';
   $('#labsCard').innerHTML = `<h3>Labs &amp; trends<span class="sp"></span><button class="small" id="lAdd">+ Add</button></h3>${bar}
-    ${items.length ? `${rows ? `<table class="t labtbl${O.cols === 2 ? ' cols2' : ''}"><tbody>${rows}</tbody></table>` : '<div class="muted small">No result in this view.</div>'}
+    ${items.length ? `${rows ? `<table class="t labtbl${O.cols === 2 && innerWidth > 760 ? ' cols2' : ''}"><tbody>${rows}</tbody></table>` : '<div class="muted small">No result in this view.</div>'}
       ${hide && normals ? `<button class="small linkish" id="lAll">Show all (${normals} normal)</button>` : ''}
       <div class="legend">Click a row for the chart. <i>Italic</i> = read from old notes or from a result photo — please verify. Red = high, blue = low.</div>` : '<div class="muted small">No lab results yet.</div>'}`;
   $('#lAdd').onclick = () => addLabsDialog((P.visits.find(v => v.id === VIS.id) || {}).date || todayISO());
