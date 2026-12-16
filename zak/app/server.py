@@ -60,6 +60,21 @@ class ApiError(Exception):
 BACKUP_STATE = {'last': None, 'error': None}
 
 
+def usb_state():
+    """the second backup folder (meant for a USB flash drive): plugged in? newest copy there?"""
+    d = CFG.get('backup_dir2') or ''
+    if not d:
+        return {'path': '', 'present': False, 'last': None}
+    d2 = d if os.path.isabs(d) else os.path.join(ROOT, d)
+    if not os.path.isdir(d2):
+        return {'path': d, 'present': False, 'last': None}
+    fs = sorted(f for f in os.listdir(d2) if f.startswith('clinic_') and f.endswith('.db'))
+    last = None
+    if fs:
+        last = datetime.datetime.fromtimestamp(os.path.getmtime(os.path.join(d2, fs[-1]))).strftime('%Y-%m-%d %H:%M')
+    return {'path': d, 'present': True, 'last': last}
+
+
 def do_backup(tag='auto'):
     stamp = datetime.datetime.now().strftime('%Y-%m-%d_%H%M')
     made = []
@@ -428,6 +443,75 @@ def tidy_visit(conn, vid):
     return False
 
 
+def dashboard(conn):
+    """the doctor's start page: today's list, new result sheets, overdue follow-ups"""
+    t = today()
+    st = {}
+    for k, n in conn.execute("SELECT COALESCE(status,''), COUNT(*) FROM appointments WHERE date=? AND COALESCE(deleted,0)=0 AND COALESCE(hold,0)=0 GROUP BY 1", (t,)):
+        st[k] = n
+    newf = [dict(r) for r in conn.execute(
+        "SELECT f.patient_id, p.name, COUNT(*) n, MAX(f.date) t FROM files f JOIN patients p ON p.id=f.patient_id "
+        "WHERE COALESCE(f.seen,1)=0 GROUP BY f.patient_id ORDER BY t DESC LIMIT 30")]
+    # follow-up date passed, no visit since, no appointment from that date on
+    over = [dict(r) for r in conn.execute("""
+        SELECT v.patient_id, p.name, p.phone, v.follow_up, v.date last_visit, v.diagnosis
+        FROM visits v JOIN patients p ON p.id=v.patient_id
+        WHERE v.follow_up IS NOT NULL AND v.follow_up<>'' AND v.follow_up < ? AND v.follow_up >= date(?, '-120 days')
+          AND v.date = (SELECT MAX(date) FROM visits WHERE patient_id=v.patient_id)
+          AND NOT EXISTS (SELECT 1 FROM appointments a WHERE a.patient_id=v.patient_id AND a.date>=v.follow_up AND COALESCE(a.deleted,0)=0 AND COALESCE(a.status,'')<>'noshow')
+        ORDER BY v.follow_up DESC LIMIT 100""", (t, t))]
+    month = t[:7]
+    m = conn.execute("SELECT COUNT(*), COUNT(DISTINCT patient_id), COALESCE(SUM(price),0) FROM visits WHERE substr(date,1,7)=?", (month,)).fetchone()
+    return {'today': st, 'new_files': newf, 'overdue': over, 'month': {'visits': m[0], 'patients': m[1], 'income': m[2]}}
+
+
+def find_patients(conn, qs):
+    """search across all files: text in the visit (diagnosis, complaint, plan…), a medicine, a lab value"""
+    txt, drug, lab = (qs.get('text') or '').strip(), (qs.get('drug') or '').strip(), (qs.get('lab') or '').strip()
+    op, val = qs.get('op') or '>', num(qs.get('val'))
+    d1, d2 = iso(qs.get('from')) or '1900-01-01', iso(qs.get('to')) or '2999-12-31'
+    sets, detail = [], {}
+    if txt:
+        like = '%' + txt + '%'
+        ids = {}
+        for pid, d, dx in conn.execute("SELECT patient_id, date, COALESCE(diagnosis,'') FROM visits WHERE date BETWEEN ? AND ? AND "
+                                       "(diagnosis LIKE ? OR complaint LIKE ? OR plan LIKE ? OR exam LIKE ? OR notes LIKE ?) ORDER BY date",
+                                       (d1, d2, like, like, like, like, like)):
+            ids[pid] = (d, dx[:80])
+        for pid, ch in conn.execute("SELECT id, COALESCE(chronic,'') FROM patients WHERE chronic LIKE ?", (like,)):
+            ids.setdefault(pid, ('', 'chronic: ' + ch.replace('\n', ', ')[:80]))
+        sets.append(set(ids)); [detail.setdefault(k, []).append(v[1] + (' (' + v[0] + ')' if v[0] else '')) for k, v in ids.items()]
+    if drug:
+        like = '%' + drug + '%'
+        ids = {}
+        for pid, d, line in conn.execute("SELECT v.patient_id, v.date, m.line FROM visit_meds m JOIN visits v ON v.id=m.visit_id "
+                                         "WHERE m.line LIKE ? AND v.date BETWEEN ? AND ? ORDER BY v.date", (like, d1, d2)):
+            ids[pid] = (d, line[:60])
+        for pid, lm in conn.execute("SELECT id, COALESCE(long_meds,'') FROM patients WHERE long_meds LIKE ?", (like,)):
+            ids.setdefault(pid, ('', 'regular: ' + lm.replace('\n', ', ')[:60]))
+        sets.append(set(ids)); [detail.setdefault(k, []).append(v[1] + (' (' + v[0] + ')' if v[0] else '')) for k, v in ids.items()]
+    if lab and val is not None and op in ('>', '<', '>=', '<=', '='):
+        ids = {}
+        for pid, d, v in conn.execute("SELECT patient_id, date, value FROM labs l WHERE code=? AND value IS NOT NULL AND date BETWEEN ? AND ? "
+                                      "AND date=(SELECT MAX(date) FROM labs WHERE patient_id=l.patient_id AND code=l.code AND value IS NOT NULL) "
+                                      "AND value %s ?" % op, (lab, d1, d2, val)):
+            ids[pid] = (d, '%s %s' % (lab, ('%g' % v)))
+        sets.append(set(ids)); [detail.setdefault(k, []).append(v[1] + ' (' + v[0] + ')') for k, v in ids.items()]
+    if not sets:
+        return []
+    found = set.intersection(*sets)
+    out = []
+    for pid in found:
+        r = conn.execute('SELECT id, name, phone, birth_year, dob FROM patients WHERE id=?', (pid,)).fetchone()
+        if not r:
+            continue
+        lv = conn.execute('SELECT MAX(date) FROM visits WHERE patient_id=?', (pid,)).fetchone()[0]
+        d = dict(r); d['age'] = age_of(d); d['last_visit'] = lv; d['why'] = detail.get(pid, [])[:3]
+        out.append(d)
+    out.sort(key=lambda x: x['last_visit'] or '', reverse=True)
+    return out[:500]
+
+
 def dup_groups(conn, limit=100):
     """files that look like the same patient: the same name, or the same phone and the same first name"""
     try:
@@ -472,11 +556,14 @@ def dup_groups(conn, limit=100):
 
 
 def save_visit(conn, vid, b):
-    if vid is None and not b.get('weight') and b.get('patient_id'):
-        w = conn.execute('SELECT weight FROM appointments WHERE patient_id=? AND date=? AND weight IS NOT NULL AND COALESCE(deleted,0)=0 ORDER BY id DESC',
-                         (int(b['patient_id']), iso(b.get('date')) or today())).fetchone()
-        if w:
-            b = dict(b, weight=w[0])
+    if vid is None and b.get('patient_id'):
+        a = conn.execute('SELECT weight, bp_sys, bp_dia, rbs FROM appointments WHERE patient_id=? AND date=? AND COALESCE(deleted,0)=0 '
+                         'ORDER BY id DESC', (int(b['patient_id']), iso(b.get('date')) or today())).fetchone()
+        if a:                                   # what the secretary measured before the visit
+            b = dict(b)
+            for k in ('weight', 'bp_sys', 'bp_dia', 'rbs'):
+                if a[k] is not None and not b.get(k):
+                    b[k] = a[k]
     f = {}
     for k in VISIT_TEXT:
         if k in b:
@@ -580,7 +667,7 @@ def mrow(r):
         r['age'] = age_of(r)
     return {'uid': str(r['id']), 'date': r['date'], 'time': r.get('time') or '', 'seq': r.get('seq'), 'patient_id': r.get('patient_id') or '',
             'name': r.get('pname') or r.get('name') or '', 'phone': r.get('pphone') or r.get('phone') or '', 'note': r.get('note') or '',
-            'status': r.get('status') or '', 'age': r['age'] if r.get('age') not in (None, '') else '', 'weight': r['weight'] if r.get('weight') is not None else '',
+            'status': r.get('status') or '', 'age': r['age'] if r.get('age') not in (None, '') else '', 'bp_sys': r.get('bp_sys'), 'bp_dia': r.get('bp_dia'), 'rbs': r.get('rbs'), 'weight': r['weight'] if r.get('weight') is not None else '',
             'kind': r.get('kind') or '', 'call': r.get('call') or '', 'hold': str(r.get('hold') or 0), 'reminded': r.get('reminded') or ''}
 
 
@@ -619,7 +706,7 @@ def save_lab(conn, lid, b):
 
 
 # ------------------------------------------------------------------ appointments
-APPT_FIELDS = ['date', 'time', 'patient_id', 'name', 'phone', 'age', 'note', 'status', 'seq', 'weight', 'kind', 'call', 'hold', 'reminded']
+APPT_FIELDS = ['date', 'time', 'patient_id', 'name', 'phone', 'age', 'note', 'status', 'seq', 'weight', 'kind', 'call', 'hold', 'reminded', 'bp_sys', 'bp_dia', 'rbs']
 
 
 def appts(conn, date):
@@ -656,6 +743,15 @@ def save_appt(conn, aid, b, user):
                 v = num(v)
                 if v is not None and not 2 <= v <= 300:
                     raise ApiError('Weight must be between 2 and 300 kg')
+            elif k in ('bp_sys', 'bp_dia'):
+                v = num(v)
+                if v is not None and not 30 <= v <= 300:
+                    raise ApiError('Blood pressure must be between 30 and 300')
+                v = int(v) if v is not None else None
+            elif k == 'rbs':
+                v = num(v)
+                if v is not None and not 10 <= v <= 1000:
+                    raise ApiError('Blood sugar must be between 10 and 1000 mg/dL')
             else:
                 v = s(v)
             f[k] = v
@@ -681,7 +777,19 @@ def save_appt(conn, aid, b, user):
         conn.execute('UPDATE appointments SET %s WHERE id=?' % ', '.join('%s=?' % k for k in f), list(f.values()) + [aid])
     if f.get('weight') or 'patient_id' in f:
         weight_to_visit(conn, aid, old_w)
+    if {'bp_sys', 'bp_dia', 'rbs', 'patient_id'} & set(f):
+        vitals_to_visit(conn, aid)
     return aid
+
+
+def vitals_to_visit(conn, aid):
+    """blood pressure and sugar taken by the secretary go into that day's visit, where the doctor has not typed them"""
+    a = conn.execute('SELECT patient_id, date, bp_sys, bp_dia, rbs FROM appointments WHERE id=?', (aid,)).fetchone()
+    if not a or not a['patient_id']:
+        return
+    for k in ('bp_sys', 'bp_dia', 'rbs'):
+        if a[k] is not None:
+            conn.execute('UPDATE visits SET %s=? WHERE patient_id=? AND date=? AND %s IS NULL' % (k, k), (a[k], a['patient_id'], a['date']))
 
 
 def weight_to_visit(conn, aid, old_w=None):
@@ -1190,10 +1298,15 @@ class Handler(BaseHTTPRequestHandler):
             return features.list_backups(CFG, ROOT)
         if p0 == 'dups':
             return dup_groups(conn)
+        if p0 == 'dash':
+            return dashboard(conn)
+        if p0 == 'find':
+            return find_patients(conn, qs)
         if p0 == 'health':                       # backup monitor for the top bar + the "System health" page
             url, token = cloudsync.config(conn)
             res = {'local_last': BACKUP_STATE.get('last'), 'local_error': BACKUP_STATE.get('error'),
                    'drive': bool(url and token), 'drive_last_ms': int(float(meta(conn).get('sync_backup_t') or 0)), 'sync_error': cloudsync.STATE.get('error')}
+            res['usb'] = usb_state()
             if qs.get('full'):
                 import diag
                 st = handoff.STATE
@@ -1206,7 +1319,7 @@ class Handler(BaseHTTPRequestHandler):
                            update=updater.STATE.get('error'), errors_today=errs, diag_last=diag.STATE.get('last'), diag_error=diag.STATE.get('error'),
                            patients=conn.execute('SELECT COUNT(*) FROM patients').fetchone()[0],
                            visits=conn.execute('SELECT COUNT(*) FROM visits').fetchone()[0],
-                           db_mb=round(os.path.getsize(DB_PATH) / 1048576, 1))
+                           db_mb=round(os.path.getsize(DB_PATH) / 1048576, 1), usb=usb_state())
             return res
         if p0 == 'pc':
             return dict(handoff.STATE, me=handoff.pc_name(), unsent=handoff.unsent_late(), update_ready=bool(updater.STATE.get('staged')),
@@ -1530,6 +1643,23 @@ class Handler(BaseHTTPRequestHandler):
             conn.commit()
             threading.Thread(target=do_backup, args=('manual',), daemon=True).start()
             return {'ok': True}
+        if p0 == 'backup2' and method == 'POST':       # the second backup folder (a USB flash drive): set it and copy now
+            path = (b.get('path') or '').strip()
+            if path and not os.path.isdir(path):
+                raise ApiError('Folder not found: %s — plug the flash drive in, or check the letter (e.g. E:\\)' % path)
+            CFG['backup_dir2'] = path
+            try:
+                with open(CONFIG_PATH, encoding='utf-8') as f:
+                    c = json.load(f)
+            except Exception:
+                c = {}
+            c['backup_dir2'] = path
+            with open(CONFIG_PATH, 'w', encoding='utf-8') as f:
+                json.dump(c, f, ensure_ascii=False, indent=2)
+            conn.commit()
+            if path:
+                do_backup('usb')
+            return {'ok': True, 'usb': usb_state()}
         return None
 
     def _static(self, path):

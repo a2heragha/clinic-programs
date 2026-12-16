@@ -158,6 +158,9 @@ def init_schema(conn):
     add('appointments', 'hold', 'INTEGER DEFAULT 0')        # 1 = moved to the waiting (recall) list, no date yet
     add('appointments', 'visit_id', 'INTEGER')
     add('appointments', 'reminded', 'INTEGER')               # WhatsApp reminder sent (ms)
+    add('appointments', 'bp_sys', 'INTEGER')                 # taken by the secretary before the visit (copied into the visit)
+    add('appointments', 'bp_dia', 'INTEGER')
+    add('appointments', 'rbs', 'REAL')
     add('visits', 'waist', 'REAL')
     add('visits', 'imaging', 'TEXT')                       # X-ray / US / CT / MRI / echo findings
     add('visits', 'fee_type', "TEXT DEFAULT ''")            # '' paid · review · free

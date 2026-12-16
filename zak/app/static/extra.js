@@ -265,6 +265,10 @@ function rxCheck() {
   // interactions (at least one of the two is in today's prescription)
   DDI.forEach(([a, b, lvl, msg]) => { const A = cls(a), B = cls(b); if (A.length && B.length && (A.some(x => x.cur) || B.some(x => x.cur)) && !(A.length === 1 && B.length === 1 && A[0] === B[0])) out.push([lvl, msg + ' — ' + tag([...new Set(A.concat(B))])]); });
   Object.entries(DUP).forEach(([k, n]) => { const xs = cls(k).filter(x => x.cur); if (xs.length > 1) out.push([2, `Duplicate therapy — two ${n}: ${tag(xs)}`]); });
+  // the same medicine written twice in today's prescription (a copied line, a repeated template)
+  const firstWord = m => m.toLowerCase().replace(/[^a-z\u0600-\u06ff ]/g, ' ').trim().split(/\s+/)[0] || '';
+  const seenW = {}; meds.forEach(m => { const w = firstWord(m); if (w.length > 3) (seenW[w] = seenW[w] || []).push(m); });
+  Object.values(seenW).forEach(xs => { if (xs.length > 1) out.push([2, `Written ${xs.length} times: ${xs[0].split(/\s{2,}| \d/)[0]} — remove the repeated line`]); });
   const qt = cls('qt'); if (qt.length >= 2 && qt.some(x => x.cur)) out.push([2, 'Two QT-prolonging drugs — check QTc and potassium: ' + tag(qt)]);
   if (cls('acei').length + cls('arb').length && cls('loop').length + cls('thiazide').length && cls('nsaid').some(x => x.cur)) out.push([2, '"Triple whammy" (ACEi/ARB + diuretic + NSAID): high AKI risk']);
   // conditions

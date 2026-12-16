@@ -294,6 +294,7 @@ async function route() {
   $$('#nav [data-go]').forEach(b => b.classList.toggle('on', b.dataset.go === '#/' + parts[0]));
   const v = $('#view');
   try {
+    if ((parts[0] === 'home' || parts[0] === 'find') && window.EXTRA_ROUTE) return window.EXTRA_ROUTE();
     if (parts[0] === 'today') return viewToday(v, params.date || todayISO());
     if (parts[0] === 'new') return viewPatientForm(v, null, params);
     if (parts[0] === 'p' && parts[1]) return viewPatient(v, +parts[1], params);
@@ -345,6 +346,12 @@ function timeSelect(id, sel = '', counts = {}, style = '') {
   const odd = sel && !work.includes(sel) && !other.includes(sel) ? opt(sel) : '';
   return `<select id="${id}" style="${style}"><option value="">— no time —</option>${odd}${work.map(opt).join('')}${other.length ? `<optgroup label="Outside working hours">${other.map(opt).join('')}</optgroup>` : ''}</select>`;
 }
+// a round initial in a colour of its own for each name (the same name keeps its colour)
+function avatar(name) {
+  const n = (name || '?').trim(), c = n.charAt(0) || '?';
+  let h = 0; for (const ch of n) h = (h * 31 + ch.charCodeAt(0)) % 360;
+  return `<span class="av" style="background:hsl(${h},55%,88%);color:hsl(${h},55%,28%)">${esc(c)}</span>`;
+}
 const ST = { '': 'Booked', waiting: 'Waiting', in: 'With doctor', done: 'Done', noshow: 'No-show' };
 let TODAY_TIMER = null;
 async function viewToday(v, date) {
@@ -365,11 +372,11 @@ async function viewToday(v, date) {
       <label class="grow">Note<input id="ap_note" data-lang="en" dir="auto"></label>
       <button class="primary" id="ap_add">Add</button>
     </div>
-    <table class="t" id="tb"><thead><tr><th style="width:34px">#</th><th style="width:80px">Time</th><th>Patient</th><th>Age</th><th style="width:70px">Weight</th><th>Phone</th><th>Note</th><th>Status</th><th></th></tr></thead><tbody>
-    ${rows.map((r, i) => `<tr data-id="${r.id}"${r.kind === 'auto' ? ` class="auto call-${r.call || 'none'}"` : ''}>
+    <table class="t" id="tb"><thead><tr><th style="width:34px">#</th><th style="width:80px">Time</th><th>Patient</th><th>Age</th><th style="width:200px">Weight · BP · RBS</th><th>Phone</th><th>Note</th><th>Status</th><th></th></tr></thead><tbody>
+    ${rows.map((r, i) => `<tr data-id="${r.id}" data-st="${r.status || 'booked'}"${r.kind === 'auto' ? ` class="auto call-${r.call || 'none'}"` : ''}>
       <td class="muted">${i + 1}</td><td style="white-space:nowrap">${esc(fmtTime(r.time))}</td>
-      <td>${apptBadges(r)}${r.patient_id ? `<a href="#/p/${r.patient_id}" class="ar">${esc(r.pname)}</a>${r.nvisits ? ` <small class="muted">${r.nvisits} visits</small>` : ' <small class="muted">new</small>'}${r.new_files && ME.role === 'doctor' ? `<span class="appt-new" title="Result sheets brought by the secretary, not opened yet">📎 ${r.new_files} new result${r.new_files > 1 ? 's' : ''}</span>` : ''}` : `<span class="ar">${esc(r.name || '')}</span> <button class="link small" data-reg="${r.id}">register</button>`}</td>
-      <td>${esc(r.age != null ? r.age : '')}</td><td><input class="wt" data-wt inputmode="decimal" data-lang="en" value="${r.weight != null ? r.weight : ''}" placeholder="kg" style="width:60px"></td><td>${esc(r.pphone || r.phone || '')}</td><td dir="auto">${esc(r.note || '')}</td>
+      <td>${apptBadges(r)}${r.patient_id ? `${avatar(r.pname)}<a href="#/p/${r.patient_id}" class="ar">${esc(r.pname)}</a>${r.nvisits ? ` <small class="muted">${r.nvisits} visits</small>` : ' <small class="muted">new</small>'}${r.new_files && ME.role === 'doctor' ? `<span class="appt-new" title="Result sheets brought by the secretary, not opened yet">📎 ${r.new_files} new result${r.new_files > 1 ? 's' : ''}</span>` : ''}` : `<span class="ar">${esc(r.name || '')}</span> <button class="link small" data-reg="${r.id}">register</button>`}</td>
+      <td>${esc(r.age != null ? r.age : '')}</td><td class="vtd"><input class="wt" data-wt inputmode="decimal" data-lang="en" value="${r.weight != null ? r.weight : ''}" placeholder="kg" style="width:60px"><input class="wt" data-vt="bp" inputmode="numeric" data-lang="en" value="${r.bp_sys ? r.bp_sys + '/' + (r.bp_dia || '') : ''}" placeholder="BP" title="Blood pressure, e.g. 130/80 — goes into the visit" style="width:74px"><input class="wt" data-vt="rbs" inputmode="decimal" data-lang="en" value="${r.rbs != null ? r.rbs : ''}" placeholder="RBS" title="Random blood sugar (mg/dL) — goes into the visit" style="width:58px"></td><td>${esc(r.pphone || r.phone || '')}</td><td dir="auto">${esc(r.note || '')}</td>
       <td><span class="status st-${r.status || ''}">${ST[r.status || '']}</span></td>
       <td class="stbtns" style="white-space:nowrap">
         ${r.status !== 'waiting' && r.status !== 'in' && r.status !== 'done' ? `<button data-st="waiting">Arrived</button>` : ''}
@@ -398,11 +405,20 @@ async function viewToday(v, date) {
   renderRecall(v, date);
   $$('#ap_name,#ap_phone,#ap_time,#ap_note').forEach(i => i.addEventListener('keydown', e => { if (e.key === 'Enter' && $('#combo').classList.contains('hidden')) add(); }));
   $('#tb').addEventListener('change', async e => {
+    const vt = e.target.dataset.vt;
+    if (vt) {                                    // blood pressure / sugar measured by the secretary
+      const id = +e.target.closest('tr').dataset.id, val = e.target.value.trim();
+      let b;
+      if (vt === 'bp') { const m = val.match(/^(\d{2,3})\s*[\/\\\-\s]\s*(\d{2,3})$/); if (val && !m) return toast('Write the blood pressure as 130/80', true); b = m ? { bp_sys: +m[1], bp_dia: +m[2] } : { bp_sys: null, bp_dia: null }; }
+      else b = { rbs: val === '' ? null : +val };
+      try { await api('PUT', '/api/appt/' + id, b); e.target.classList.add('ok'); toast('Saved — it goes into the visit'); } catch (er) { toast(er.message, true); }
+      return;
+    }
     if (!e.target.hasAttribute('data-wt')) return;
     const id = +e.target.closest('tr').dataset.id, w = e.target.value.trim();
     try { await api('PUT', '/api/appt/' + id, { weight: w === '' ? null : +w }); e.target.classList.add('ok'); toast('Weight saved'); } catch (er) { toast(er.message, true); }
   });
-  $('#tb').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.hasAttribute('data-wt')) e.target.blur(); });
+  $('#tb').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.target.hasAttribute('data-wt') || e.target.dataset.vt)) e.target.blur(); });
   $('#tb').onclick = async e => {
     const tr = e.target.closest('tr[data-id]'); if (!tr) return;
     const id = +tr.dataset.id, r = rows.find(x => x.id === id);
@@ -1045,7 +1061,9 @@ function labView() {
 function sparkline(s, t) {
   const W = 70, H = 20, xs = s.slice(-12), vals = xs.map(p => p.value), mn = Math.min(...vals), mx = Math.max(...vals), r = mx - mn || 1;
   const pts = xs.map((p, i) => [(i / (xs.length - 1)) * (W - 4) + 2, H - 2 - ((p.value - mn) / r) * (H - 4)]);
-  return `<svg class="spark" width="${W}" height="${H}"><polyline fill="none" stroke="#1d4f8a" stroke-width="1.5" points="${pts.map(p => p.join(',')).join(' ')}"/>${pts.map((p, i) => `<circle cx="${p[0]}" cy="${p[1]}" r="1.8" fill="${labCls(t, xs[i].value) ? '#b4233c' : '#1d4f8a'}"/>`).join('')}</svg>`;
+  const Yv = v => H - 2 - ((v - mn) / r) * (H - 4);
+  const band = t && (t.low != null || t.high != null) ? (() => { const y1 = Math.max(0, Yv(t.high != null ? Math.min(t.high, mx + r) : mx + r)), y2 = Math.min(H, Yv(t.low != null ? Math.max(t.low, mn - r) : mn - r)); return y2 > y1 ? `<rect x="0" y="${y1.toFixed(1)}" width="${W}" height="${(y2 - y1).toFixed(1)}" fill="#e7f4ea"/>` : ''; })() : '';
+  return `<svg class="spark" width="${W}" height="${H}">${band}<polyline fill="none" stroke="#1d4f8a" stroke-width="1.5" points="${pts.map(p => p.join(',')).join(' ')}"/>${pts.map((p, i) => `<circle cx="${p[0]}" cy="${p[1]}" r="1.8" fill="${labCls(t, xs[i].value) ? '#b4233c' : '#1d4f8a'}"/>`).join('')}</svg>`;
 }
 function lineChart(s, t, W = 820, H = 300) {
   const pad = { l: 46, r: 14, t: 14, b: 34 };

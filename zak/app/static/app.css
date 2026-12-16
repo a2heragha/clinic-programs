@@ -553,3 +553,40 @@ html.dark .sv textarea,html.dark .rxcol{background:var(--card)}
 .dupv{border-bottom:1px solid #eef1f4;padding:5px 0;font-size:13.5px}
 
 .csearch{width:100%;margin:0 0 6px;padding:7px 9px;border:1px solid var(--line,#d6dde6);border-radius:8px;font-size:14px}
+
+/* ============================================================ 2026-12-16 additions */
+.av{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;font-weight:700;font-size:12.5px;margin-inline-end:6px;vertical-align:middle;flex:none;font-family:Tahoma,Arial,sans-serif}
+/* the same colour for each appointment state on every page */
+#tb tr[data-st]{box-shadow:inset 4px 0 0 transparent}
+#tb tr[data-st="booked"]{box-shadow:inset 4px 0 0 #b8c2cf}
+#tb tr[data-st="waiting"]{box-shadow:inset 4px 0 0 #e0a420}
+#tb tr[data-st="in"]{box-shadow:inset 4px 0 0 #2563eb}
+#tb tr[data-st="done"]{box-shadow:inset 4px 0 0 #2c7a3f}
+#tb tr[data-st="noshow"]{box-shadow:inset 4px 0 0 #b4233c}
+.status.st-{background:#eef1f5;color:#475569}.status.st-waiting{background:#fdf3dc;color:#8a5a00}.status.st-in{background:#e3ecfd;color:#1e4fbf}
+.status.st-done{background:#e5f4e9;color:#1f6b35}.status.st-noshow{background:#fbe5e9;color:#9b1c33}
+.vtd{white-space:nowrap}.vtd input{margin-inline-end:4px}
+/* the patient's name kept in view while scrolling */
+#pmini{position:fixed;left:0;right:0;top:var(--topH,46px);z-index:40;display:none;align-items:center;gap:10px;padding:5px 12px;background:#fff;border-bottom:1px solid var(--line,#e3e8ef);box-shadow:0 2px 6px rgba(0,0,0,.06);font-size:14px;cursor:pointer}
+#pmini.on{display:flex}
+#pmini b{font-size:15px}#pmini .mal{color:#b4233c;font-weight:600}#pmini .mok{color:#2c7a3f}
+/* lock screen, display menu */
+#lockScr{position:fixed;inset:0;z-index:9999;background:rgba(20,30,45,.92);display:flex;align-items:center;justify-content:center}
+.lockbox{background:#fff;border-radius:14px;padding:24px 28px;text-align:center;min-width:260px}.lockbox .ic{width:34px;height:34px;color:#1d4f8a}
+.lockbox input{font-size:22px;text-align:center;width:180px;margin-top:8px}.lockbox .err{color:#b4233c;min-height:18px;margin-top:6px}
+.dsprow{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:8px 0}.dsprow b{min-width:170px}
+#dspBtn .ic{width:18px;height:18px}
+/* dictation */
+.micb{position:absolute;right:4px;bottom:4px;border:0;background:transparent;padding:3px;border-radius:50%;opacity:.55;cursor:pointer}
+.micb:hover{opacity:1;background:#eef2f7}.micb .ic{width:16px;height:16px}
+.micb.rec{opacity:1;background:#fbe5e9;color:#b4233c;animation:micp 1.2s infinite}
+@keyframes micp{50%{box-shadow:0 0 0 5px rgba(180,35,60,.15)}}
+/* compare, home, find */
+.t.cmp th{width:110px;vertical-align:top}.t.cmp td{vertical-align:top;font-size:13px}
+.cmp-out{text-decoration:line-through;color:#9b1c33}.cmp-in{color:#1f6b35;font-weight:600}
+.hrow{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:5px 0;border-bottom:1px solid #eef1f4}
+.hnote{display:flex;align-items:center;gap:10px;background:#fff8e6;border-color:#f0d79a}.hnote .ic{width:20px;height:20px;color:#8a5a00}
+.findrow label{display:flex;flex-direction:column}
+/* dark mode: the page is turned dark; pictures and the patient's colours keep their look */
+html.dark{background:#111;filter:invert(.92) hue-rotate(180deg)}
+html.dark img,html.dark video,html.dark .av,html.dark .pav,html.dark iframe,html.dark canvas{filter:invert(1) hue-rotate(180deg)}

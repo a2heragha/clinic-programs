@@ -74,7 +74,8 @@
   #tb td:nth-child(4):empty{display:none}
   #tb td:nth-child(4)::after{content:' y';color:var(--muted)}
   #tb td:nth-child(5){order:5}
-  #tb td:nth-child(5) input{width:54px!important;padding:3px 5px}
+  #tb td:nth-child(5) input{width:58px!important;padding:3px 5px}
+  #tb td:nth-child(5) input[data-vt=bp]{width:74px!important}
   #tb td:nth-child(6){order:6}
   #tb td:nth-child(7){order:7;flex:1 1 100%;font-size:13px;color:var(--muted)}
   #tb td:nth-child(7):empty{display:none}
@@ -151,4 +152,8 @@
   body.printing>*:not(#prt){display:none!important}
   body.printing #prt{display:block!important}
   body.printing{background:#fff!important}
+}
+@media (max-width:760px){
+  #pmini{top:0;font-size:13px;gap:7px;padding:6px 8px;flex-wrap:wrap}
+  .hnote{flex-wrap:wrap}.hnote button{white-space:nowrap}
 }
