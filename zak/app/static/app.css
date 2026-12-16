@@ -551,3 +551,5 @@ html.dark .sv textarea,html.dark .rxcol{background:var(--card)}
 .dupn{font-size:15px}
 .dupb{display:flex;gap:6px;margin-top:4px;flex-wrap:wrap}
 .dupv{border-bottom:1px solid #eef1f4;padding:5px 0;font-size:13.5px}
+
+.csearch{width:100%;margin:0 0 6px;padding:7px 9px;border:1px solid var(--line,#d6dde6);border-radius:8px;font-size:14px}

@@ -1553,7 +1553,13 @@ async function viewCalc(v, params) {
   }
   const cur = CALCS.find(c => c.id === (params.c || localStorageGet('calcTab'))) || CALCS[0];
   v.innerHTML = `${params.p ? `<div class="card slim"><h3>Calculators — <span class="ar" style="text-transform:none">${esc(P.patient.name)}</span> <span class="muted small" style="text-transform:none">(filled from the file — check the values)</span> <span class="sp"></span><button data-back>← Back to visit</button></h3></div>` : ''}
-    <div class="tabsview"><nav class="vtabs card">${CALCS.map(c => `<button data-tab="${c.id}"${c.id === cur.id ? ' class="on"' : ''}>${ic(c.ic || 'calc')}<span>${c.t}</span></button>`).join('')}</nav><div id="calcPane"></div></div>`;
+    <div class="tabsview"><nav class="vtabs card calcnav"><input id="cSearch" class="csearch" placeholder="🔍 Search a calculator…" data-lang="en" autocomplete="off">
+      ${CALCS.map(c => `<button data-tab="${c.id}"${c.id === cur.id ? ' class="on"' : ''}>${ic(c.ic || 'calc')}<span>${c.t}</span></button>`).join('')}</nav><div id="calcPane"></div></div>`;
+  // the list is searched as you type (name or short name: egfr, bmi, chads, wells…)
+  $('#cSearch').addEventListener('input', e => {
+    const q = e.target.value.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+    $$('.calcnav [data-tab]').forEach(b => { const t = (b.dataset.tab + ' ' + b.textContent).toLowerCase().replace(/[^a-z0-9]/g, ''); b.style.display = !q || t.includes(q) ? '' : 'none'; });
+  });
   const back = $('[data-back]'); if (back) back.onclick = () => location.hash = '#/p/' + params.p + (params.v ? '?v=' + params.v : '');
   const vals = {};      // values typed are kept while switching tabs
   const show = c => {
@@ -1572,7 +1578,10 @@ async function viewCalc(v, params) {
     box.addEventListener('input', run); box.addEventListener('change', run); run();
     const f = $('input:not([type=checkbox])', box); f && f.focus();
   };
-  $$('.vtabs [data-tab]').forEach(b => b.onclick = () => show(CALCS.find(c => c.id === b.dataset.tab)));
+  $$('.vtabs [data-tab]').forEach(b => b.onclick = () => {
+    show(CALCS.find(c => c.id === b.dataset.tab));
+    if (innerWidth <= 820) $('#calcPane').scrollIntoView({ behavior: 'smooth', block: 'start' });   // phone: straight to the calculator
+  });
   show(cur);
 }
 
