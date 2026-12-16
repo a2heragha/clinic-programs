@@ -19,7 +19,8 @@ textarea{resize:vertical;width:100%}
 .hidden{display:none!important}
 .muted{color:var(--muted)}
 .small{font-size:12px}
-.ar{direction:rtl;text-align:right;font-family:Tahoma,"Segoe UI",Arial,sans-serif}
+.ar{direction:rtl;text-align:right;font-family:Tahoma,"Segoe UI",Arial,sans-serif;unicode-bidi:isolate}   /* an Arabic name next to English words or numbers keeps its own order ("2 visits" stays after the name) */
+#tb small.muted,.appt-new{white-space:nowrap}
 [dir=rtl]{text-align:right}
 
 /* top bar */

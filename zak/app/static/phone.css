@@ -60,12 +60,24 @@
   #tb,#tb tbody{display:block;width:100%}
   #tb tr{display:flex;flex-wrap:wrap;align-items:center;gap:2px 10px;padding:8px 4px;border-bottom:1px solid var(--line)}
   #tb td{display:block;border:0;padding:1px 0}
-  #tb td:nth-child(1){order:0;font-weight:700}
-  #tb td:nth-child(3){order:1;flex:1 1 60%;font-size:16px}
-  #tb td:nth-child(2){order:2}
+  /* line 1: number · name (with visits) · status — line 2: time · age · weight · phone · note — line 3: buttons */
+  #tb td:nth-child(1){order:0;font-weight:700;min-width:18px}
+  #tb td:nth-child(3){order:1;flex:1 1 calc(100% - 130px);min-width:0;font-size:16px;text-align:right}
+  #tb td:nth-child(3) a.ar{font-weight:600}
+  #tb td:nth-child(8){order:2;margin-left:auto}
+  #tb td:nth-child(2){order:3;color:var(--muted)}
+  #tb td:nth-child(2):empty{display:none}
+  #tb td:nth-child(4){order:4}
+  #tb td:nth-child(4):empty{display:none}
   #tb td:nth-child(4)::after{content:' y';color:var(--muted)}
-  #tb td.stbtns{order:9;flex:0 0 100%;white-space:normal!important;display:flex;flex-wrap:wrap;gap:5px}
-  #tb td.stbtns button{padding:6px 10px;font-size:13px}
+  #tb td:nth-child(5){order:5}
+  #tb td:nth-child(5) input{width:54px!important;padding:3px 5px}
+  #tb td:nth-child(6){order:6}
+  #tb td:nth-child(7){order:7;flex:1 1 100%;font-size:13px;color:var(--muted)}
+  #tb td:nth-child(7):empty{display:none}
+  #tb td.stbtns{order:9;flex:0 0 100%;white-space:nowrap!important;display:flex;flex-wrap:nowrap;gap:4px;overflow-x:auto;-webkit-overflow-scrolling:touch}
+  #tb td.stbtns button{padding:5px 8px;font-size:13px;flex:none}
+  #tb td.stbtns button.danger{margin-left:auto}
   #tb td[colspan]{flex:1}
   .rgrid table.t td{display:block;border:0;padding:2px 0}
   .rgrid table.t tr{display:block;padding:8px 0;border-bottom:1px solid var(--line)}
