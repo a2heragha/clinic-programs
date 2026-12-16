@@ -552,7 +552,7 @@ function visitChanged(k, val) {
 }
 
 /* patient screen: tabs on the left, the open tab in the middle, a fixed column on the right (due items + summary) */
-const PT_TABS = [['visit', 'Visit', '🩺'], ['hist', 'All visits', '🗂️'], ['files', 'Investigation files', '📎'], ['wt', 'Weight & BMI', '⚖️'], ['fam', 'Family history', '👪']];
+const PT_TABS = [['visit', 'Visit', '🩺'], ['hist', 'History', '🗂️'], ['files', 'Files', '📎'], ['wt', 'BMI', '⚖️'], ['fam', 'Family', '👪']];
 let PT_TAB = 'visit', PT_PID = null;
 function ptShow(k) {
   if (!PT_TABS.some(t => t[0] === k)) k = 'visit';
@@ -610,13 +610,13 @@ async function viewPatient(v, pid, params) {
   <div class="ptabs">
     <nav class="vtabs card ptnav">
       <button class="primary pnew" id="newV" title="Alt+N">➕ <span>New visit</span></button>
-      ${PT_TABS.map(([k, l, e]) => `<button data-pt="${k}"><i class="pte">${e}</i><span>${l}</span><b class="ptn" id="ptn_${k}"></b></button>`).join('')}
+      ${PT_TABS.map(([k, l, e]) => `<button data-pt="${k}"><i class="pte">${e}</i><span>${l}</span><b class="ptn" id="ptn_${k}"></b></button>`
+        + (k === 'files' ? `<button id="toCalc" title="Calculators (filled from this file)"><i class="pte">🧮</i><span>Calc</span></button>` : '')).join('')}
       <div class="ptsep">Print &amp; tools</div>
       <button id="pSum" title="Arabic summary of this visit for the patient"><i class="pte">📝</i><span>Summary</span></button>
       <button id="pRep" title="Medical report"><i class="pte">📄</i><span>Report</span></button>
-      <button id="pRef" title="Referral letter"><i class="pte">↗️</i><span>Referral</span></button>
-      <button id="pSick" title="Sick leave"><i class="pte">🛌</i><span>Sick leave</span></button>
-      <button id="toCalc" title="Calculators"><i class="pte">🧮</i><span>Calculators</span></button>
+      <button id="pRef" title="Referral letter"><i class="pte">📨</i><span>Referral</span></button>
+      <button id="pSick" title="Sick leave"><i class="pte">🛌</i><span>Leave</span></button>
     </nav>
     <div class="ptmain">
       <div data-pane="visit"><div id="ptStash"><div class="card due" id="dueCard"></div><div class="card sum" id="summary"></div><div class="card" id="labsCard"></div></div><div id="vedit"></div></div>
@@ -1020,7 +1020,7 @@ function renderLabs() {
       <label title="Show only abnormal results; the normal ones behind 'Show all'"><input type="checkbox" id="lHide"${O.hideNormal ? ' checked' : ''}> Hide normal</label>
       <label title="Two columns"><input type="checkbox" id="lCols"${O.cols === 2 ? ' checked' : ''}> 2 columns</label></div>` : '';
   $('#labsCard').innerHTML = `<h3>Labs &amp; trends<span class="sp"></span><button class="small" id="lAdd">+ Add</button></h3>${bar}
-    ${items.length ? `${rows ? `<table class="t labtbl${O.cols === 2 && innerWidth > 760 ? ' cols2' : ''}"><tbody>${rows}</tbody></table>` : '<div class="muted small">No result in this view.</div>'}
+    ${items.length ? `${rows ? `<table class="t labtbl${O.cols === 2 && ($('#labsCard').clientWidth || innerWidth) > 640 ? ' cols2' : ''}"><tbody>${rows}</tbody></table>` : '<div class="muted small">No result in this view.</div>'}
       ${hide && normals ? `<button class="small linkish" id="lAll">Show all (${normals} normal)</button>` : ''}
       <div class="legend">Click a row for the chart. <i>Italic</i> = read from old notes or from a result photo — please verify. Red = high, blue = low.</div>` : '<div class="muted small">No lab results yet.</div>'}`;
   $('#lAdd').onclick = () => addLabsDialog((P.visits.find(v => v.id === VIS.id) || {}).date || todayISO());

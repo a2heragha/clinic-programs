@@ -418,7 +418,7 @@ html.arui .daybar .dchip i{right:auto;left:-5px}
 .ptsep{font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--muted);border-top:1px solid var(--line,#e3e8ef);margin:6px 2px 2px;padding-top:6px}
 .ptnav .pnew{justify-content:center;margin-bottom:6px;background:linear-gradient(135deg,#2c7a3f,#1f5f30);border:0;color:#fff;font-weight:700;border-radius:10px;padding:9px}
 .ptnav button{position:relative;border-radius:8px;padding:6px 7px;font-size:13px;gap:6px}
-.ptnav .pte{font-style:normal;font-size:17px;width:22px;text-align:center}
+.ptnav .pte{font-style:normal;font-size:17px;line-height:1;width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center;flex:none;overflow:hidden}
 .ptnav .ptn{margin-left:auto;font-size:11px;font-weight:700;color:var(--muted);background:#eef2f7;border-radius:9px;padding:0 6px}
 .ptnav .ptn:empty{display:none}
 .ptnav button.on .ptn{color:var(--accent);background:#fff}
@@ -525,7 +525,9 @@ html.dark .sv textarea,html.dark .rxcol{background:var(--card)}
 .labbar select{padding:2px 4px}
 .labbar label{display:flex;align-items:center;gap:3px;white-space:nowrap}
 .labtbl.cols2 tbody{display:grid;grid-template-columns:1fr 1fr;column-gap:14px}
-.labtbl.cols2 tr{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;align-items:center;border-bottom:1px solid #eef1f4}
+.labtbl.cols2 tr{display:grid;grid-template-columns:minmax(0,1fr) auto auto 48px;align-items:center;column-gap:6px;border-bottom:1px solid #eef1f4}
+.labtbl.cols2 td{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}   /* long names end with … instead of running over the value */
+.labtbl.cols2 td:last-child{overflow:visible}
 .labtbl.cols2 td:last-child svg{width:44px}
 #labsCard .linkish{margin:4px 0}
 
