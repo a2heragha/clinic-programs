@@ -552,7 +552,7 @@ function visitChanged(k, val) {
 }
 
 /* patient screen: tabs on the left, the open tab in the middle, a fixed column on the right (due items + summary) */
-const PT_TABS = [['visit', 'Visit', '🩺'], ['hist', 'History', '🗂️'], ['files', 'Files', '📎'], ['wt', 'BMI', '⚖️'], ['fam', 'Family', '👪']];
+const PT_TABS = [['visit', 'Visit', '🩺'], ['hist', 'Visits', '🗂️'], ['files', 'Files', '📎'], ['wt', 'BMI', '⚖️'], ['fam', 'Family', '👪']];
 let PT_TAB = 'visit', PT_PID = null;
 function ptShow(k) {
   if (!PT_TABS.some(t => t[0] === k)) k = 'visit';
