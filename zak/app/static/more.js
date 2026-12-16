@@ -459,29 +459,32 @@ async function pcCheck() {
     bar.className = 'pcbar ' + cls; bar.textContent = msg; bar.dir = en ? 'ltr' : 'rtl';
   }
   if (local && h.enabled && !$('#pcOff')) {
+    // on the phone the same messages speak of the phone, not of a PC
+    const PH = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
+    const D = en ? (PH ? 'phone' : 'PC') : (PH ? 'الهاتف' : 'الحاسبة');
     const b = document.createElement('button'); b.id = 'pcOff'; b.className = 'who';
     b.textContent = en ? 'Close ⏼' : 'إغلاق البرنامج ⏼';
-    b.title = en ? 'Upload the last data to Google Drive and close the program (do this before switching PCs)' : 'رفع آخر البيانات إلى Google Drive ثم إغلاق البرنامج (افعلها قبل الانتقال لحاسبة أخرى)';
+    b.title = en ? 'Upload the last data to Google Drive and close the program (do this before using another device)' : 'رفع آخر البيانات إلى Google Drive ثم إغلاق البرنامج (افعلها قبل الانتقال لجهاز آخر)';
     b.onclick = async () => {
-      if (!confirm(en ? 'Upload the last data and close the program on this PC?' : 'رفع آخر البيانات وإغلاق البرنامج على هذه الحاسبة؟')) return;
+      if (!confirm(en ? `Upload the last data and close the program on this ${D}?` : `رفع آخر البيانات وإغلاق البرنامج على ${PH ? 'هذا الهاتف' : 'هذه الحاسبة'}؟`)) return;
       await flushed();
       const dir = en ? 'ltr' : 'rtl';
       const screen = html => { document.body.innerHTML = `<div class="card" style="max-width:560px;margin:15vh auto;text-align:center;font-size:18px;line-height:1.7" dir="${dir}">${html}</div>`; };
       const go = async force => {
-        screen(en ? '☁️ Uploading the last data to Google Drive…<br><small>Do not switch the PC off.</small>' : '☁️ جارٍ رفع آخر البيانات إلى Google Drive…<br><small>لا تُطفئ الحاسبة.</small>');
+        screen(en ? `☁️ Uploading the last data to Google Drive…<br><small>${PH ? 'Keep the app open until it finishes.' : 'Do not switch the PC off.'}</small>` : `☁️ جارٍ رفع آخر البيانات إلى Google Drive…<br><small>${PH ? 'أبقِ التطبيق مفتوحاً حتى ينتهي.' : 'لا تُطفئ الحاسبة.'}</small>`);
         let r; try { r = await api('POST', '/api/shutdown', force ? { force: true } : {}); } catch (e) { r = { ok: false, error: e.message }; }
         if (r.ok && r.uploaded !== false) {           // uploaded: the program closes at once, nothing more to read
           document.body.innerHTML = ''; try { window.close(); } catch (e) { } return;
         }
         if (r.ok) setTimeout(() => { try { window.close(); } catch (e) { } }, 10000);
         if (r.ok) return screen(r.uploaded === false
-          ? (en ? '⚠️ Closed <b>without</b> uploading. The data is on this PC only — start the program on this PC again when the internet is back.' : '⚠️ أُغلق البرنامج <b>دون</b> رفع البيانات. البيانات في هذه الحاسبة فقط — شغّل البرنامج عليها مرة أخرى عند عودة الإنترنت.')
-          : (en ? '✅ All data is on Google Drive.<br><b>The program closes by itself in a few seconds — then you can switch the PC off.</b>' : '✅ كل البيانات في Google Drive.<br><b>يُغلق البرنامج نفسه خلال ثوانٍ، ثم يمكنك إطفاء الحاسبة.</b>'));
+          ? (en ? `⚠️ Closed <b>without</b> uploading. The data is on this ${D} only — open the program on this ${D} again when the internet is back.` : `⚠️ أُغلق البرنامج <b>دون</b> رفع البيانات. البيانات في ${PH ? 'هذا الهاتف' : 'هذه الحاسبة'} فقط — شغّل البرنامج ${PH ? 'عليه' : 'عليها'} مرة أخرى عند عودة الإنترنت.`)
+          : (en ? `✅ All data is on Google Drive.<br><b>The program closes by itself in a few seconds${PH ? '.' : ' — then you can switch the PC off.'}</b>` : `✅ كل البيانات في Google Drive.<br><b>يُغلق البرنامج نفسه خلال ثوانٍ${PH ? '.' : '، ثم يمكنك إطفاء الحاسبة.'}</b>`));
         screen((en ? '⚠️ The last data could <b>not</b> be uploaded' : '⚠️ <b>لم</b> يُرفع آخر البيانات') + `<br><small dir="ltr">${esc(r.error || '')}</small><br><br>
           <button class="primary" id="shRetry">${en ? '🔁 Try again' : '🔁 حاول مرة أخرى'}</button>
           <button id="shBack">${en ? '↩️ Keep working' : '↩️ متابعة العمل'}</button>
           <button class="danger" id="shForce">${en ? 'Close anyway' : 'أغلق على مسؤوليتي'}</button>
-          <div class="small" style="margin-top:12px;color:#b45309;font-weight:600">${en ? 'Closing anyway: the patients entered since the last time there was internet stay on this PC only. If another PC or the phone is used before this PC is started again with internet, those data are lost.' : 'الإغلاق على مسؤوليتك: بيانات المرضى المدخلة منذ آخر مرة كان فيها إنترنت تبقى في هذه الحاسبة فقط. إذا استُخدمت حاسبة أخرى أو الهاتف قبل أن تُشغَّل هذه الحاسبة مع الإنترنت، تضيع تلك البيانات.'}</div>`);
+          <div class="small" style="margin-top:12px;color:#b45309;font-weight:600">${en ? `Closing anyway: the patients entered since the last time there was internet stay on this ${D} only. If another device is used before this ${D} is started again with internet, those data are lost.` : `الإغلاق على مسؤوليتك: بيانات المرضى المدخلة منذ آخر مرة كان فيها إنترنت تبقى في ${PH ? 'هذا الهاتف' : 'هذه الحاسبة'} فقط. إذا استُخدم جهاز آخر قبل أن ${PH ? 'يُشغَّل هذا الهاتف' : 'تُشغَّل هذه الحاسبة'} مع الإنترنت، تضيع تلك البيانات.`}</div>`);
         $('#shRetry').onclick = () => go(false);
         $('#shBack').onclick = () => location.reload();
         $('#shForce').onclick = () => { if (confirm(en ? 'Close without uploading? The unsent patient data may be lost.' : 'إغلاق دون رفع البيانات؟ قد تضيع بيانات المرضى غير المرفوعة.')) go(true); };
