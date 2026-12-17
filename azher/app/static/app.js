@@ -362,6 +362,7 @@ let APPT_T;
 async function renderToday() {
   clearInterval(APPT_T);
   Object.keys(VIEW).forEach(k => delete VIEW[k]);       // opening the page: the first patient on the right
+  AP_ALL = false;                                          // and the finished rows hidden again
   const prm = new URLSearchParams((location.hash.split('?')[1]) || '');
   const date = prm.get('date') || todayISO();
   const [rows, prs] = await Promise.all([api('GET', '/api/appts?date=' + date), api('GET', '/api/prayers?date=' + date).catch(() => [])]);
@@ -380,7 +381,7 @@ async function renderToday() {
       <button class="small" id="apSave" title="تُحفظ المواعيد تلقائياً، وهذا الزر يؤكد الحفظ">💾 حفظ</button>
       <button class="small primary" id="apCloud" title="رفع المواعيد ونسخة كاملة إلى الإنترنت قبل إطفاء الجهاز">☁ مزامنة قبل المغادرة</button>
     </div>
-    ${isToday ? '<div id="apNow" class="apnow"></div>' : ''}
+    ${isToday ? '<div id="apNow" class="apnow"></div><div id="apAll" class="apall" hidden></div>' : ''}
     <div class="appt-scroll" id="apScroll"><table class="grid appt" id="appts">
       <colgroup><col style="width:34px"><col style="width:108px"><col style="width:92px"><col><col style="width:52px"><col style="width:200px"><col style="width:9%"><col style="width:9%"><col style="width:11%"><col style="width:236px"><col style="width:28px"></colgroup>
       <thead><tr><th>#</th><th>الوقت</th><th>الطبيب</th><th>اسم المريض</th><th>العمر</th><th>الهاتف</th><th>السكن</th><th>نوع العمل</th><th>ملاحظة</th><th>الحالة</th><th></th></tr></thead>
@@ -431,7 +432,25 @@ async function renderToday() {
       apptCount();
     } catch (e) { }
   };
-  APPT_T = setInterval(refresh, 10000);
+  APPT_T = setInterval(() => { refresh(); apHide(); }, 10000);
+  if ($('#apAll')) $('#apAll').addEventListener('click', () => { AP_ALL = !AP_ALL; apHide(); });
+}
+// today's list: the patients marked تم / تأجيل / ألغى and the prayers whose time has passed are hidden;
+// the bar above the table shows how many, and shows them all (or hides them again)
+let AP_ALL = false;
+function apHide() {
+  const bar = $('#apAll');
+  if (!bar) return;
+  const now = nowHM();
+  let n = 0;
+  $$('#appts tbody tr').forEach(t => {
+    const off = t._a && t._a.id ? !!stOf(t._a.status) : t._p ? t._p.end <= now : false;
+    if (off) n++;
+    t.classList.toggle('ap-off', off && !AP_ALL);
+  });
+  bar.hidden = !n;
+  bar.innerHTML = AP_ALL ? `▲ إخفاء المنتهية والمؤجلة (${n})` : `▼ عرض كل المواعيد <small>(${n} مخفية: تم، تأجيل، ألغى، والصلوات التي مضى وقتها)</small>`;
+  bar.classList.toggle('open', AP_ALL);
 }
 // prayer times of the shown day (Settings → أوقات الصلاة): each one is a row in every doctor's list, at its time
 let PRAYERS = [];
@@ -562,6 +581,7 @@ function apptFit() {
 addEventListener('resize', () => apptFit());
 function apptCount() {
   drawNow();
+  apHide();
   const trs = $$('#appts tbody tr').filter(t => t._a && t._a.id);
   const c = st => trs.filter(t => t._a.status === st).length;
   $('#apCount').innerHTML = `<span>المجموع <b>${trs.length - c('cancelled')}</b></span><span>تم <b>${c('arrived') + c('done')}</b></span><span>تأجيل <b>${c('noshow')}</b></span><span>ألغى <b>${c('cancelled')}</b></span>` +

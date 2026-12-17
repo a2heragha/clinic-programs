@@ -521,3 +521,9 @@ body.phone .pn-pop{width:92vw;left:4vw!important}
 .apnow .who{font-size:18px;padding:3px}
 .apnow .nc,.apnow .nc.full,.apnow .nc.empty{height:auto;min-height:0}
 .apnow .nc.full .nm{flex:1 1 auto}
+/* today's list: finished / postponed rows and passed prayers hidden behind one bar */
+#appts tr.ap-off{display:none}
+.apall{margin:4px 0;padding:6px 12px;border:1px dashed var(--line,#c9d3e0);border-radius:8px;background:#f4f7fb;color:#2b5797;font-weight:700;cursor:pointer;text-align:center}
+.apall:hover{background:#e8f0fb}
+.apall small{font-weight:400;color:#667}
+.apall.open{background:#fff7e6;color:#8a5a00;border-color:#e7c27a}
