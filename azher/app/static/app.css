@@ -510,3 +510,14 @@ body.phone .pn-pop{width:92vw;left:4vw!important}
 .apnow .nc .acts{flex:none;display:grid;grid-template-columns:86px repeat(3,54px);grid-auto-rows:auto;gap:4px}
 .apnow .nc .acts>*{padding:3px 3px}
 .apnow .nc .acts .when{grid-column:span 2;text-align:center;font-size:17px}
+
+/* 2026-12-17 b: the time as large as the name, between the name and the buttons; a lower bar */
+.apnow .nc,.apnow .nc.full,.apnow .nc.empty{padding:3px 10px;gap:10px}
+.apnow .nc .nm,.apnow .nc.full .nm,.apnow .nc .tm{font-size:clamp(22px,2.2vw,34px);line-height:1.1}
+.apnow .nc .tm{flex:none;font-weight:800;color:#13243a;direction:ltr}
+.apnow .nc .acts{grid-template-columns:80px repeat(3,50px);gap:3px}
+.apnow .nc .acts>*,.apnow .nc .acts button,.apnow .nc .acts .btn{font-size:12px;padding:1px 3px;line-height:1.5}
+.apnow .now{margin:0 0 5px}
+.apnow .who{font-size:18px;padding:3px}
+.apnow .nc,.apnow .nc.full,.apnow .nc.empty{height:auto;min-height:0}
+.apnow .nc.full .nm{flex:1 1 auto}
