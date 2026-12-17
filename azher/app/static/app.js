@@ -479,9 +479,9 @@ function nowDocs() {
 }
 const apTrs = () => $$('#appts tbody tr').filter(t => t._a && t._a.id);
 function curOf(doc) { return apTrs().filter(t => t._a.doctor === doc && t._a.status === 'arrived' && t._a.inside).sort((x, y) => String(y._a.inside).localeCompare(String(x._a.inside)))[0] || null; }
-// next: the postponed first, then those who came and wait, then those with nothing recorded yet (each by time)
+// next: those who came and wait, then those with nothing recorded yet (each by time); the postponed are left out
 function nextOf(doc) {
-  const rank = a => a.status === 'noshow' ? 0 : a.status === 'arrived' && !a.inside ? 1 : !a.status ? 2 : 9;
+  const rank = a => a.status === 'arrived' && !a.inside ? 1 : !a.status ? 2 : 9;
   return apTrs().filter(t => t._a.doctor === doc && rank(t._a) < 9)
     .sort((x, y) => (rank(x._a) - rank(y._a)) || String(x._a.time || '99:99').localeCompare(String(y._a.time || '99:99')) || (x._a.id - y._a.id))[0] || null;
 }
@@ -494,7 +494,7 @@ function apptEnter(tr) {
 const VIEW = {};
 function viewOf(doc) {
   const c = curOf(doc), n = nextOf(doc), off = VIEW[doc] || 0;
-  const rows = apTrs().filter(t => (t._a.doctor || '') === doc && t._a.status !== 'cancelled');
+  const rows = apTrs().filter(t => (t._a.doctor || '') === doc && t._a.status !== 'cancelled' && t._a.status !== 'noshow');   // the postponed are not in the turn
   const base = c || n || rows[0];
   const i0 = base ? rows.indexOf(base) : -1;
   if (i0 < 0) return { cur: c, nxt: n, prev: false, next: false };

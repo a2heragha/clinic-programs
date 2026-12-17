@@ -503,3 +503,10 @@ body.phone .pn-pop{width:92vw;left:4vw!important}
 .keybtn.on{background:#fde68a;border-color:#f59e0b}
 
 .lostbar{position:sticky;top:0;z-index:50;background:#b91c1c;color:#fff;font-weight:700;font-size:16px;text-align:center;padding:10px 12px}
+
+/* 2026-12-17: the buttons beside the name (on its left), in two short rows — a lower bar */
+.apnow .nc,.apnow .nc.full,.apnow .nc.empty{flex-direction:row;align-items:center;gap:12px;min-height:0;padding:6px 12px}
+.apnow .nc .nm,.apnow .nc.full .nm{flex:1;min-width:0;font-size:clamp(24px,2.5vw,40px);line-height:1.15}
+.apnow .nc .acts{flex:none;display:grid;grid-template-columns:86px repeat(3,54px);grid-auto-rows:auto;gap:4px}
+.apnow .nc .acts>*{padding:3px 3px}
+.apnow .nc .acts .when{grid-column:span 2;text-align:center;font-size:17px}
