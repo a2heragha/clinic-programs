@@ -361,6 +361,7 @@ window.addEventListener('hashchange', route);
 let APPT_T;
 async function renderToday() {
   clearInterval(APPT_T);
+  Object.keys(VIEW).forEach(k => delete VIEW[k]);       // opening the page: the first patient on the right
   const prm = new URLSearchParams((location.hash.split('?')[1]) || '');
   const date = prm.get('date') || todayISO();
   const [rows, prs] = await Promise.all([api('GET', '/api/appts?date=' + date), api('GET', '/api/prayers?date=' + date).catch(() => [])]);
@@ -493,14 +494,11 @@ function apptEnter(tr) {
 // السابق / التالي: only what is shown moves — the two cards step through the doctor's list (nothing is changed)
 const VIEW = {};
 function viewOf(doc) {
-  const c = curOf(doc), n = nextOf(doc), off = VIEW[doc] || 0;
-  const rows = apTrs().filter(t => (t._a.doctor || '') === doc && t._a.status !== 'cancelled' && t._a.status !== 'noshow');   // the postponed are not in the turn
-  const base = c || n || rows[0];
-  const i0 = base ? rows.indexOf(base) : -1;
-  if (i0 < 0) return { cur: c, nxt: n, prev: false, next: false };
-  const i = Math.max(0, Math.min(rows.length - 1, i0 + off));
-  VIEW[doc] = i - i0;
-  if (!VIEW[doc]) return { cur: c, nxt: n, prev: i > 0, next: i < rows.length - 1 };
+  // only the patients not marked yet (تم / تأجيل / ألغى take a patient out of the bars), in the table's order
+  const rows = apTrs().filter(t => (t._a.doctor || '') === doc && !t._a.status);
+  if (!rows.length) { VIEW[doc] = 0; return { cur: null, nxt: null, prev: false, next: false }; }
+  const i = Math.max(0, Math.min(rows.length - 1, VIEW[doc] || 0));
+  VIEW[doc] = i;
   return { cur: rows[i], nxt: rows[i + 1] || null, prev: i > 0, next: i < rows.length - 1 };
 }
 // another patient goes in; the current one waits again (not finished)
@@ -519,7 +517,7 @@ function drawNow() {
   const card = (t, kind, doc, nav) => {
     const a = t && t._a;
     const navs = `<button data-now="next" data-doc="${esc(doc)}" ${nav.next ? '' : 'disabled'} title="عرض المريضين التاليين">التالي ▶</button><button data-now="prev" data-doc="${esc(doc)}" ${nav.prev ? '' : 'disabled'} title="عرض المريضين السابقين">◀ السابق</button>`;
-    if (!a) return `<div class="nc ${kind} empty"><div class="nm muted">${kind === 'cur' ? 'لا أحد في الداخل الآن' : 'لا يوجد'}</div>
+    if (!a) return `<div class="nc ${kind} empty"><div class="nm muted">${kind === 'cur' ? 'لا يوجد مرضى متبقون' : 'لا يوجد'}</div>
       <div class="acts"><span class="btn ph"></span>${APPT_ST.map(() => '<span class="ph"></span>').join('')}${navs}</div></div>`;
     return `<div class="nc ${kind} full"><div class="nm" dir="auto" title="${esc(a.name || a.pname || '')}">${esc(a.name || a.pname || '')}</div>${a.time ? `<div class="tm">${t12(a.time)}</div>` : ''}
       <div class="acts">${a.patient_id ? `<a class="btn" href="#/p/${a.patient_id}">↗ فتح الملف</a>`
