@@ -566,11 +566,11 @@ function apptCount() {
   drawNow();
   const trs = $$('#appts tbody tr').filter(t => t._a && t._a.id);
   const c = st => trs.filter(t => t._a.status === st).length;
-  $('#apCount').innerHTML = `<span>المجموع <b>${trs.length - c('cancelled')}</b></span><span>حضر <b>${c('arrived') + c('done')}</b></span><span>تأجيل <b>${c('noshow')}</b></span><span>ألغى <b>${c('cancelled')}</b></span>` +
+  $('#apCount').innerHTML = `<span>المجموع <b>${trs.length - c('cancelled')}</b></span><span>تم <b>${c('arrived') + c('done')}</b></span><span>تأجيل <b>${c('noshow')}</b></span><span>ألغى <b>${c('cancelled')}</b></span>` +
     apptDoctors().map(n => { const k = trs.filter(t => t._a.doctor === n && t._a.status !== 'cancelled').length; const ds = docStyle(n); return k ? `<span class="doc-chip" style="background:${ds.bg};color:${ds.fg}">${esc(ds.label)} <b>${k}</b></span>` : ''; }).join('');
 }
-// statuses: حضر / تأجيل (code noshow) / ألغى — any of them turns the row the same "closed" colour for every doctor
-const APPT_ST = [['arrived', 'حضر'], ['noshow', 'تأجيل'], ['cancelled', 'ألغى']];
+// statuses: تم / تأجيل (code noshow) / ألغى — any of them turns the row the same "closed" colour for every doctor
+const APPT_ST = [['arrived', 'تم'], ['noshow', 'تأجيل'], ['cancelled', 'ألغى']];
 const stOf = s => s === 'done' ? 'arrived' : (s || '');
 // each doctor has his own row colour on the appointments page (same colours on both phone pages).
 // the server sends [code, label, row colour, text colour] for the active doctors, in the order used to sort
@@ -669,7 +669,7 @@ function apptRow(a, date, n) {
     <td><input data-a="area" data-lang="ar" data-combo="area" dir="auto" value="${esc(a.area || '')}"></td>
     <td><input data-a="work" data-lang="en+" dir="auto" title="English — Alt+Shift للعربي" value="${esc(a.work || '')}"></td>
     <td><input data-a="note" data-lang="ar" dir="auto" value="${esc(a.note || '')}"></td>
-    <td class="ap-stc"><div class="ap-st"><button tabindex="-1" data-in class="in-btn" title="أدخل هذا المريض الآن (يصبح المريض الحالي لطبيبه)">⏵ أدخل</button>${APPT_ST.map(([k, ar]) => `<button tabindex="-1" data-st="${k}" class="${stOf(a.status) === k ? 'on' : ''}">${ar}</button>`).join('')}</div></td>
+    <td class="ap-stc"><div class="ap-st">${APPT_ST.map(([k, ar]) => `<button tabindex="-1" data-st="${k}" class="${stOf(a.status) === k ? 'on' : ''}">${ar}</button>`).join('')}</div></td>
     <td><button class="del" tabindex="-1" title="حذف">✕</button></td>`;
   const link = $('.ap-link', tr);
   const drawLink = () => {
@@ -768,7 +768,7 @@ function apptRow(a, date, n) {
     apptCount();
   };
   $$('[data-st]', tr).forEach(b => b.addEventListener('click', () => tr._set(stOf(a.status) === b.dataset.st ? '' : b.dataset.st)));
-  $('[data-in]', tr).addEventListener('click', () => { if (a.id) apptEnter(tr); });
+  const inb = $('[data-in]', tr); if (inb) inb.addEventListener('click', () => { if (a.id) apptEnter(tr); });
   $('.ph-btn', tr).addEventListener('click', e => phoneMenu($('[data-a=phone]', tr).value, e.currentTarget));
   $('.del', tr).addEventListener('click', () => {
     if (!a.id) { $$('input', tr).forEach(i => i.value = ''); return; }
@@ -2153,7 +2153,7 @@ const TOURS = {
     ['#appts thead th:nth-child(3)', 'الطبيب', 'اختر الطبيب الذي حُجز عنده المريض. لون السطر كله يتبع الطبيب.'],
     ['#appts thead th:nth-child(4)', 'اسم المريض', 'اكتب أول حرفين لتظهر أسماء المرضى المسجلين. "↗ الملف" يفتح ملفه، و"+ ملف جديد" ينشئ ملفاً لمريض جديد.'],
     ['#appts thead th:nth-child(8)', 'نوع العمل والملاحظة', 'نوع العمل بالإنكليزي (Alt+Shift للعربي)، والملاحظة بالعربي.'],
-    ['#appts thead th:nth-child(10)', 'الحالة', 'حضر، تأجيل، ألغى. نقرة ثانية تلغي الاختيار.'],
+    ['#appts thead th:nth-child(10)', 'الحالة', 'تم، تأجيل، ألغى. نقرة ثانية تلغي الاختيار.'],
     ['#apCount', 'العدّاد', 'عدد المواعيد والحاضرين والملغاة.'],
     ['#apCloud', 'المزامنة قبل المغادرة', 'يرفع آخر المواعيد ونسخة كاملة من البيانات إلى الإنترنت.'],
     ['#apSave', 'الحفظ', 'المواعيد تُحفظ تلقائياً عند كل تغيير، وهذا الزر للتأكيد فقط.'],
@@ -2325,7 +2325,8 @@ function showWelcome() {
   const btn = $('#fsBtn'); if (!btn) return;
   const de = document.documentElement;
   if (!de.requestFullscreen || window.ClinicApp) { btn.classList.add('hidden'); return; }   // the phone app is full screen already
-  const want = () => { try { return localStorage.getItem('az_fs') !== '0'; } catch (e) { return true; } };   // full screen by default
+  try { if (!localStorage.getItem('az_fs_v2')) { localStorage.removeItem('az_fs'); localStorage.setItem('az_fs_v2', '1'); } } catch (e) { }   // 2026-12-17: back to a normal window once
+  const want = () => { try { return localStorage.getItem('az_fs') === '1'; } catch (e) { return false; } };   // a normal (maximized) window by default: taskbar and close button visible
   const keep = v => { try { localStorage.setItem('az_fs', v ? '1' : '0'); } catch (e) { } };
   const go = () => de.requestFullscreen({ navigationUI: 'hide' }).catch(() => { });
   btn.addEventListener('click', e => {

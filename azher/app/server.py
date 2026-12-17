@@ -1166,7 +1166,7 @@ def open_page(url):
                 exe = os.path.join(base, rel) if base else ''
                 if exe and os.path.exists(exe):
                     try:
-                        subprocess.Popen([exe, '--start-fullscreen', '--new-window', url])
+                        subprocess.Popen([exe, '--start-maximized', '--new-window', url])     # maximized: the taskbar and the close button stay
                         return
                     except Exception:
                         pass
