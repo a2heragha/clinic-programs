@@ -113,6 +113,21 @@ def _multi():
 ANDROID = bool(os.environ.get('ANDROID_ROOT') and os.environ.get('ANDROID_DATA'))
 
 
+# Supabase (the shared server of all clinics): one function api2, the request wrapped as {"req": …}, the public key in the headers
+SB_URL = os.environ.get('FY_SB_URL') or 'https://vttqowlzzfvqjlhskwxo.supabase.co/rest/v1/rpc/api2'
+SB_KEY = 'sb_publishable_Sr6k_XhMFhS0pBJVt3kIDw_dLUJpuPq'
+
+
+def is_sb(url):
+    return 'supabase.co/' in (url or '')
+
+
+def _headers(url):
+    if is_sb(url):
+        return {'Content-Type': 'application/json', 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY}
+    return {'Content-Type': 'text/plain;charset=utf-8'}
+
+
 def _android_post(url, data, timeout):
     from java import jclass
     URL = jclass('java.net.URL')
@@ -125,7 +140,8 @@ def _android_post(url, data, timeout):
             c.setConnectTimeout(int(min(timeout, 20) * 1000))
             c.setReadTimeout(int(timeout * 1000))
             c.setRequestMethod(method)
-            c.setRequestProperty('Content-Type', 'text/plain;charset=utf-8')
+            for hk, hv in _headers(url).items():
+                c.setRequestProperty(hk, hv)
             if body is not None:
                 c.setDoOutput(True)
                 o = c.getOutputStream()
@@ -169,9 +185,14 @@ def _post(url, data, timeout):
             if 'UnknownHost' in name or 'NoRouteToHost' in name or 'ENETUNREACH' in name:
                 raise urllib.error.URLError('No internet connection (%s)' % e)
             raise ConnectionError(str(e))
-    req = urllib.request.Request(url, data=data, headers={'Content-Type': 'text/plain;charset=utf-8'}, method='POST')
-    with urllib.request.urlopen(req, timeout=timeout) as r:    # Apps Script answers with a redirect; urllib follows it
-        return r.read().decode('utf-8')
+    req = urllib.request.Request(url, data=data, headers=_headers(url), method='POST')
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:    # Apps Script answers with a redirect; urllib follows it
+            return r.read().decode('utf-8')
+    except urllib.error.HTTPError as e:                            # Supabase: the error comes as JSON with a 4xx/5xx code
+        if is_sb(url):
+            return e.read().decode('utf-8', 'replace')
+        raise
 
 
 FAST = {'on': False}     # set while the Close button waits for the last upload
@@ -186,7 +207,15 @@ def call(url, token, action, timeout=60, **payload):
             payload.update(multi=1, pc=pc)
     extra = dict(payload)
     payload.update({'token': token, 'action': action, 'v': 2})     # v: the script refuses programs too old for several devices
-    data = json.dumps(payload, ensure_ascii=False).encode('utf-8')
+    if is_sb(url):
+        try:
+            import handoff
+            payload.setdefault('pc', handoff.pc_id()); payload.setdefault('name', handoff.pc_name())
+            vf = os.path.join(os.path.dirname(os.path.abspath(__file__)), '.version')
+            payload.setdefault('ver', (json.load(open(vf)).get('when') or '')[:16] if os.path.exists(vf) else '')
+        except Exception:
+            pass
+    data = json.dumps({'req': payload} if is_sb(url) else payload, ensure_ascii=False).encode('utf-8')
     # answers cut half way (mobile data) are asked again — only for questions that change nothing on Google
     tries = 6 if action in READ_ONLY else 3 if action == 'ops_push' else 1     # ops_push: same batch number = answered once
     if FAST['on']:                             # closing the program: a short wait, the user is waiting

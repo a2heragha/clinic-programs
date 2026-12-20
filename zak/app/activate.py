@@ -1,0 +1,200 @@
+"""فهو يشفين — the first start of a new clinic: the activation code gives the program its clinic.
+
+A program with no online link opens a small page in the browser that asks for the activation code (from Dr. Azher).
+The shared server answers with the clinic's sync code and its profile (name, doctors, address …); both are kept in
+config.json, then the program starts normally. Nothing else changes for the clinics that already have a link."""
+import json, os, threading, webbrowser, time
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+
+import cloudsync
+
+BRAND = 'فهو يشفين'
+PAGE = """<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>فهو يشفين — التفعيل</title><style>
+body{margin:0;font:17px/1.6 Tahoma,"Segoe UI",Arial,sans-serif;background:linear-gradient(140deg,#0d5c63,#14808a 55%,#1aa3a0);min-height:100vh;display:flex;align-items:center;justify-content:center;color:#16303f}
+.b{background:#fff;border-radius:22px;padding:26px 24px;width:min(420px,92vw);box-shadow:0 18px 50px rgba(0,0,0,.25);text-align:center}
+h1{margin:0;font-size:34px;color:#0d5c63}.v{color:#5b6e7b;font-size:15px;margin-bottom:14px}
+input{font:700 26px Consolas,monospace;letter-spacing:4px;text-align:center;width:100%;box-sizing:border-box;padding:12px;border:2px solid #cfe2e3;border-radius:14px;direction:ltr;text-transform:uppercase}
+button{font:inherit;font-weight:700;width:100%;margin-top:12px;padding:12px;border:0;border-radius:14px;background:#0d5c63;color:#fff;cursor:pointer}
+#m{min-height:24px;margin-top:10px;color:#b3541e;font-size:15px}.ok{color:#1e7a46!important}
+small{display:block;color:#5b6e7b;margin-top:14px;font-size:13.5px}</style></head><body><div class="b">
+<h1>فهو يشفين</h1><div class="v">﴿ وَإِذَا مَرِضْتُ فَهُوَ يَشْفِينِ ﴾</div>
+<p>اكتب رمز التفعيل الذي أرسله لك د. أزهر</p>
+<input id="c" placeholder="XXXX-XXXX" maxlength="9" autocomplete="off" autofocus>
+<button id="go">تفعيل</button><div id="m"></div>
+<small>يُطلب مرة واحدة على هذا الجهاز. الإنترنت مطلوب الآن فقط.</small></div>
+<script>
+const c=document.getElementById('c'),m=document.getElementById('m');
+c.oninput=()=>{let v=c.value.toUpperCase().replace(/[^0-9A-F]/g,'').slice(0,8);c.value=v.length>4?v.slice(0,4)+'-'+v.slice(4):v;};
+async function go(){m.className='';m.textContent='…';
+ try{const r=await fetch('/activate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:c.value})}).then(r=>r.json());
+  if(!r.ok){m.textContent=r.error||'خطأ';return;}
+  m.className='ok';m.textContent='✓ '+r.name+' — جارٍ فتح البرنامج…';setTimeout(()=>location.href='/',4000);}
+ catch(e){m.textContent='لا يوجد اتصال';}}
+document.getElementById('go').onclick=go;c.onkeydown=e=>e.key==='Enter'&&go();
+</script></body></html>"""
+
+
+def needed(cfg, has_link):
+    return not has_link and cfg.get('handoff') is not False and cfg.get('activation') is not False
+
+
+def _activate(code):
+    body = json.dumps({'req': {'action': 'activate', 'code': (code or '').strip().upper()}}, ensure_ascii=False).encode('utf-8')
+    r = json.loads(cloudsync._post(cloudsync.SB_URL, body, 30))
+    if not r.get('ok'):
+        raise RuntimeError(r.get('error') or 'خطأ')
+    if r.get('kind') != 'med':
+        raise RuntimeError('هذا الرمز لعيادة أسنان — برنامجها مختلف')
+    return r
+
+
+def run(config_path, port, open_browser):
+    """blocks until the code is accepted; returns the clinic's answer (kept in config.json)"""
+    done = {}
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _send(self, code, body, ctype):
+            data = body.encode('utf-8') if isinstance(body, str) else body
+            self.send_response(code)
+            self.send_header('Content-Type', ctype)
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            if done and self.path in ('/', '/index.html'):        # activated: the browser reloads into the program
+                self.send_response(302)
+                self.send_header('Location', '/?t=%d' % time.time())
+                self.end_headers()
+                return
+            self._send(200, PAGE, 'text/html; charset=utf-8')
+
+        def do_POST(self):
+            try:
+                n = int(self.headers.get('Content-Length') or 0)
+                b = json.loads(self.rfile.read(n) or b'{}')
+                r = _activate(b.get('code'))
+                save(config_path, r)
+                done.update(r)
+                self._send(200, json.dumps({'ok': True, 'name': r.get('name')}, ensure_ascii=False), 'application/json')
+            except Exception as e:
+                msg = str(e)
+                if 'urlopen' in msg or 'timed out' in msg or 'Errno' in msg:
+                    msg = 'لا يوجد اتصال بالإنترنت'
+                self._send(200, json.dumps({'ok': False, 'error': msg}, ensure_ascii=False), 'application/json')
+
+    srv = ThreadingHTTPServer((os.environ.get('CLINIC_BIND') or '0.0.0.0', port), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    print(' First start: waiting for the activation code (in the browser) ...')
+    try:
+        open_browser('http://localhost:%d' % port)
+    except Exception:
+        pass
+    while not done:
+        time.sleep(0.3)
+    time.sleep(0.5)
+    srv.shutdown()
+    srv.server_close()
+    return done
+
+
+def save(config_path, r):
+    try:
+        with open(config_path, encoding='utf-8') as f:
+            c = json.load(f)
+    except Exception:
+        c = {}
+    c.update(sync_url=cloudsync.SB_URL, sync_token=r['token'], clinic_code=r.get('clinic'), clinic_name=r.get('name'),
+             specialty=r.get('specialty'), clinic_profile=r.get('profile') or {})
+    with open(config_path, 'w', encoding='utf-8') as f:
+        json.dump(c, f, ensure_ascii=False, indent=2)
+
+
+def apply_profile(conn, cfg):
+    """the clinic's own name, doctors and address into the program (once, and again when the administrator changes them)"""
+    p = cfg.get('clinic_profile') or {}
+    if not cfg.get('clinic_name'):
+        return
+    from common import DEFAULT_META
+    m = dict(conn.execute('SELECT k, v FROM meta').fetchall())
+    try:
+        prev = json.loads(m.get('profile_set') or '{}')     # what the profile set last time
+    except ValueError:
+        prev = {}
+    docs = p.get('doctors') or []
+    want = {'clinic_name': cfg['clinic_name'], 'brand': BRAND, 'specialty': cfg.get('specialty') or 'internal',
+            'multi_doctor': '1' if (p.get('shared_doctors') or len(docs) > 1) else '0'}
+    if docs:
+        want.update(doctor_name=docs[0].get('name') or '', doctor_degree=docs[0].get('title') or '')
+    if p.get('address'):
+        want['clinic_address'] = p['address']
+    if p.get('phone'):
+        want['clinic_phone'] = p['phone']
+    if docs:      # the header printed on plain paper
+        d0 = docs[0]
+        want.update(hdr_title='الدكتور', hdr_name=(d0.get('name') or '').replace('د. ', '').strip(), hdr_degree_en='',
+                    hdr_lines='\n'.join(x for x in [d0.get('title') or ''] + [d.get('name', '') + ' — ' + d.get('title', '') for d in docs[1:]] if x),
+                    hdr_reg='', hdr_phones=p.get('phone') or '', hdr_address=p.get('address') or '')
+    if p.get('rx') == 'preprinted_a5':     # Al-Amal's pre-printed A5 sheet (measured from their sheet)
+        want.update(rx_header='0', rx_line_mm='59', rx_top_mm='72', rx_bottom_mm='24', rx_side_mm='12')
+    done = dict(prev)
+    for k, v in want.items():
+        cur = m.get(k)
+        # a value the doctor changed himself in Settings stays: only empty, default or our own last value is replaced
+        if cur != v and (cur is None or cur == '' or cur == DEFAULT_META.get(k) or cur == prev.get(k) or k in ('brand', 'multi_doctor', 'specialty')):
+            conn.execute('INSERT OR REPLACE INTO meta(k, v) VALUES(?, ?)', (k, v))
+            done[k] = v
+    if done != prev:
+        conn.execute('INSERT OR REPLACE INTO meta(k, v) VALUES(?, ?)', ('profile_set', json.dumps(done, ensure_ascii=False)))
+    conn.commit()
+
+
+def apply_pins(conn, users):
+    """the PINs the administrator chose: each person keeps his name; a changed PIN works at once"""
+    from common import hash_pin, check_pin
+    if not users:
+        return 0
+    n = 0
+    for u in users:
+        name, role, pin = (u.get('name') or '').strip(), u.get('role'), str(u.get('pin') or '').strip()
+        if not name or role not in ('doctor', 'secretary') or len(pin) < 4:
+            continue
+        r = conn.execute('SELECT id, pin, role FROM users WHERE name=?', (name,)).fetchone()
+        if r and r[2] == role and check_pin(r[1], pin):
+            continue
+        if r:
+            conn.execute('UPDATE users SET pin=?, role=?, active=1 WHERE id=?', (hash_pin(pin), role, r[0]))
+        else:
+            conn.execute('INSERT INTO users(name, role, pin, active) VALUES(?,?,?,1)', (name, role, hash_pin(pin)))
+        n += 1
+    if n:
+        conn.commit()
+    return n
+
+
+def refresh(conn, cfg, config_path):
+    """the clinic's profile and PINs from the server (at start and every 10 minutes); quiet when offline"""
+    url, tok = cfg.get('sync_url'), cfg.get('sync_token')
+    if not (url and tok and cloudsync.is_sb(url)):
+        return
+    r = cloudsync.call(url, tok, 'ping', timeout=20)
+    changed = False
+    for k_cfg, k_r in (('clinic_name', 'clinic'), ('specialty', 'specialty'), ('clinic_profile', 'profile')):
+        if r.get(k_r) is not None and cfg.get(k_cfg) != r.get(k_r):
+            cfg[k_cfg] = r.get(k_r)
+            changed = True
+    if changed:
+        try:
+            with open(config_path, encoding='utf-8') as f:
+                c = json.load(f)
+            c.update(clinic_name=cfg.get('clinic_name'), specialty=cfg.get('specialty'), clinic_profile=cfg.get('clinic_profile'))
+            with open(config_path, 'w', encoding='utf-8') as f:
+                json.dump(c, f, ensure_ascii=False, indent=2)
+        except Exception:
+            pass
+    apply_profile(conn, cfg)
+    apply_pins(conn, r.get('pins_admin') or [])

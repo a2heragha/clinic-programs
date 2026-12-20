@@ -231,7 +231,7 @@ function showSetup(me) {
   $('#top').classList.add('hidden');
   $('#view').innerHTML = `<div class="login"><h1>${esc(me.clinic_name || '')}</h1>
     <p class="muted" style="text-align:center">First run — choose the sign-in PINs (at least 4 digits).</p>
-    <div class="row"><label class="grow">Doctor name<input id="dn" value="Dr. Zakariya"></label><label>Doctor PIN<input id="dp" type="password" inputmode="numeric" style="letter-spacing:.2em;font-size:16px;width:110px"></label></div>
+    <div class="row"><label class="grow">Doctor name<input id="dn" value="${esc(me.doctor_name || '')}" placeholder="Dr. …"></label><label>Doctor PIN<input id="dp" type="password" inputmode="numeric" style="letter-spacing:.2em;font-size:16px;width:110px"></label></div>
     <div class="row" style="margin-top:8px"><label class="grow">Secretary name<input id="sn" value="Secretary"></label><label>Secretary PIN<input id="sp" type="password" inputmode="numeric" style="letter-spacing:.2em;font-size:16px;width:110px"></label></div>
     <button class="primary" id="go" style="width:100%;margin-top:14px;padding:10px">Save</button><div class="err" id="err"></div></div>`;
   $('#go').onclick = async () => {
@@ -242,7 +242,7 @@ function showSetup(me) {
 async function showLogin() {
   $('#top').classList.add('hidden');
   const me = await api('GET', '/api/me');
-  $('#view').innerHTML = `<div class="login"><h1>${esc(me.clinic_name || '')}</h1>
+  $('#view').innerHTML = `<div class="login"><div class="fybrand">فهو يشفين</div><h1>${esc(me.clinic_name || '')}</h1>
     <p class="muted" style="text-align:center;margin:14px 0 10px">Type your PIN — you are signed in automatically</p>
     <input id="pin" type="password" inputmode="numeric" placeholder="PIN" autocomplete="off" data-lang="en"><div class="err" id="err"></div></div>`;
   const pin = $('#pin');
@@ -761,6 +761,7 @@ function openVisit(vid) {
     <div class="vstick"><div class="vhead">
       <span class="vdate">📅 ${dmy(x.date)}${today ? ' <b class="vtoday">Today</b>' : ` <small>${ago(x.date)}</small>`}</span>
       ${x.legacy ? '<span class="vold">📜 imported from the old program</span>' : ''}
+      ${x.doctor && L.meta.multi_doctor === '1' ? `<span class="vdoc">🩺 ${esc(x.doctor)}</span>` : ''}
       <label class="vmini">✏️ <input type="date" data-k="date" value="${x.date}" title="Change the visit date"></label>
       <span class="sp"></span>
       <div class="vtop">

@@ -122,6 +122,23 @@ def backup_loop():
         do_backup('auto')
 
 
+def profile_loop():
+    """the clinic's name, doctors and PINs as the administrator set them (shared server only), every 10 minutes"""
+    import activate
+    while True:
+        try:
+            c = connect(DB_PATH)
+            try:
+                with WRITE_LOCK:
+                    activate.refresh(c, CFG, CONFIG_PATH)
+            finally:
+                c.close()
+        except Exception as e:
+            if 'urlopen' not in str(e) and 'timed out' not in str(e):
+                print(' Clinic profile / PINs:', e)
+        time.sleep(600)
+
+
 def cleanup_loop():
     time.sleep(300)                     # after the start-up sync
     while True:
@@ -670,8 +687,8 @@ def save_visit(conn, vid, b):
             if prev and (datetime.date.fromisoformat(d0) - datetime.date.fromisoformat(prev)).days <= rd:
                 fee = 'review'
                 price = num(m.get('review_price')) if str(m.get('review_price') or '').strip() else 0
-        vid = conn.execute('INSERT INTO visits(patient_id,date,price,height,fee_type) VALUES(?,?,?,?,?)',
-                           (pid, f.get('date') or today(), price, last_h[0] if last_h else None, fee)).lastrowid
+        vid = conn.execute('INSERT INTO visits(patient_id,date,price,height,fee_type,doctor) VALUES(?,?,?,?,?,?)',
+                           (pid, f.get('date') or today(), price, last_h[0] if last_h else None, fee, b.get('_doctor') or None)).lastrowid
         f.pop('date', None) if not f.get('date') else None
     if f:
         conn.execute("UPDATE visits SET %s, updated_at=datetime('now','localtime') WHERE id=?" % ', '.join('%s=?' % k for k in f),
@@ -1297,7 +1314,7 @@ class Handler(BaseHTTPRequestHandler):
         if p0 == 'me':
             m = meta(conn)
             return {'user': user, 'setup': not conn.execute("SELECT 1 FROM users WHERE pin IS NOT NULL").fetchone(),
-                    'clinic_name': m.get('clinic_name')}
+                    'clinic_name': m.get('clinic_name'), 'doctor_name': m.get('doctor_name') or '', 'brand': m.get('brand') or ''}
         if p0 == 'users':
             return [dict(name=r['name'], role=r['role']) for r in conn.execute('SELECT name, role FROM users WHERE active=1 ORDER BY role, name')]
         if p0 == 'mboot':           # phone page: same data shape as the online (Google) version
@@ -1531,6 +1548,7 @@ class Handler(BaseHTTPRequestHandler):
             return {'ok': True}
         if p0 == 'visit':
             if method == 'POST':
+                b['_doctor'] = user['name'] if user.get('role') == 'doctor' else ''
                 return {'id': save_visit(conn, None, b)}
             if method == 'PUT':
                 return {'id': save_visit(conn, arg, b)}
@@ -1878,9 +1896,18 @@ def main():
     cloudsync.PATHS.update(config=CONFIG_PATH, db=DB_PATH, files=FILES_DIR, on_file=auto_read)
     handoff.META_KEYS = tuple(k for k in META_KEYS if k not in ('rx_off_x', 'rx_off_y'))   # printer offsets belong to each PC
     relink.check(CFG, DB_PATH)
+    import activate
+    if activate.needed(CFG, handoff.settings(CFG, DB_PATH) is not None):    # a new clinic: the activation code first
+        activate.run(CONFIG_PATH, int(CFG['port']), open_browser)
+        CFG.update(load_config())
+    handoff.TITLE = 'فهو يشفين' + (' — ' + CFG['clinic_name'] if CFG.get('clinic_name') else '')
     handoff.startup(CFG, DB_PATH, FILES_DIR, WRITE_LOCK)     # several PCs: fetch the newest data before opening it
     conn = db()
     init_schema(conn)
+    try:
+        activate.apply_profile(conn, CFG)
+    except Exception as e:
+        print(' Clinic profile:', e)
     try:
         u, t = cloudsync.config(conn)
         if u and t:
@@ -1919,6 +1946,7 @@ def main():
             sys.exit(1)
     threading.Thread(target=backup_loop, daemon=True).start()
     threading.Thread(target=cleanup_loop, daemon=True).start()
+    threading.Thread(target=profile_loop, daemon=True).start()
     handoff.CTX['on_gone'] = keep_local          # an image another PC took off Google: this PC keeps its copy too
     threading.Thread(target=watchdog, args=(port,), daemon=True, name='watchdog').start()
     cloudsync.GATE = handoff.can_sync

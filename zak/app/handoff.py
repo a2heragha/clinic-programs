@@ -103,6 +103,18 @@ def _call(action, timeout=120, **kw):
     return cloudsync.call(url, token, action, timeout=timeout, pc=pc_id(), name=pc_name(), **kw)
 
 
+def _push_db(b64, **kw):
+    """the full copy; on Supabase in parts of 700 KB (one request stays small on a weak line)"""
+    if not cloudsync.is_sb(CTX['link'][0]) or len(b64) <= 700000:
+        return _call('db_push', timeout=300, data=b64, **kw)
+    SZ = 700000
+    parts = (len(b64) + SZ - 1) // SZ
+    r = None
+    for i in range(parts):
+        r = _call('db_push', timeout=180, data=b64[i * SZ:(i + 1) * SZ], part=i, parts=parts, **kw)
+    return r
+
+
 def alive_other(L):
     return bool(L.get('holder')) and L['holder'] != pc_id() and cloudsync.now_ms() - int(L.get('beat') or 0) < ALIVE_MS
 
@@ -161,7 +173,7 @@ def push_db(force=False, final=False):
                 errlog.log('slow', 'copying the database for upload held saving for %.1f s' % (time.time() - t0))
             except Exception:
                 pass
-        r = _call('db_push', timeout=300, data=base64.b64encode(data).decode('ascii'))
+        r = _push_db(base64.b64encode(data).decode('ascii'))
         st.update(seq=int(r['seq']), sig=sig, clean=final)
         save_local(db_path, st)
         _save_base(db_path, gzip.decompress(data))
@@ -400,7 +412,11 @@ def upload_new_files(limit=3):
 
 
 # ------------------------------------------------------------------ asking the person at the PC
-def ask(text, title='عيادة الدكتور زكريا'):
+TITLE = 'فهو يشفين'
+
+
+def ask(text, title=None):
+    title = title or TITLE
     if os.name == 'nt':
         try:
             import ctypes
@@ -425,7 +441,7 @@ def choose_offline():
     if os.name == 'nt':
         try:
             import ctypes
-            r = ctypes.windll.user32.MessageBoxW(0, text, 'عيادة الدكتور زكريا — لا يوجد إنترنت',
+            r = ctypes.windll.user32.MessageBoxW(0, text, TITLE + ' — لا يوجد إنترنت',
                                                  0x02 | 0x30 | 0x100 | 0x40000 | 0x100000)   # Abort/Retry/Ignore, warning, Retry default
             return {3: 'exit', 4: 'retry', 5: 'offline'}.get(r, 'retry')
         except Exception:
@@ -452,7 +468,7 @@ def choose_unsent(name, beat_ms):
     if os.name == 'nt':
         try:
             import ctypes
-            r = ctypes.windll.user32.MessageBoxW(0, text, 'عيادة الدكتور زكريا — بيانات لم تُرفع',
+            r = ctypes.windll.user32.MessageBoxW(0, text, TITLE + ' — بيانات لم تُرفع',
                                                  0x02 | 0x30 | 0x100 | 0x40000 | 0x100000)
             return {3: 'exit', 4: 'retry', 5: 'continue'}.get(r, 'retry')
         except Exception:
@@ -464,7 +480,8 @@ def choose_unsent(name, beat_ms):
     return 'exit'
 
 
-def tell(text, title='عيادة الدكتور زكريا'):
+def tell(text, title=None):
+    title = title or TITLE
     if os.name == 'nt':
         try:
             import ctypes
@@ -525,7 +542,7 @@ def startup(cfg, db_path, files_dir, write_lock):
 
 
 def _startup_once(db_path, files_dir):
-    print(' Checking for newer data on Google Drive ...')
+    print(' Checking for newer data online ...')
     try:
         L = _call('lease', timeout=25)          # weak internet: give up quickly and open on this PC's data
         if not CTX.get('legacy'):
@@ -989,7 +1006,7 @@ def push_snapshot(force=False):
         finally:
             c.close()
         data = snapshot(db_path)
-    r = _call('db_push', timeout=300, data=base64.b64encode(data).decode('ascii'), opseq=cur)
+    r = _push_db(base64.b64encode(data).decode('ascii'), opseq=cur)
     CTX['snap_t'] = time.time()
     if not r.get('skipped'):
         st = load_local(db_path)
