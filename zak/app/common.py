@@ -67,6 +67,14 @@ LAB_TESTS = [
     ('ESR', 'ESR', 'mm/h', None, 20, None, 'Inflammation'),
     ('INR', 'INR', '', 0.8, 1.2, None, 'Coagulation'),
     ('PSA', 'PSA', 'ng/mL', None, 4, None, 'Other'),
+    ('ANC', 'ANC (neutrophils)', '×10⁹/L', 1.5, 8, None, 'CBC'),
+    ('CEA', 'CEA', 'ng/mL', None, 5, None, 'Tumour markers'),
+    ('CA153', 'CA 15-3', 'U/mL', None, 30, None, 'Tumour markers'),
+    ('CA125', 'CA-125', 'U/mL', None, 35, None, 'Tumour markers'),
+    ('CA199', 'CA 19-9', 'U/mL', None, 37, None, 'Tumour markers'),
+    ('AFP', 'AFP', 'ng/mL', None, 10, None, 'Tumour markers'),
+    ('BHCG', 'β-hCG', 'mIU/mL', None, 5, None, 'Tumour markers'),
+    ('LDH', 'LDH', 'U/L', 120, 246, None, 'Tumour markers'),
 ]
 
 DEFAULT_META = {
@@ -167,6 +175,8 @@ def init_schema(conn):
     add('visits', 'ai_chat', 'TEXT')                       # the doctor's conversation with the AI about this visit (JSON)
     add('visits', 'ai_plan', 'TEXT')
     add('visits', 'doctor', 'TEXT')                        # the doctor who wrote the visit (a clinic of two doctors shows it)                       # the last "AI suggestions for today" of this visit (JSON)
+    add('visits', 'onc', 'TEXT')                           # oncology: the cycle given in this visit (JSON)
+    add('patients', 'onc', 'TEXT')                         # oncology: diagnosis, staging, regimens, radiotherapy (JSON)
     add('files', 'seen', 'INTEGER DEFAULT 1')                # 0 = brought by the secretary, not opened by the doctor yet
     add('rx_templates', 'complaint', 'TEXT')
     add('rx_templates', 'exam', 'TEXT')

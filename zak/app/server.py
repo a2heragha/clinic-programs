@@ -201,7 +201,7 @@ def iso(v):
 
 # ------------------------------------------------------------------ patients
 PAT_BASIC = ['name', 'gender', 'birth_year', 'dob', 'phone', 'address', 'occupation', 'marital']
-PAT_CLINICAL = ['smoking', 'alcohol', 'chronic', 'allergies', 'long_meds', 'past_history', 'personal_note', 'height']
+PAT_CLINICAL = ['smoking', 'alcohol', 'chronic', 'allergies', 'long_meds', 'past_history', 'personal_note', 'height', 'onc']
 
 
 def age_of(p):
@@ -505,7 +505,7 @@ def patient_full(conn, pid, user):
 
 
 # ------------------------------------------------------------------ visits
-VISIT_TEXT = ['complaint', 'exam', 'diagnosis', 'plan', 'imaging', 'notes']
+VISIT_TEXT = ['complaint', 'exam', 'diagnosis', 'plan', 'imaging', 'notes', 'onc']
 VISIT_INT = ['bp_sys', 'bp_dia', 'hr', 'rr', 'spo2']
 VISIT_REAL = ['temp', 'weight', 'height', 'rbs', 'price', 'waist']
 
@@ -1273,6 +1273,8 @@ class Handler(BaseHTTPRequestHandler):
                 if user['role'] != 'doctor':
                     raise ApiError('Doctor only', 403)
                 d = patient_full(conn, int(b.get('patient_id') or 0), user)
+                if d:
+                    d['_specialty'] = (conn.execute("SELECT v FROM meta WHERE k='specialty'").fetchone() or [''])[0]
                 if not d:
                     raise ApiError('Patient not found', 404)
                 v = dict(next((x for x in d['visits'] if x['id'] == int(b.get('visit_id') or 0)), {}))
@@ -1282,6 +1284,8 @@ class Handler(BaseHTTPRequestHandler):
                 if user['role'] != 'doctor':
                     raise ApiError('Doctor only', 403)
                 d = patient_full(conn, int(b.get('patient_id') or 0), user)
+                if d:
+                    d['_specialty'] = (conn.execute("SELECT v FROM meta WHERE k='specialty'").fetchone() or [''])[0]
                 if not d:
                     raise ApiError('Patient not found', 404)
                 v = dict(next((x for x in d['visits'] if x['id'] == int(b.get('visit_id') or 0)), {}))
@@ -1300,6 +1304,8 @@ class Handler(BaseHTTPRequestHandler):
                 if kind not in ('ref', 'rep', 'echo', 'lab'):
                     raise ApiError('Unknown document')
                 d = patient_full(conn, int(b.get('patient_id') or 0), user)
+                if d:
+                    d['_specialty'] = (conn.execute("SELECT v FROM meta WHERE k='specialty'").fetchone() or [''])[0]
                 if not d:
                     raise ApiError('Patient not found', 404)
                 v = dict(next((x for x in d['visits'] if x['id'] == int(b.get('visit_id') or 0)), {}))
@@ -1308,6 +1314,8 @@ class Handler(BaseHTTPRequestHandler):
                                        'ar' if b.get('lang') == 'ar' else 'en', (b.get('to') or '').strip()[:200], m.get('ai_prompt_' + kind))
             if p0 == 'ai_summary':
                 d = patient_full(conn, int(b.get('patient_id') or 0), user)
+                if d:
+                    d['_specialty'] = (conn.execute("SELECT v FROM meta WHERE k='specialty'").fetchone() or [''])[0]
                 if not d:
                     raise ApiError('Patient not found', 404)
                 # the summary is kept and reused until the file changes (new visit, lab, medicine …) — no second payment for the same data

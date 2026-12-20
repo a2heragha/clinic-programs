@@ -392,8 +392,57 @@ def ai_read_labs(key, model, data, mime, tests, extra=''):
     return out
 
 
+# ------------------------------------------------------------------ oncology clinics: the same assistant, guideline-first
+def is_onc(pdata):
+    return (pdata or {}).get('_specialty') == 'oncology'
+
+
+ONC_RULES = ('ONCOLOGY RULES: base every suggestion on the current NCCN and ESMO guidelines first. After each test, treatment or medicine, '
+             'name the source and its level in brackets, e.g. [NCCN v2.2026, category 1] or [ESMO 2025, I-A]. If something is not in NCCN/ESMO, '
+             'or is off-label, say so plainly ("not NCCN/ESMO-recommended" / "off-label") and why it is still considered. Check day-1 limits '
+             '(ANC, platelets, renal and liver function) and dose with BSA / Calvert / weight as appropriate; mention dose reductions for '
+             'toxicity. Prefer drugs available in Iraq. Never invent guideline versions: if unsure of the exact version, write [NCCN] or [ESMO] only.')
+
+
+def onc_context(pdata):
+    import json as _j
+    try:
+        o = _j.loads((pdata.get('patient') or {}).get('onc') or '{}') or {}
+    except ValueError:
+        return ''
+    out = []
+    dx = o.get('dx') or {}
+    if dx.get('site'):
+        out.append('Oncology diagnosis: %s %s; T%s N%s M%s; stage %s; ECOG %s; intent %s; biomarkers: %s' % (
+            dx.get('site'), dx.get('histology') or '', dx.get('t') or 'x', dx.get('n') or 'x', dx.get('m') or 'x', dx.get('stage') or '?',
+            dx.get('ecog') if dx.get('ecog') not in (None, '') else '?', dx.get('intent') or '?',
+            ', '.join('%s %s' % kv for kv in (dx.get('bio') or {}).items()) or 'none recorded'))
+    for r in o.get('regimens') or []:
+        out.append('Regimen %s (%s) from %s, q%sd × %s: %s' % (r.get('name'), r.get('status') or 'active', r.get('start') or '?', r.get('every'), r.get('cycles'),
+                   '; '.join('%s %s %s d%s' % (d.get('drug'), d.get('dose'), d.get('unit'), d.get('days')) for d in r.get('drugs') or [])))
+    for x in o.get('rt') or []:
+        out.append('Radiotherapy: %s %s Gy / %s fx %s' % (x.get('site'), x.get('dose'), x.get('fx'), x.get('concurrent') or ''))
+    cyc = []
+    for v in pdata.get('visits') or []:
+        try:
+            c = _j.loads(v.get('onc') or '{}') or {}
+        except ValueError:
+            continue
+        if c.get('reg'):
+            tox = ', '.join('%s G%s' % kv for kv in (c.get('tox') or {}).items())
+            cyc.append('%s cycle %s %s%s%s' % (v.get('date'), c.get('no'), c.get('regName'), ' HELD' if c.get('ok') is False else '', (' — toxicity: ' + tox) if tox else ''))
+    if cyc:
+        out.append('Cycles given: ' + ' | '.join(cyc[:12]))
+    return '\n'.join(out)
+
+
+def role(pdata):
+    return 'medical oncologist / radiation oncologist' if is_onc(pdata) else 'internist'
+
+
+
 def ai_summary(key, model, pdata, prompt=None):
-    return ai_call(key, model, prompt or summary_prompt(pdata), 900, system='You are assisting an internal-medicine physician. Be factual; only use the data given.')
+    return ai_call(key, model, prompt or summary_prompt(pdata), 900, system=('You are assisting an oncologist. Be factual; only use the data given.' if is_onc(pdata) else 'You are assisting an internal-medicine physician. Be factual; only use the data given.'))
 
 
 def summary_prompt(pdata, extra=''):
@@ -498,8 +547,10 @@ def plan_context(pdata, visit, family=None):
 def ai_plan(key, model, pdata, visit, family=None, extra=''):
     """Suggestions for today's visit (questions, exam, differential, tests, medicines) from the history + what is typed now."""
     L = [plan_context(pdata, visit, family)]
+    if is_onc(pdata):
+        L += [onc_context(pdata), ONC_RULES]
     prompt = ('\n'.join(L) + '\n\n'
-              'You support an experienced internist in Mosul, Iraq, during today\'s visit. Using the history and what is typed for today, suggest what to do NOW. '
+              'You support an experienced ' + role(pdata) + ' in Mosul, Iraq, during today\'s visit. Using the history and what is typed for today, suggest what to do NOW. '
               'Be specific to this patient (doses adjusted to eGFR, allergies and interactions respected, drugs available in Iraq by generic name). '
               'If today\'s complaint is empty, base it on follow-up of the known problems. Do not repeat things already done today. '
               'Give the answer with the answer tool, in English. Fields:\n'
@@ -515,7 +566,7 @@ def ai_plan(key, model, pdata, visit, family=None, extra=''):
               'Max 6 items per list, most important first.') + doctor_says(extra)
     schema = PLAN_SCHEMA
     out = ai_tool(key, model or PLAN_MODEL, prompt, schema, 4000,
-                  system='You are a careful internal-medicine decision-support assistant. Suggestions are reviewed by the physician before use. Use only the given data; say when data is missing.')
+                  system=('You are a careful oncology decision-support assistant, guideline-first (NCCN / ESMO). ' if is_onc(pdata) else 'You are a careful internal-medicine decision-support assistant. ') + 'Suggestions are reviewed by the physician before use. Use only the given data; say when data is missing.')
     for k in ('red_flags', 'questions', 'exam', 'ddx', 'tests', 'meds', 'plan'):
         if not isinstance(out.get(k), list):
             out[k] = []
@@ -593,7 +644,8 @@ def _clean_msgs(messages):
 
 
 def _chat_system(pdata, visit, family, plan, extra):
-    return ('You are discussing one patient with the treating internist in Mosul, Iraq, during today\'s visit. '
+    return ('You are discussing one patient with the treating ' + role(pdata) + ' in Mosul, Iraq, during today\'s visit. '
+            + ((ONC_RULES + '\n' + onc_context(pdata) + '\n') if is_onc(pdata) else '') +
             'Answer in English, concise and clinical (short paragraphs or bullet points), specific to this patient: doses adjusted to renal '
             'function, allergies and interactions respected, drugs available in Iraq by generic name. Use only the data given and say '
             'when something needed is missing. The physician decides; you advise.\n\n'

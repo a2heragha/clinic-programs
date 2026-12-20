@@ -598,3 +598,20 @@ html.dark .lsug{background:#0e1a2a}
 /* a clinic of two doctors: whose visit it is */
 .vdoc{background:#e8f1fb;color:#1f4e7a;border-radius:20px;padding:2px 10px;font-size:12.5px;font-weight:700;white-space:nowrap}
 .fybrand{text-align:center;font-weight:900;font-size:26px;color:#0d5c63;letter-spacing:-.3px;margin-bottom:2px}
+/* oncology module */
+.onc h3{display:flex;align-items:center;gap:8px}
+.onc .odx{font-size:15px;margin:4px 0}
+.ochips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.ochips span{background:#f1f5f9;border-radius:12px;padding:2px 10px;font-size:13px}
+.ochips .st{background:#fde68a}.ochips .bio{background:#e0f2fe}
+.olinks{display:flex;gap:14px;margin-top:6px;font-size:13px}
+.obody{margin:4px 0 8px;font-size:13px}
+.oreg{border:1px solid #e5e7eb;border-radius:8px;padding:8px;margin:6px 0}
+.oreg.done{opacity:.6}.oreg .orow{display:flex;gap:6px;margin-top:6px}
+.oreg .tagx{margin-inline-start:6px;background:#e5e7eb;border-radius:8px;padding:1px 8px;font-size:12px}
+.otab input,.otab select{width:100%}
+.ochk{display:flex;flex-wrap:wrap;gap:6px}.ochk span{border-radius:8px;padding:4px 8px;background:#f1f5f9;font-size:13px}
+.ochk .good{background:#dcfce7}.ochk .bad{background:#fee2e2;font-weight:600}
+.obio,.otox{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}
+.obio label,.otox label{font-size:12px}
+.warn{color:#b91c1c}

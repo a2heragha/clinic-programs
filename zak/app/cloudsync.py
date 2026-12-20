@@ -118,6 +118,10 @@ SB_URL = os.environ.get('FY_SB_URL') or 'https://vttqowlzzfvqjlhskwxo.supabase.c
 SB_KEY = 'sb_publishable_Sr6k_XhMFhS0pBJVt3kIDw_dLUJpuPq'
 
 
+# the administrator's backup script on Google (a2her.agha): every clinic of the shared server sends its daily copy there
+BK_URL = os.environ.get('FY_BK_URL') or ''
+
+
 def is_sb(url):
     return 'supabase.co/' in (url or '')
 
@@ -596,14 +600,25 @@ def upload_backup(db_path, url, token):
         dst.close()
         src.close()
         with open(tmp, 'rb') as f:
-            data = base64.b64encode(f.read()).decode('ascii')
+            raw = f.read()
     finally:
         try:
             os.remove(tmp)
         except OSError:
             pass
     name = 'clinic_%s.db' % datetime.datetime.now().strftime('%Y-%m-%d_%H%M')
-    call(url, token, 'backup', timeout=300, name=name, data=data)
+    if is_sb(url):
+        # the shared server keeps no backups: the daily copy goes (compressed) to Google Drive of the administrator,
+        # through a small script that first asks the server whose sync code this is
+        import gzip
+        if not BK_URL:
+            raise RuntimeError('backup script not set')
+        body = json.dumps({'token': token, 'name': name + '.gz', 'data': base64.b64encode(gzip.compress(raw)).decode('ascii')}).encode('utf-8')
+        r = json.loads(_post(BK_URL, body, 300))
+        if not r.get('ok'):
+            raise RuntimeError(r.get('error') or 'backup failed')
+        return name + '.gz'
+    call(url, token, 'backup', timeout=300, name=name, data=base64.b64encode(raw).decode('ascii'))
     return name
 
 
