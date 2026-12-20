@@ -352,13 +352,24 @@ def local_files(files_dir):
 
 
 def sync_files(files_dir, up=True, down=True, limit=None):
-    names = set(_call('files_list').get('names') or [])
-    CTX['remote'] = names                       # what Google holds — so the 20-second tick can skip the listing
+    r0 = _call('files_list')
+    names = set(r0.get('names') or [])
+    gone = set(r0.get('gone') or [])            # images taken off Google on purpose (read by AI, 2 days old)
+    CTX['remote'] = names | gone                # what Google holds — so the 20-second tick can skip the listing
+    CTX['gone'] = gone
     local = local_files(files_dir)
+    if gone and CTX.get('on_gone'):             # this device keeps its copy in the patients' images folder
+        for name, full in list(local.items()):
+            if name in gone:
+                try:
+                    CTX['on_gone'](os.path.relpath(full, files_dir).replace(os.sep, '/'))
+                    local.pop(name)
+                except Exception as e:
+                    _log('files', 'keeping %s: %s' % (name, e))
     n = 0
     if up:
         for name, full in local.items():
-            if name not in names:
+            if name not in names and name not in gone:
                 with open(full, 'rb') as f:
                     _call('file_put', timeout=300, fname=name, data=base64.b64encode(f.read()).decode('ascii'))
                 names.add(name)
@@ -1012,6 +1023,8 @@ def download_missing(limit=10):
         dst = os.path.normpath(os.path.join(CTX['files'], rel))
         if not dst.startswith(os.path.normpath(CTX['files'])) or os.path.exists(dst):
             continue
+        if _remote_name(rel) in CTX.get('gone', ()):      # off Google: it stays only on the device that had it
+            continue
         miss = CTX.setdefault('miss', {})
         if time.time() - miss.get(rel, 0) < 300:
             continue
@@ -1079,3 +1092,11 @@ def final_multi():
         return False, str(e)
     finally:
         cloudsync.FAST['on'] = False
+
+
+def drop_remote(rels):
+    """take files off Google (their names stay in the 'gone' list there, so no device uploads them again)"""
+    names = [_remote_name(r) for r in rels]
+    _call('file_del', timeout=120, fnames=names)
+    CTX.setdefault('gone', set()).update(names)
+    CTX.setdefault('remote', set()).update(names)

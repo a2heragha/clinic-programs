@@ -142,7 +142,7 @@ function combo(input, source, onPick, opts = {}) {
     box.owner = input;
     box.onmousedown = e => { const it = e.target.closest('.it'); if (it) { e.preventDefault(); pick(+it.dataset.i); } };
   };
-  const update = async () => { items = await source(input.value); sel = opts.autoSelect && items.length ? 0 : -1; render(); };
+  const update = async () => { items = await source(input.value); sel = (typeof opts.autoSelect === 'function' ? opts.autoSelect(items, input.value) : opts.autoSelect) && items.length ? 0 : -1; render(); };
   const hide = () => { if (box.owner === input || !input.isConnected) { if (box.owner === input) box.classList.add('hidden'); } items = []; };
   const pick = i => { const x = items[i]; box.classList.add('hidden'); items = []; onPick(x, input); };
   input.addEventListener('input', update);
@@ -156,12 +156,21 @@ function combo(input, source, onPick, opts = {}) {
     else if (e.key === 'Escape') hide();
   });
 }
+// rank: 0 the same text, 1 starts with it, 2 a word starts with it, 3 only inside a word ("ast" in "fASTing")
+function matchRank(x, q) {
+  const n = norm(x), w = norm(q).split(' ').filter(Boolean);
+  if (!w.length || !w.every(t => n.includes(t))) return -1;
+  const t = w.join(' ');
+  if (n === t) return 0;
+  if (n.startsWith(w[0])) return 1;
+  const ws = n.split(/[^a-z0-9\u0600-\u06ff]+/);
+  return w.every(t => ws.some(z => z.startsWith(t))) ? 2 : 3;
+}
 function matchList(list, q, max = 12) {
   q = norm(q); if (!q) return [];
-  const words = q.split(' ').filter(Boolean);
   const out = [];
-  for (const x of list) { const n = norm(x); if (words.every(w => n.includes(w))) { out.push(x); if (out.length >= max) break; } }
-  return out;
+  list.forEach((x, i) => { const r = matchRank(x, q); if (r >= 0) out.push([r, i, x]); });
+  return out.sort((a, b) => a[0] - b[0] || a[1] - b[1]).slice(0, max).map(a => a[2]);
 }
 
 /* ------------------------------------------------------------ calculators (shared by visit + calculator page) */
@@ -213,8 +222,8 @@ async function boot() {
 }
 async function loadLists() {
   L = await api('GET', '/api/lists'); document.title = L.meta.clinic_name || 'Clinic'; applyTheme();
-  if (L.user && L.user.role === 'doctor' && L.meta.labreq_seeded !== '1') {   // one time: the built-in lab list becomes an editable list
-    await api('POST', '/api/vocab', { kind: 'labreq', items: LAB_REQ }); await api('PUT', '/api/meta', { labreq_seeded: '1' });
+  if (L.user && L.user.role === 'doctor' && L.meta.labreq_seeded !== '2') {   // the built-in lab list becomes an editable list (2: AST, ALT … added)
+    await api('POST', '/api/vocab', { kind: 'labreq', items: LAB_REQ }); await api('PUT', '/api/meta', { labreq_seeded: '2' });
     L = await api('GET', '/api/lists');
   }
 }
@@ -1102,6 +1111,51 @@ function chartDialog(code) {
   $('#chSel').onchange = e => { close(); chartDialog(e.target.value); };
   $$('[data-dl]').forEach(b => b.onclick = async () => { await api('DELETE', '/api/lab/' + b.dataset.dl); P.labs = P.labs.filter(l => l.id !== +b.dataset.dl); renderLabs(); close(); chartDialog(code); });
 }
+/* tests suggested for this patient — from his conditions (chronic list + diagnoses), regular medicines and the tests he usually has */
+const SUG_COND = [
+  [/diabet|\bt[12]?dm\b|\bdm\b/i, 'Diabetes', ['HBA1C', 'FBS', 'CREAT', 'UACR', 'LDL', 'TG']],
+  [/hypertens|\bhtn\b|\bht\b/i, 'Hypertension', ['CREAT', 'K', 'NA', 'UACR', 'LDL']],
+  [/\bckd\b|chronic kidney|renal (impairment|failure)|nephropathy|dialysis/i, 'CKD', ['CREAT', 'UREA', 'K', 'NA', 'HB', 'CA', 'UA', 'UACR']],
+  [/lipid|cholesterol|triglycerid/i, 'Dyslipidaemia', ['TC', 'LDL', 'HDL', 'TG', 'ALT']],
+  [/\bihd\b|isch(a)?emic heart|angina|\bcad\b|\bmi\b|myocardial|\bpci\b|cabg|\bacs\b/i, 'IHD', ['LDL', 'TC', 'HDL', 'TG', 'HBA1C']],
+  [/heart failure|\bhf\b|cardiomyopathy/i, 'Heart failure', ['CREAT', 'K', 'NA', 'HB']],
+  [/atrial fibrillation|\baf\b/i, 'AF', ['TSH', 'CREAT', 'HB']],
+  [/thyroid|hashimoto|graves/i, 'Thyroid', ['TSH', 'FT4']],
+  [/anae?mia|\bida\b/i, 'Anaemia', ['HB', 'FERRITIN', 'B12']],
+  [/gout|hyperuric/i, 'Gout', ['UA', 'CREAT']],
+  [/fatty liver|nafld|masld|hepatitis|cirrhosis/i, 'Liver', ['ALT', 'AST', 'ALP', 'ALB', 'TBIL']],
+];
+const SUG_DRUG = [
+  [/metformin|glucophage/i, 'Metformin', ['B12', 'CREAT']],
+  [/statin|lipitor|crestor/i, 'Statin', ['LDL', 'ALT']],
+  [/pril\b|sartan\b|spironolact|aldactone|eplerenone|entresto/i, 'ACEi/ARB/MRA', ['K', 'CREAT']],
+  [/furosemide|lasix|hydrochlorothiazide|\bhctz\b|indapamide|chlortalidone/i, 'Diuretic', ['NA', 'K', 'CREAT']],
+  [/warfarin|coumadin/i, 'Warfarin', ['INR']],
+  [/thyroxine|euthyrox|eltroxin|carbimazole|neomercazole|propylthiouracil/i, 'Thyroid drug', ['TSH', 'FT4']],
+  [/allopurinol|febuxostat/i, 'Urate-lowering', ['UA', 'CREAT']],
+  [/insulin|gliclazide|glimepiride|sitagliptin|empagliflozin|dapagliflozin|semaglutide|liraglutide/i, 'Diabetes drug', ['HBA1C', 'CREAT']],
+  [/amiodarone/i, 'Amiodarone', ['TSH', 'ALT']],
+  [/methotrexate/i, 'Methotrexate', ['HB', 'WBC', 'PLT', 'ALT', 'CREAT']],
+];
+function suggestedLabs() {
+  const p = P.patient || {}, why = {};
+  const add = (codes, r) => codes.forEach(c => { (why[c] = why[c] || []).includes(r) || why[c].push(r); });
+  const text = [p.chronic, p.past_history].concat((P.visits || []).slice(0, 12).map(v => v.diagnosis)).join('\n');
+  SUG_COND.forEach(([rx, n, cs]) => rx.test(text) && add(cs, n));
+  const meds = [p.long_meds].concat((P.visits || []).slice(0, 3).map(v => (v.meds || []).join('\n') + '\n' + (v.plan || ''))).join('\n');
+  SUG_DRUG.forEach(([rx, n, cs]) => rx.test(meds) && add(cs, n));
+  // the tests he usually has (2 or more times), and the ones last out of range
+  const cnt = {}, last = {};
+  (P.labs || []).forEach(l => { cnt[l.code] = (cnt[l.code] || 0) + 1; if (!last[l.code] || l.date >= last[l.code].date) last[l.code] = l; });
+  Object.keys(cnt).forEach(c => {
+    if (cnt[c] >= 2) add([c], 'done ' + cnt[c] + '×');
+    const t = (L.lab_tests || []).find(x => x.code === c), v = last[c] && parseFloat(last[c].value);
+    if (t && isFinite(v) && ((t.low != null && v < t.low) || (t.high != null && v > t.high))) add([c], 'last abnormal');
+  });
+  const known = new Set((L.lab_tests || []).map(t => t.code));
+  return Object.keys(why).filter(c => known.has(c) && c !== 'EGFR')
+    .sort((a, b) => why[b].length - why[a].length || (cnt[b] || 0) - (cnt[a] || 0)).slice(0, 14).map(c => [c, why[c]]);
+}
 function addLabsDialog(date) {
   /* every result is saved by itself as soon as it is typed (no Save button); a test with a value moves up to "Entered" */
   const tests = (L.lab_tests || []).filter(t => t.code !== 'EGFR');
@@ -1112,6 +1166,7 @@ function addLabsDialog(date) {
   const TM = {};
   const close0 = modal(`<h2>Add lab results<span class="sp"></span><label class="small">Test date <input type="date" id="lDate" value="${date}"></label><button data-close>✕</button></h2>
     <div id="lDone" class="hidden" style="margin-bottom:6px;padding:4px 8px;border-radius:8px;background:var(--accent-2)"><div class="muted small" style="font-weight:700">Entered — saved automatically</div><div id="lDoneList" class="labcols"></div></div>
+    <div id="lSug" class="lsug hidden"><div class="lgh">Suggested for this patient <span class="muted" style="text-transform:none;font-weight:400">— from his conditions, medicines and usual tests</span></div><div id="lSugList" class="labcols"></div></div>
     <div id="lAll" class="labcols">
     ${Object.entries(groups).map(([g, ts]) => `<div class="lgrp" data-g="${esc(g)}"><div class="lgh">${esc(g)}</div>${ts.map(row).join('')}</div>`).join('')}
     </div>
@@ -1124,7 +1179,7 @@ function addLabsDialog(date) {
     const r = inp.closest('[data-row]'); if (!r) return;
     const t = tests.find(x => x.code === r.dataset.row) || {};
     if (inp.value.trim()) $('#lDoneList').appendChild(r);
-    else { const g = $(`[data-g="${CSS.escape(t.grp || 'Other')}"]`, $('#mbox')); if (g) g.appendChild(r); }
+    else { const g = r.dataset.sug ? $('#lSugList') : $(`[data-g="${CSS.escape(t.grp || 'Other')}"]`, $('#mbox')); if (g) g.appendChild(r); }
     $('#lDone').classList.toggle('hidden', !$('#lDoneList').children.length);
   };
   const store = async (code, value) => {
@@ -1137,6 +1192,13 @@ function addLabsDialog(date) {
       changed = true; mark(code, value === '' ? '' : 'ok');
     } catch (e) { mark(code, 'err'); toast(e.message, true); }
   };
+  // the suggested tests move to the top, each with its reason
+  try {
+    const sug = suggestedLabs();
+    sug.forEach(([c, why]) => { const r = $(`#mbox [data-row="${c}"]`); if (!r) return; r.dataset.sug = '1'; r.title = why.join(' · '); $('.ln', r).insertAdjacentHTML('beforeend', ' <small class="sgw">' + esc(why[0]) + '</small>'); $('#lSugList').appendChild(r); });
+    $('#lSug').classList.toggle('hidden', !$('#lSugList').children.length);
+    const f = $('#lSugList input'); if (f) setTimeout(() => f.focus(), 50);
+  } catch (e) { }
   $$('#mbox [data-c]').forEach(i => {
     const c = i.dataset.c; let last = '';
     const commit = () => { delete TM[c]; const v = i.value.trim(); if (v === last) return; last = v; enqueue(() => store(c, v)); };
@@ -1395,7 +1457,7 @@ async function printRx() {
   printDoc(x.date, `<ol>${meds.map(m => `<li dir="auto">${esc(m)}</li>`).join('')}</ol>
     ${x.follow_up ? `<p style="margin-top:5mm;text-align:right" class="ar">موعد المراجعة: ${dmy(x.follow_up)}</p>` : ''}`, { rx: true });
 }
-const LAB_REQ = ['CBC', 'ESR', 'CRP', 'FBS', 'RBS', 'HbA1c', 'Lipid profile', 'Blood urea', 'S. creatinine', 'Electrolytes (Na, K)', 'Liver function tests', 'Uric acid', 'S. calcium',
+const LAB_REQ = ['CBC', 'ESR', 'CRP', 'FBS', 'RBS', 'HbA1c', 'Lipid profile', 'Blood urea', 'S. creatinine', 'Electrolytes (Na, K)', 'Liver function tests', 'AST', 'ALT', 'ALP', 'GGT', 'S. bilirubin', 'S. albumin', 'Uric acid', 'S. calcium',
   'TSH', 'Free T4', 'Ferritin', 'Serum iron / TIBC', 'Vitamin D', 'Vitamin B12', 'Urine albumin/creatinine ratio', 'GUE', 'GSE', 'H. pylori stool antigen', 'Urea breath test',
   'HBsAg', 'HCV Ab', 'PSA', 'PT / INR', 'D-dimer', 'Troponin', 'RF', 'Anti-CCP', 'ANA', 'Fasting insulin', 'ECG', 'Abdominal ultrasound', 'Chest X-ray', 'Spirometry'];
 function labRequestDialog(pre) {
@@ -1412,7 +1474,8 @@ function labRequestDialog(pre) {
     const box = $('#lrList');
     box.innerHTML = list.concat(['']).map((m, i) => `<div class="m"><span class="n">${i + 1}.</span><input value="${esc(m)}" data-lang="en" autocomplete="off"><button class="small danger" data-x="${i}">✕</button></div>`).join('');
     $$('input', box).forEach((inp, i) => {
-      combo(inp, q => matchList(pool, q, 12), pick => { inp.value = pick; grow(i); const nx = $$('#lrList input')[i + 1]; nx && nx.focus(); }, { autoSelect: true });
+      // Enter takes the first suggestion only when it starts like the typed text — «AS» no longer becomes «Fasting insulin»
+      combo(inp, q => matchList(pool, q, 12), pick => { inp.value = pick; grow(i); const nx = $$('#lrList input')[i + 1]; nx && nx.focus(); }, { autoSelect: (it, q) => matchRank(it[0], q) <= 2 });
       inp.addEventListener('input', () => grow(i));
       inp.addEventListener('keydown', e => { if (e.key === 'Enter' && $('#combo').classList.contains('hidden')) { e.preventDefault(); const nx = $$('#lrList input')[i + 1]; nx ? nx.focus() : $('#lrPrint').focus(); } });
     });

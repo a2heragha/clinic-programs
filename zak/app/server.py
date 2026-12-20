@@ -122,6 +122,18 @@ def backup_loop():
         do_backup('auto')
 
 
+def cleanup_loop():
+    time.sleep(300)                     # after the start-up sync
+    while True:
+        try:
+            n = cloud_cleanup()
+            if n:
+                print(' %d image(s) read by AI kept in «صور المرضى» and taken off Google' % n)
+        except Exception as e:
+            errlog.log('files', 'Taking old images off Google: %s' % e)
+        time.sleep(6 * 3600)
+
+
 # ------------------------------------------------------------------ helpers
 def meta(conn):
     return dict(conn.execute('SELECT k, v FROM meta').fetchall())
@@ -280,6 +292,70 @@ def vocab(conn, kind):
 
 # ------------------------------------------------------------------ attached files
 FILES_DIR = os.path.join(os.path.dirname(DB_PATH), 'files')
+# images read by AI are taken off Google after 2 days; the PC keeps them here: «صور المرضى/<name> (<file no.>)/<date> <title>.jpg»
+ARCHIVE_DIR = os.path.join(os.path.dirname(DB_PATH), 'صور المرضى')
+CLOUD_KEEP_DAYS = 2
+
+
+def file_full(conn, r):
+    """where an attached file is on this PC: the files folder, or the patients' images folder once it left Google"""
+    full = os.path.normpath(os.path.join(FILES_DIR, r['path']))
+    if full.startswith(FILES_DIR) and os.path.isfile(full):
+        return full
+    a = conn.execute('SELECT local FROM file_archive WHERE path=?', (r['path'],)).fetchone()
+    if a:
+        loc = os.path.normpath(os.path.join(ARCHIVE_DIR, a[0]))
+        if loc.startswith(ARCHIVE_DIR) and os.path.isfile(loc):
+            return loc
+    return full
+
+
+def keep_local(rel, conn=None):
+    """move one attached file into the patients' images folder (under the patient's name, with the date it was taken)"""
+    own = conn is None
+    c = conn or connect(DB_PATH)
+    try:
+        src = os.path.normpath(os.path.join(FILES_DIR, rel))
+        if not src.startswith(FILES_DIR) or not os.path.isfile(src):
+            return None
+        r = c.execute('SELECT f.id, f.date, f.title, f.name, p.id pid, p.name pname FROM files f LEFT JOIN patients p ON p.id=f.patient_id WHERE f.path=?', (rel,)).fetchone()
+        clean = lambda t: re.sub(r'[\\/:*?"<>|\r\n\t]+', ' ', str(t or '')).strip()[:60]
+        folder = '%s (%s)' % (clean(r['pname']) or 'patient', r['pid']) if r else 'unknown'
+        ext = os.path.splitext(rel)[1] or '.jpg'
+        base = '%s %s' % ((r['date'] if r else '') or '', clean(r['title'] if r else '') or 'result')
+        dst_rel = os.path.join(folder, base.strip() + ext)
+        k = 1
+        while os.path.exists(os.path.join(ARCHIVE_DIR, dst_rel)):
+            k += 1
+            dst_rel = os.path.join(folder, '%s (%d)%s' % (base.strip(), k, ext))
+        os.makedirs(os.path.join(ARCHIVE_DIR, folder), exist_ok=True)
+        shutil.move(src, os.path.join(ARCHIVE_DIR, dst_rel))
+        with WRITE_LOCK:
+            c.execute('INSERT OR REPLACE INTO file_archive(path, local, at) VALUES(?,?,datetime(\'now\',\'localtime\'))', (rel, dst_rel.replace(os.sep, '/')))
+            c.commit()
+        return dst_rel
+    finally:
+        if own:
+            c.close()
+
+
+def cloud_cleanup():
+    """images already read by AI and older than 2 days: kept on this PC, taken off Google (less space there)"""
+    if not handoff.STATE.get('multi') or handoff.STATE.get('readonly') or 'ANDROID_ROOT' in os.environ:
+        return 0
+    c = connect(DB_PATH)
+    try:
+        rows = c.execute("SELECT path FROM files WHERE ocr IS NOT NULL AND ocr != '' AND (mime LIKE 'image/%' OR mime='application/pdf') "
+                         "AND created_at <= datetime('now','localtime',?) AND path NOT IN (SELECT path FROM file_archive)",
+                         ('-%d days' % CLOUD_KEEP_DAYS,)).fetchall()
+        mine = [rel for (rel,) in rows if os.path.isfile(os.path.join(FILES_DIR, rel))][:40]   # only the ones this PC has
+        if not mine:
+            return 0
+        handoff.drop_remote(mine)           # first off Google (an old Google script refuses: nothing is moved then)
+        return sum(1 for rel in mine if keep_local(rel, c))
+    finally:
+        c.close()
+
 MAX_FILE = 25 * 1024 * 1024
 
 
@@ -321,8 +397,8 @@ def auto_read(fid):
                 r = c.execute('SELECT * FROM files WHERE id=?', (fid,)).fetchone()
                 if not r or r['ocr'] or not ((r['mime'] or '').startswith('image/') or r['mime'] == 'application/pdf'):
                     return
-                full = os.path.normpath(os.path.join(FILES_DIR, r['path']))
-                if not full.startswith(FILES_DIR) or not os.path.isfile(full):
+                full = file_full(c, r)
+                if not os.path.isfile(full):
                     return
                 with open(full, 'rb') as fh:
                     data = fh.read()
@@ -1141,8 +1217,8 @@ class Handler(BaseHTTPRequestHandler):
                 r = conn.execute('SELECT * FROM files WHERE id=?', (int(b.get('file_id') or 0),)).fetchone()
                 if not r:
                     raise ApiError('File not found', 404)
-                full = os.path.normpath(os.path.join(FILES_DIR, r['path']))
-                if not full.startswith(FILES_DIR) or not os.path.isfile(full):
+                full = file_full(conn, r)
+                if not os.path.isfile(full):
                     raise ApiError('File is missing on disk', 404)
                 if not (r['mime'] or '').startswith('image/') and r['mime'] != 'application/pdf':
                     raise ApiError('Only images or PDF can be read')
@@ -1271,13 +1347,15 @@ class Handler(BaseHTTPRequestHandler):
             r = conn.execute('SELECT * FROM files WHERE id=?', (arg,)).fetchone()
             if not r:
                 return None
-            full = os.path.normpath(os.path.join(FILES_DIR, r['path']))
-            if full.startswith(FILES_DIR) and not os.path.isfile(full) and handoff.STATE.get('multi'):
+            full = file_full(conn, r)
+            if not os.path.isfile(full) and handoff.STATE.get('multi'):
                 try:                                    # added on another device: fetched now
                     handoff.fetch_file(r['path'])
                 except Exception:
                     pass
-            if not full.startswith(FILES_DIR) or not os.path.isfile(full):
+            if not os.path.isfile(full):
+                if handoff._remote_name(r['path']) in handoff.CTX.get('gone', ()):
+                    raise ApiError('This image was read by AI and taken off Google after 2 days — it is kept only on the PC that had it (folder «صور المرضى»). Its values are in the file.', 404)
                 raise ApiError('File is missing on disk (it is still on the other device — try again in a minute)', 404)
             with open(full, 'rb') as fh:
                 return Raw(fh.read(), r['mime'] or 'application/octet-stream')
@@ -1599,7 +1677,7 @@ class Handler(BaseHTTPRequestHandler):
                 conn.execute('DELETE FROM files WHERE id=?', (arg,))
                 if r:
                     try:
-                        os.remove(os.path.join(FILES_DIR, r['path']))
+                        os.remove(file_full(conn, r))
                     except OSError:
                         pass
                 return {'ok': True}
@@ -1840,6 +1918,8 @@ def main():
             print(' Port %d is used by another program. Change "port" in config.json.' % port)
             sys.exit(1)
     threading.Thread(target=backup_loop, daemon=True).start()
+    threading.Thread(target=cleanup_loop, daemon=True).start()
+    handoff.CTX['on_gone'] = keep_local          # an image another PC took off Google: this PC keeps its copy too
     threading.Thread(target=watchdog, args=(port,), daemon=True, name='watchdog').start()
     cloudsync.GATE = handoff.can_sync
     threading.Thread(target=cloudsync.loop, args=(connect, DB_PATH, WRITE_LOCK), daemon=True).start()

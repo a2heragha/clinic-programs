@@ -341,11 +341,19 @@ function doPost(e) {
       }
       case 'files_list': {
         const names = [], it = sub_('files').getFiles();
-        while (it.hasNext()) names.push(it.next().getName());
-        return json_({ ok: true, names: names });
+        while (it.hasNext()) { const n = it.next().getName(); if (n !== GONE_) names.push(n); }
+        return json_({ ok: true, names: names, gone: gone_() });
+      }
+      case 'file_del': {          // an image already read by AI, older than 2 days: off Google; the PCs keep their copy
+        const d = sub_('files'), g = gone_(), add = [].concat(req.fnames || req.fname || []);
+        add.forEach(n => { const it = d.getFilesByName(n); while (it.hasNext()) drop_(it.next()); if (g.indexOf(n) < 0) g.push(n); });
+        const it = d.getFilesByName(GONE_), body = JSON.stringify(g);
+        if (it.hasNext()) it.next().setContent(body); else d.createFile(GONE_, body, 'application/json');
+        return json_({ ok: true, gone: g.length });
       }
       case 'file_put': {
         const d = sub_('files');
+        if (gone_().indexOf(req.fname) >= 0) return json_({ ok: true, gone: true });   // removed on purpose: not uploaded again
         if (!d.getFilesByName(req.fname).hasNext()) d.createFile(Utilities.newBlob(Utilities.base64Decode(req.data), 'application/octet-stream', req.fname));
         return json_({ ok: true });
       }
@@ -612,6 +620,11 @@ function lease_() {
   return Object.assign({ holder: '', name: '', beat: 0, pending: '', pending_name: '', pending_t: 0, seq: 0, t: 0, file: '', by: '' }, L);
 }
 function saveLease_(L) { PropertiesService.getScriptProperties().setProperty('LEASE', JSON.stringify(L)); }
+const GONE_ = '_gone.json';     // names of the files taken off Google on purpose
+function gone_() {
+  const it = sub_('files').getFilesByName(GONE_);
+  try { return it.hasNext() ? JSON.parse(it.next().getBlob().getDataAsString()) : []; } catch (e) { return []; }
+}
 function sub_(name) {     // sub-folder of the backup folder: 'live' (newest database) and 'files' (attached scans)
   const props = PropertiesService.getScriptProperties(), key = 'FOLDER_' + name.toUpperCase();
   const id = props.getProperty(key);

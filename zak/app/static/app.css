@@ -590,3 +590,8 @@ html.dark .sv textarea,html.dark .rxcol{background:var(--card)}
 /* dark mode: the page is turned dark; pictures and the patient's colours keep their look */
 html.dark{background:#111;filter:invert(.92) hue-rotate(180deg)}
 html.dark img,html.dark video,html.dark .av,html.dark .pav,html.dark iframe,html.dark canvas{filter:invert(1) hue-rotate(180deg)}
+/* add labs: tests suggested for this patient, on top */
+.lsug{background:#f1f7ff;border:1px solid #cfe0f5;border-radius:8px;padding:4px 8px;margin-bottom:8px}
+.lsug .lgh{border-bottom-color:#cfe0f5;color:#2b5797}
+.lrow .sgw{color:#2b5797;font-size:10.5px;font-weight:400}
+html.dark .lsug{background:#0e1a2a}
