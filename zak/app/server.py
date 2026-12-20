@@ -122,6 +122,28 @@ def backup_loop():
         do_backup('auto')
 
 
+def desktop_shortcut():
+    """the «فهو يشفين» package (its own Python beside the program): a shortcut on the desktop, made once"""
+    if os.name != 'nt' or not os.path.isdir(os.path.join(ROOT, 'python')):
+        return
+    mark = os.path.join(ROOT, 'data', '.shortcut')
+    bat = os.path.join(ROOT, 'تشغيل فهو يشفين.bat')
+    if os.path.exists(mark) or not os.path.exists(bat):
+        return
+    import base64, subprocess
+    ico = os.path.join(HERE, 'static', 'icon.ico')
+    q = lambda x: "'" + x.replace("'", "''") + "'"
+    ps = ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Desktop')+'\\فهو يشفين.lnk');"
+          "$s.TargetPath=%s;$s.WorkingDirectory=%s;$s.IconLocation=%s;$s.Save()" % (q(bat), q(ROOT), q(ico)))
+    try:
+        subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand',
+                        base64.b64encode(ps.encode('utf-16-le')).decode()], timeout=30, creationflags=0x08000000)
+        os.makedirs(os.path.dirname(mark), exist_ok=True)
+        open(mark, 'w').write('1')
+    except Exception as e:
+        print(' Desktop shortcut:', e)
+
+
 def profile_loop():
     """the clinic's name, doctors and PINs as the administrator set them (shared server only), every 10 minutes"""
     import activate
@@ -1947,6 +1969,7 @@ def main():
     threading.Thread(target=backup_loop, daemon=True).start()
     threading.Thread(target=cleanup_loop, daemon=True).start()
     threading.Thread(target=profile_loop, daemon=True).start()
+    threading.Thread(target=desktop_shortcut, daemon=True).start()
     handoff.CTX['on_gone'] = keep_local          # an image another PC took off Google: this PC keeps its copy too
     threading.Thread(target=watchdog, args=(port,), daemon=True, name='watchdog').start()
     cloudsync.GATE = handoff.can_sync
