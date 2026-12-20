@@ -388,6 +388,9 @@ begin
     return jsonb_build_object('ok', true, 'ops', r, 'last', cur, 'more', sq > cur, 'top', sq);
   -- ---------------------------------------------------------- attached files (kept here until they are taken off, then only on the PCs)
   when 'files_list' then
+    -- attached files stay here one week, then only on the devices that have them (they are never uploaded again)
+    insert into gone (name) select name from files where t < now() - interval '7 days' on conflict do nothing;
+    delete from files where t < now() - interval '7 days';
     return jsonb_build_object('ok', true, 'names', (select coalesce(jsonb_agg(name), '[]') from files),
                               'gone', (select coalesce(jsonb_agg(name), '[]') from gone));
   when 'file_put' then
@@ -485,6 +488,8 @@ begin
       select * into c from clinics where clinics.code = req->>'code';
       execute format('select string_agg(data, '''' order by i) from %1$I.live_parts where seq = (select (v->>''seq'')::int from %1$I.kv where k = ''lease'')', c.schema_name) into tok;
       return jsonb_build_object('ok', true, 'data', tok);
+    when 'page' then                     -- the admin app (APK) loads this page at every start: no reinstall for updates
+      return jsonb_build_object('ok', true, 'html', (select v #>> '{}' from admin_kv where k = 'admin_page'), 'ver', (select v #>> '{}' from admin_kv where k = 'admin_page_ver'));
     when 'adopt_dental' then             -- Azher's clinic: already here (public schema, function api); it only joins the list
       if exists (select 1 from clinics where schema_name = 'public') then return '{"ok":false,"error":"already"}'; end if;
       insert into clinics (code, name, kind, specialty, schema_name, token_hash)
