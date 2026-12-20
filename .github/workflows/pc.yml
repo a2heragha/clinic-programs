@@ -1,0 +1,44 @@
+name: PC package (فهو يشفين)
+on:
+  push:
+    branches: [main]
+    paths: ['zak/app/**', 'shared/pc/**', '.github/workflows/pc.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Python for Windows (embeddable) + the program
+        run: |
+          set -e
+          PY=3.11.9
+          D=/tmp/pkg/FahuYashfin
+          mkdir -p $D
+          curl -fsSL https://www.python.org/ftp/python/$PY/python-$PY-embed-amd64.zip -o /tmp/py.zip
+          mkdir -p $D/python && cd $D/python && unzip -q /tmp/py.zip && cd -
+          # the program's folder on the path (the embeddable Python ignores the script's own folder)
+          printf 'python311.zip\n.\n..\\\\app\nimport site\n' > $D/python/python311._pth
+          cp -r zak/app $D/app
+          rm -rf $D/app/incoming/*.json $D/app/__pycache__
+          find $D/app -name '*.db' -delete
+          echo '{"port": 8090}' > $D/config.json
+          cp "shared/pc/run.bat" "$D/تشغيل فهو يشفين.bat"
+          sed -i 's/$/\r/' "$D/تشغيل فهو يشفين.bat"
+          python3 -c "import json,os;c=json.load(open('/tmp/commit.json')) if os.path.exists('/tmp/commit.json') else {};print(c)"
+          echo "{\"sha\":\"$GITHUB_SHA\",\"when\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\",\"at\":\"pc-zip\"}" > $D/app/.version
+          cd /tmp/pkg && zip -qr /tmp/FahuYashfin-PC.zip FahuYashfin
+          ls -la /tmp/FahuYashfin-PC.zip
+      - name: Publish on the "dl-pc" branch (the download link stays the same)
+        run: |
+          mkdir /tmp/out && cp /tmp/FahuYashfin-PC.zip /tmp/out/
+          cd /tmp/out
+          git init -q -b dl-pc
+          git config user.name "github-actions"; git config user.email "actions@github.com"
+          git add FahuYashfin-PC.zip
+          git commit -qm "PC package ${{ github.run_number }}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" dl-pc
