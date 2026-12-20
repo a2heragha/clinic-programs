@@ -1920,7 +1920,7 @@ def main():
     relink.check(CFG, DB_PATH)
     import activate
     if activate.needed(CFG, handoff.settings(CFG, DB_PATH) is not None):    # a new clinic: the activation code first
-        activate.run(CONFIG_PATH, int(CFG['port']), open_browser)
+        activate.run(CONFIG_PATH, int(CFG['port']), (lambda u: None) if '--no-browser' in sys.argv else open_browser)
         CFG.update(load_config())
     handoff.TITLE = 'فهو يشفين' + (' — ' + CFG['clinic_name'] if CFG.get('clinic_name') else '')
     handoff.startup(CFG, DB_PATH, FILES_DIR, WRITE_LOCK)     # several PCs: fetch the newest data before opening it
