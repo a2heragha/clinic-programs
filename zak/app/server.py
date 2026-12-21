@@ -168,12 +168,17 @@ def cleanup_loop():
     time.sleep(300)                     # after the start-up sync
     while True:
         try:
+            if 'ANDROID_ROOT' not in os.environ:
+                mirror_files()
+        except Exception as e:
+            errlog.log('files', 'Copying images under the patient names: %s' % e)
+        try:
             n = cloud_cleanup()
             if n:
                 print(' %d image(s) read by AI kept in «صور المرضى» and taken off Google' % n)
         except Exception as e:
             errlog.log('files', 'Taking old images off Google: %s' % e)
-        time.sleep(6 * 3600)
+        time.sleep(600)
 
 
 # ------------------------------------------------------------------ helpers
@@ -360,6 +365,13 @@ def keep_local(rel, conn=None):
         src = os.path.normpath(os.path.join(FILES_DIR, rel))
         if not src.startswith(FILES_DIR) or not os.path.isfile(src):
             return None
+        mi = c.execute('SELECT local FROM file_mirror WHERE path=?', (rel,)).fetchone()
+        if mi and os.path.isfile(os.path.join(ARCHIVE_DIR, mi[0])):      # already under the patient's name: that copy stays
+            os.remove(src)
+            with WRITE_LOCK:
+                c.execute("INSERT OR REPLACE INTO file_archive(path, local, at) VALUES(?,?,datetime('now','localtime'))", (rel, mi[0]))
+                c.commit()
+            return mi[0]
         r = c.execute('SELECT f.id, f.date, f.title, f.name, p.id pid, p.name pname FROM files f LEFT JOIN patients p ON p.id=f.patient_id WHERE f.path=?', (rel,)).fetchone()
         clean = lambda t: re.sub(r'[\\/:*?"<>|\r\n\t]+', ' ', str(t or '')).strip()[:60]
         folder = '%s (%s)' % (clean(r['pname']) or 'patient', r['pid']) if r else 'unknown'
@@ -379,6 +391,42 @@ def keep_local(rel, conn=None):
     finally:
         if own:
             c.close()
+
+
+def mirror_files():
+    """every attached file also in «صور المرضى/<patient name> (<number>)/<date> <title>.<ext>» on this PC
+    (a hard link where the disk allows it, so no extra space; the program keeps its own copy for syncing)"""
+    c = connect(DB_PATH)
+    n = 0
+    try:
+        done = {r[0] for r in c.execute('SELECT path FROM file_mirror')} | {r[0] for r in c.execute('SELECT path FROM file_archive')}
+        rows = c.execute('SELECT f.path, f.date, f.title, f.kind, p.id pid, p.name pname FROM files f JOIN patients p ON p.id=f.patient_id ORDER BY f.id').fetchall()
+        clean = lambda t: re.sub(r'[\\/:*?"<>|\r\n\t]+', ' ', str(t or '')).strip()[:60]
+        for r in rows:
+            src = os.path.normpath(os.path.join(FILES_DIR, r['path'] or ''))
+            if r['path'] in done or not src.startswith(FILES_DIR) or not os.path.isfile(src):
+                continue
+            folder = '%s (%s)' % (clean(r['pname']) or 'patient', r['pid'])
+            ext = os.path.splitext(r['path'])[1] or '.jpg'
+            base = ('%s %s' % (r['date'] or '', clean(r['title']) or clean(r['kind']) or 'result')).strip()
+            rel = os.path.join(folder, base + ext)
+            k = 1
+            while os.path.exists(os.path.join(ARCHIVE_DIR, rel)):
+                k += 1
+                rel = os.path.join(folder, '%s (%d)%s' % (base, k, ext))
+            os.makedirs(os.path.join(ARCHIVE_DIR, folder), exist_ok=True)
+            dst = os.path.join(ARCHIVE_DIR, rel)
+            try:
+                os.link(src, dst)
+            except Exception:
+                shutil.copy2(src, dst)
+            with WRITE_LOCK:
+                c.execute("INSERT OR REPLACE INTO file_mirror(path, local, at) VALUES(?,?,datetime('now','localtime'))", (r['path'], rel.replace(os.sep, '/')))
+                c.commit()
+            n += 1
+    finally:
+        c.close()
+    return n
 
 
 def cloud_cleanup():
@@ -508,7 +556,7 @@ def patient_full(conn, pid, user):
                 'weights': wts, 'today_weight': tw[0] if tw else None}
     visits = [visit_dict(conn, r) for r in conn.execute('SELECT * FROM visits WHERE patient_id=? ORDER BY date DESC, id DESC', (pid,))]
     labs = [dict(r) for r in conn.execute('SELECT * FROM labs WHERE patient_id=? ORDER BY date, id', (pid,))]
-    files = [dict(r) for r in conn.execute('SELECT id,visit_id,date,name,title,mime,size,created_by,COALESCE(seen,1) seen FROM files WHERE patient_id=? ORDER BY date DESC, id DESC', (pid,))]
+    files = [dict(r) for r in conn.execute('SELECT id,visit_id,date,name,title,mime,size,created_by,COALESCE(seen,1) seen,kind,findings,conclusion FROM files WHERE patient_id=? ORDER BY date DESC, id DESC', (pid,))]
     return {'patient': p, 'visits': visits, 'labs': labs, 'files': files, 'appointments': appts, 'family': family(conn, pid)}
 
 
@@ -1278,6 +1326,17 @@ class Handler(BaseHTTPRequestHandler):
                 out = features.ai_read_labs(m.get('ai_key'), m.get('ai_model_ocr') or m.get('ai_model'), data, r['mime'], tests, m.get('ai_prompt_ocr'))
                 out['file_date'] = r['date']
                 return out
+            if p0 == 'ai_report':          # an imaging / pathology report read into its fields
+                r = conn.execute('SELECT * FROM files WHERE id=?', (int(b.get('file_id') or 0),)).fetchone()
+                if not r:
+                    raise ApiError('File not found', 404)
+                full = file_full(conn, r)
+                if not os.path.isfile(full):
+                    raise ApiError('File is missing on disk', 404)
+                if not (r['mime'] or '').startswith('image/') and r['mime'] != 'application/pdf':
+                    raise ApiError('Only images or PDF can be read')
+                with open(full, 'rb') as fh:
+                    return features.ai_read_report(m.get('ai_key'), m.get('ai_model_ocr') or m.get('ai_model'), fh.read(), r['mime'], m.get('ai_prompt_ocr'))
             if p0 == 'ai_test':
                 return {'text': features.ai_call(m.get('ai_key'), m.get('ai_model'), 'Reply with the single word OK.', 10)}
             if p0 == 'ai_plan':
@@ -1742,7 +1801,11 @@ class Handler(BaseHTTPRequestHandler):
                 if set(b) == {'seen'}:                 # the doctor opened a result brought by the secretary
                     conn.execute('UPDATE files SET seen=1 WHERE id=? AND COALESCE(seen,1)=0', (arg,))
                     return {'ok': True}
-                conn.execute('UPDATE files SET title=?, date=COALESCE(?,date) WHERE id=?', (s(b.get('title')), iso(b.get('date')), arg))
+                if 'title' in b or 'date' in b:
+                    conn.execute('UPDATE files SET title=COALESCE(?,title), date=COALESCE(?,date) WHERE id=?', (s(b.get('title')) if 'title' in b else None, iso(b.get('date')), arg))
+                for k in ('kind', 'findings', 'conclusion'):      # the written report of the study
+                    if k in b:
+                        conn.execute('UPDATE files SET %s=? WHERE id=?' % k, (s(b[k]), arg))
                 return {'ok': True}
             if method == 'DELETE':
                 r = conn.execute('SELECT path FROM files WHERE id=?', (arg,)).fetchone()

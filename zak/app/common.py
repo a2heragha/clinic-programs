@@ -186,6 +186,10 @@ def init_schema(conn):
     add('patients', 'onc', 'TEXT')                         # oncology: diagnosis, staging, regimens, radiotherapy (JSON)
     add('patients', 'doctor', 'TEXT')                      # shared clinics: whose patient this is (set by the doctor who first sees him)
     add('patients', 'referred_by', 'TEXT')                 # who sent the patient
+    add('files', 'kind', 'TEXT')                           # the study: PET-CT, CT, MRI, US, bone scan, X-ray, pathology, lab, other
+    add('files', 'findings', 'TEXT')                       # the report text of an imaging / pathology result
+    add('files', 'conclusion', 'TEXT')                     # its conclusion / impression
+    conn.execute('CREATE TABLE IF NOT EXISTS file_mirror (path TEXT PRIMARY KEY, local TEXT, at TEXT)')   # this PC's copy under the patient's name
     add('visits', 'referral', 'TEXT')                      # oncology: what the referral letter says (step 1 of the visit)
     move_referrals(conn)
     add('files', 'seen', 'INTEGER DEFAULT 1')                # 0 = brought by the secretary, not opened by the doctor yet

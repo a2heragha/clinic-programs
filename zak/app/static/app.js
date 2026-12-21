@@ -884,8 +884,29 @@ function fileDialog(f) {
   const url = '/api/file/' + f.id;
   const close = modal(`<h2><input id="fT" value="${esc(f.title || '')}" placeholder="What is it? (CBC, echo report …)" data-lang="en" dir="auto" style="flex:1"><input type="date" id="fD" value="${f.date}">
       <a href="${url}" target="_blank"><button>Open full size</button></a><button id="fAi" title="Read the lab values from this sheet (needs the AI key in Settings)">${ic('spark')} Read lab values</button><button class="danger" id="fDel">Delete</button><button data-close>✕</button></h2>
-    ${f.mime === 'application/pdf' ? `<iframe src="${url}" style="width:100%;height:72vh;border:1px solid var(--line);border-radius:6px"></iframe>` : `<img src="${url}" style="max-width:100%;max-height:74vh;display:block;margin:auto">`}
+    <div class="fview"><div class="fimg">${f.mime === 'application/pdf' ? `<iframe src="${url}" style="width:100%;height:70vh;border:1px solid var(--line);border-radius:6px"></iframe>` : `<img src="${url}" style="max-width:100%;max-height:72vh;display:block;margin:auto">`}</div>
+    <div class="frep"><div class="row" style="align-items:center"><label>Study<select id="fK">${['', 'PET-CT', 'CT', 'MRI', 'US', 'Bone scan', 'X-ray', 'Mammogram', 'Echo', 'Endoscopy', 'Pathology', 'Lab', 'Referral', 'Other'].map(k => `<option${(f.kind || '') === k ? ' selected' : ''}>${k}</option>`).join('')}</select></label>
+      <span class="sp"></span><button class="small" id="fRep" title="Copy the report text from the picture (needs the AI key in Settings)">${ic('spark')} Read the report</button></div>
+      <label>Findings / report<textarea id="fF" rows="12" dir="auto" placeholder="The body of the report — sizes, SUVmax, sites, grade, margins, receptors …">${esc(f.findings || '')}</textarea></label>
+      <label>Conclusion / impression<textarea id="fC" rows="4" dir="auto" style="font-weight:600" placeholder="Conclusion, impression or final diagnosis">${esc(f.conclusion || '')}</textarea></label>
+      <div class="muted small" id="fRS"></div></div></div>
     <div class="muted small" style="margin-top:6px">${esc(f.name || '')} · ${Math.round((f.size || 0) / 1024)} KB · added by ${esc(f.created_by || '')}</div>`);
+  $('#mbox').classList.add('wide-labs');
+  let fT0 = null; const saveRep = () => { clearTimeout(fT0); fT0 = setTimeout(async () => {
+    await api('PUT', '/api/file/' + f.id, { kind: $('#fK').value, findings: $('#fF').value, conclusion: $('#fC').value });
+    Object.assign(f, { kind: $('#fK').value, findings: $('#fF').value, conclusion: $('#fC').value }); $('#fRS').textContent = '✓ saved'; }, 600); };
+  ['#fF', '#fC'].forEach(id => $(id).addEventListener('input', () => { $('#fRS').textContent = '…'; saveRep(); })); $('#fK').addEventListener('change', saveRep);
+  $('#fRep').onclick = async () => {
+    if (needKey()) return; $('#fRS').textContent = 'Reading the report …';
+    try { const r = await api('POST', '/api/ai_report', { file_id: f.id });
+      if (r.kind && !$('#fK').value) $('#fK').value = [...$('#fK').options].some(o => o.value === r.kind) ? r.kind : 'Other';
+      if (!$('#fF').value.trim()) $('#fF').value = r.findings || ''; else $('#fF').value += '\n\n' + (r.findings || '');
+      if (!$('#fC').value.trim()) $('#fC').value = r.conclusion || '';
+      if (r.title && (!$('#fT').value || $('#fT').value === (f.name || '').replace(/\.[^.]+$/, '').slice(0, 40))) { $('#fT').value = r.title; save(); }
+      if (r.date && /^\d{4}-\d\d-\d\d$/.test(r.date) && r.date !== $('#fD').value) { $('#fD').value = r.date; save(); }
+      saveRep(); $('#fRS').textContent = '✓ read — check it against the picture';
+    } catch (e) { $('#fRS').textContent = e.message; }
+  };
   const save = () => api('PUT', '/api/file/' + f.id, { title: $('#fT').value, date: $('#fD').value }).then(reloadPatient);
   $('#fT').addEventListener('change', save); $('#fD').addEventListener('change', save);
   $('#fDel').onclick = async () => { if (!confirm('Delete this file?')) return; await api('DELETE', '/api/file/' + f.id); close(); reloadPatient(); };

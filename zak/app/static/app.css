@@ -629,3 +629,9 @@ html.dark .lsug{background:#0e1a2a}
 .osb .vitals{margin:0}
 .ostep .sf{margin:0}
 ul.gl{margin:4px 0 8px;padding-inline-start:20px}ul.gl li{margin:3px 0}
+.fview{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(320px,1fr);gap:12px;align-items:start}
+.frep{display:flex;flex-direction:column;gap:8px}.frep textarea{width:100%;box-sizing:border-box}
+@media (max-width:900px){.fview{grid-template-columns:1fr}}
+.ostudy{border:1px solid #e2e8f0;border-radius:10px;padding:8px 10px;cursor:pointer;background:#fbfdff}
+.ostudy:hover{border-color:#93c5fd}.ostudy .oc{font-weight:600;white-space:pre-wrap;margin-top:3px}
+.ostudy .kd{display:inline-block;background:#1e3a8a;color:#fff;border-radius:6px;padding:0 7px;font-size:12px;margin-inline-end:6px}

@@ -392,6 +392,24 @@ def ai_read_labs(key, model, data, mime, tests, extra=''):
     return out
 
 
+def ai_read_report(key, model, data, mime, extra=''):
+    """an imaging or pathology report (PET-CT, CT, MRI, US, bone scan, biopsy …): its kind, date, findings and conclusion, as written"""
+    block = ({'type': 'document', 'source': {'type': 'base64', 'media_type': 'application/pdf', 'data': base64.b64encode(data).decode()}}
+             if mime == 'application/pdf' else
+             {'type': 'image', 'source': {'type': 'base64', 'media_type': mime if mime in ('image/jpeg', 'image/png', 'image/gif', 'image/webp') else 'image/jpeg',
+                                           'data': base64.b64encode(data).decode()}})
+    prompt = ('This is a medical report from Iraq (imaging such as PET-CT, CT, MRI, ultrasound, bone scan, X-ray, or a pathology / biopsy report). '
+              'Copy it faithfully in its own language (usually English), do not summarise away numbers: sizes, SUVmax, sites, grades, margins, '
+              'receptor results. Put the body of the report in findings and the conclusion / impression / final diagnosis in conclusion. '
+              'kind is one of: PET-CT, CT, MRI, US, Bone scan, X-ray, Mammogram, Echo, Endoscopy, Pathology, Other. '
+              'Answer with the answer tool.') + doctor_says(extra)
+    schema = {'type': 'object', 'properties': {
+        'kind': {'type': 'string'}, 'date': {'type': ['string', 'null'], 'description': 'YYYY-MM-DD or null'},
+        'title': {'type': 'string', 'description': 'short name, e.g. "PET-CT whole body" or "Breast core biopsy"'},
+        'findings': {'type': 'string'}, 'conclusion': {'type': 'string'}}, 'required': ['kind', 'findings', 'conclusion']}
+    return ai_tool(key, model, [block, {'type': 'text', 'text': prompt}], schema, 4000)
+
+
 # ------------------------------------------------------------------ oncology clinics: the same assistant, guideline-first
 def is_onc(pdata):
     return (pdata or {}).get('_specialty') == 'oncology'

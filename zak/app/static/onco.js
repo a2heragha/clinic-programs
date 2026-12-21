@@ -391,7 +391,11 @@
         <textarea id="oRefTx" rows="3" dir="auto" placeholder="What the referral letter says — diagnosis, pathology, treatment so far, the question asked">${esc(x.referral || '')}</textarea>
         <div class="ofiles">${refs.map(f => `<button class="small" data-of="${f.id}">📄 ${esc(f.title)} <span class="muted">${dmy(f.date)}</span></button>`).join('')}</div>`,
         `<label class="small filebtn">📎 Attach the letter<input type="file" id="oRefF" accept="image/*,application/pdf" multiple hidden></label>`) +
-      step(2, '🔬', 'Investigations', `<div id="oInvLabs"></div><div class="ofiles">${docs.map(f => `<button class="small" data-of="${f.id}">${/pdf/.test(f.mime || '') ? '📄' : '🖼️'} ${esc(f.title || f.name || 'file')} <span class="muted">${dmy(f.date)}</span></button>`).join('') || '<span class="muted small">No pathology or imaging files yet.</span>'}</div><div id="oInvImg"></div>`,
+      step(2, '🔬', 'Investigations', `<div id="oInvLabs"></div>
+        <div class="ofiles" style="flex-direction:column">${docs.slice().sort((a, b) => (b.date || '').localeCompare(a.date || '')).map(f => `<div class="ostudy" data-of="${f.id}">
+          <div>${f.kind ? `<span class="kd">${esc(f.kind)}</span>` : (/pdf/.test(f.mime || '') ? '📄 ' : '🖼️ ')}<b>${esc(f.title || f.name || 'file')}</b> <span class="muted small">${dmy(f.date)}</span>
+          ${f.conclusion || f.findings ? '' : '<span class="muted small"> · no report typed — open to add it</span>'}</div>
+          ${f.conclusion ? `<div class="oc">${esc(f.conclusion)}</div>` : f.findings ? `<div class="small">${esc(f.findings.slice(0, 220))}${f.findings.length > 220 ? '…' : ''}</div>` : ''}</div>`).join('') || '<span class="muted small">No pathology or imaging yet — 📎 add the picture, then type or read its report.</span>'}</div><div id="oInvImg"></div>`,
         `<label class="small filebtn">📎 Add pathology / imaging<input type="file" id="oInvF" accept="image/*,application/pdf" multiple hidden></label>`) +
       step(3, '📝', 'History & examination', `<div id="oHist"></div>`) +
       step(4, '🎯', 'Treatment plan', `<div id="oPlan"></div><div class="orow"><button class="small primary" id="oVGuide">📘 Guidelines for this patient</button><button class="small" id="oVTab">🎗️ Staging · regimens · follow-up</button></div>`);
