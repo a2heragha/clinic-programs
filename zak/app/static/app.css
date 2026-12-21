@@ -643,3 +643,9 @@ ul.gl{margin:4px 0 8px;padding-inline-start:20px}ul.gl li{margin:3px 0}
 .vcols .vinfoR #labsCard{max-height:none;overflow:visible}
 .vcols .rxcol{position:static}
 @media (max-width:1100px){.vbody.vcols{grid-template-columns:1fr}}
+/* no sideways scrolling on the PC: the page always fits the window (also with large text) */
+html{overflow-x:hidden}
+body{overflow-x:hidden}
+.top{flex-wrap:wrap;row-gap:6px}
+.top nav{min-width:0}
+#view,.ptwrap,.vcard,.card{max-width:100%;box-sizing:border-box}
