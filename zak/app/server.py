@@ -486,6 +486,9 @@ def move_watch():
                     print(' This clinic moved to the shared server — this device follows it ...')
                     with WRITE_LOCK:
                         move_local(c, r)
+                    # this device may have worked while the clinic moved (no internet then): what it has that the
+                    # server's copy lacks is added on top of it after the download (recover.py, other device wins on conflicts)
+                    open(os.path.join(os.path.dirname(DB_PATH), '.moved_follow'), 'w').close()
                     restart_after_move()
                     return
             finally:
@@ -2117,9 +2120,15 @@ def main():
             c0.execute("DELETE FROM meta WHERE k='ops_cursor'")
             c0.commit()
             c0.close()
-            for f in (moved, os.path.join(os.path.dirname(DB_PATH), 'handoff.json')):
-                if os.path.exists(f):
-                    os.remove(f)
+            follow = os.path.join(os.path.dirname(DB_PATH), '.moved_follow')
+            hj = os.path.join(os.path.dirname(DB_PATH), 'handoff.json')
+            if os.path.exists(follow):      # a follower: its own changes are added on top of the server's copy
+                with open(hj, 'w') as f:
+                    json.dump({'seq': 0, 'sig': [0, 0]}, f)
+                os.remove(follow)
+            elif os.path.exists(hj):        # the first device: its copy is the one uploaded
+                os.remove(hj)
+            os.remove(moved)
         except Exception as e:
             print(' After the move: %s' % e)
     handoff.startup(CFG, DB_PATH, FILES_DIR, WRITE_LOCK)     # several PCs: fetch the newest data before opening it
