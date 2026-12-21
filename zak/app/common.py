@@ -183,7 +183,8 @@ def init_schema(conn):
     add('visits', 'ai_plan', 'TEXT')
     add('visits', 'doctor', 'TEXT')                        # the doctor who wrote the visit (a clinic of two doctors shows it)                       # the last "AI suggestions for today" of this visit (JSON)
     add('visits', 'onc', 'TEXT')                           # oncology: the cycle given in this visit (JSON)
-    add('patients', 'onc', 'TEXT')                         # oncology: diagnosis, staging, regimens, radiotherapy (JSON)
+    add('patients', 'onc', 'TEXT')
+    add('patients', 'doctor', 'TEXT')                      # shared clinics: whose patient this is (set by the doctor who first sees him)                         # oncology: diagnosis, staging, regimens, radiotherapy (JSON)
     add('files', 'seen', 'INTEGER DEFAULT 1')                # 0 = brought by the secretary, not opened by the doctor yet
     add('rx_templates', 'complaint', 'TEXT')
     add('rx_templates', 'exam', 'TEXT')

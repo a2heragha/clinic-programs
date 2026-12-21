@@ -628,6 +628,7 @@ async function viewPatient(v, pid, params) {
       ${smk ? `<span class="flag smoke">${smk}</span>` : ''}
       ${lines(p.long_meds).length ? `<span class="flag meds" title="${esc(p.long_meds)}">💊 Regular meds: ${lines(p.long_meds).length}</span>` : ''}
       ${p.personal_note ? `<span class="flag smoke ar" title="Personal note">🔒 ${esc(p.personal_note)}</span>` : ''}
+      ${L.meta.multi_doctor === '1' ? `<span class="flag pdoc" id="pDoc" title="Whose patient — click to change">👤 ${p.doctor ? esc(p.doctor) : 'No doctor yet'}</span>` : ''}
       <span id="newRes"></span>
     </div>
     <div class="pbtns"><button id="editP" title="Edit file">✏️ Edit</button><button id="expP" title="The whole file as a PDF for a referral">📤 Export</button><button id="mergeP" title="Merge a duplicate file into this one">🔗 Merge</button></div>
@@ -656,6 +657,14 @@ async function viewPatient(v, pid, params) {
   PT_PID = pid;
   ptShow(PT_TAB); ptCounts(); ptFit();
   $('#editP').onclick = () => location.hash = '#/edit/' + pid;
+  if ($('#pDoc')) $('#pDoc').onclick = () => {       // whose patient (shared clinics): set when a doctor first registers or sees him
+    if (!ME || ME.role !== 'doctor') return;
+    const docs = (L.users || []).filter(u => u.role === 'doctor' && u.active).map(u => u.name);
+    const close = modal(`<h2>Whose patient?<span class="sp"></span><button data-close>✕</button></h2>
+      <div class="small muted">New patients belong to the doctor who registers or first sees them. Visits by the other doctor are marked on the visit.</div>
+      <div class="row" style="flex-direction:column;align-items:stretch;gap:6px;margin-top:10px">${docs.map(d => `<button data-d="${esc(d)}"${d === P.patient.doctor ? ' class="primary"' : ''}>${esc(d)}</button>`).join('')}</div>`);
+    $$('[data-d]').forEach(b => b.onclick = async () => { await api('PUT', '/api/patient/' + pid, { doctor: b.dataset.d }); close(); route(); });
+  };
   $('#mergeP').onclick = () => mergeDialog(p);
   $('#expP').onclick = () => exportFile();
   $('#newV').onclick = async () => {
@@ -761,7 +770,9 @@ function openVisit(vid) {
     <div class="vstick"><div class="vhead">
       <span class="vdate">📅 ${dmy(x.date)}${today ? ' <b class="vtoday">Today</b>' : ` <small>${ago(x.date)}</small>`}</span>
       ${x.legacy ? '<span class="vold">📜 imported from the old program</span>' : ''}
-      ${x.doctor && L.meta.multi_doctor === '1' ? `<span class="vdoc">🩺 ${esc(x.doctor)}</span>` : ''}
+      ${x.doctor && L.meta.multi_doctor === '1' ? (P.patient.doctor && x.doctor !== P.patient.doctor
+        ? `<span class="vdoc other" title="This visit was written by ${esc(x.doctor)} — the patient is ${esc(P.patient.doctor)}'s">🩺 ${esc(x.doctor)} · for ${esc(P.patient.doctor)}</span>`
+        : `<span class="vdoc">🩺 ${esc(x.doctor)}</span>`) : ''}
       <label class="vmini">✏️ <input type="date" data-k="date" value="${x.date}" title="Change the visit date"></label>
       <span class="sp"></span>
       <div class="vtop">
@@ -1868,7 +1879,20 @@ async function showSetTab(tab) {
       <table class="t"><tbody>${L.users.map(u => `<tr><td>${esc(u.name)}</td><td class="muted">${u.role}</td><td>${u.active ? '' : '<span class="muted">disabled</span>'}</td>
         <td style="text-align:right"><button class="small" data-pin="${u.id}">Set PIN</button> <button class="small" data-act="${u.id}" data-on="${u.active ? 0 : 1}">${u.active ? 'Disable' : 'Enable'}</button></td></tr>`).join('')}</tbody></table>
       <div class="row" style="margin-top:8px"><label class="grow">New user<input id="nuName"></label><label>Role<select id="nuRole"><option value="secretary">Secretary</option><option value="doctor">Doctor</option></select></label><label>PIN<input id="nuPin" type="password" inputmode="numeric" data-lang="en" style="width:90px"></label><button id="nuAdd">Add</button></div>
-      <h3 style="margin-top:14px">My PIN</h3>${pinBox()}`, ' style="max-width:820px"');
+      <h3 style="margin-top:14px">My PIN</h3>${pinBox()}
+      <h3 style="margin-top:18px">📥 Import patients from Excel</h3>
+      <div class="small muted" style="margin-bottom:6px">An .xlsx list — columns found by their headings (الاسم، الجنس، العمر، الهاتف، المحافظة، القضاء، الحي، التشخيص، العلاج، الطبيب المرسل). Every sheet is read; a patient already in the file (same name) is skipped.</div>
+      <div class="row"><label class="grow">File<input type="file" id="ixF" accept=".xlsx"></label>
+        <label>Patients of<select id="ixD"><option value="">— no doctor —</option>${L.users.filter(u => u.role === 'doctor' && u.active).map(u => `<option${u.name === ME.name ? ' selected' : ''}>${esc(u.name)}</option>`).join('')}</select></label>
+        <button id="ixGo">Import</button></div><div id="ixR" class="small"></div>`, ' style="max-width:820px"');
+    $('#ixGo').onclick = async () => {
+      const f = $('#ixF').files[0]; if (!f) return toast('Choose the Excel file', true);
+      const buf = new Uint8Array(await f.arrayBuffer()); let bin = ''; for (let i = 0; i < buf.length; i += 32768) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 32768));
+      $('#ixR').textContent = '…';
+      try { const r = await api('POST', '/api/import_patients', { data: btoa(bin), doctor: $('#ixD').value });
+        $('#ixR').innerHTML = `✓ <b>${r.added}</b> patients added${r.skipped ? ` · ${r.skipped} already in the file — skipped` : ''} — ${esc(r.sheets.join(' · '))}`; }
+      catch (e) { $('#ixR').textContent = e.message; }
+    };
     $$('[data-pin]').forEach(b => b.onclick = async () => { const p = prompt('New PIN (at least 4 digits, different from the other users):'); if (!p) return; try { await api('PUT', '/api/user/' + b.dataset.pin, { pin: p }); toast('PIN changed'); } catch (e) { toast(e.message, true); } });
     $$('[data-act]').forEach(b => b.onclick = async () => { try { await api('PUT', '/api/user/' + b.dataset.act, { active: !!+b.dataset.on }); await loadLists(); showSetTab('users'); } catch (e) { toast(e.message, true); } });
     $('#nuAdd').onclick = async () => { try { await api('POST', '/api/user', { name: $('#nuName').value, role: $('#nuRole').value, pin: $('#nuPin').value }); await loadLists(); showSetTab('users'); } catch (e) { toast(e.message, true); } };

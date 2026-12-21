@@ -200,7 +200,7 @@ def iso(v):
 
 
 # ------------------------------------------------------------------ patients
-PAT_BASIC = ['name', 'gender', 'birth_year', 'dob', 'phone', 'address', 'occupation', 'marital']
+PAT_BASIC = ['name', 'gender', 'birth_year', 'dob', 'phone', 'address', 'occupation', 'marital', 'doctor']
 PAT_CLINICAL = ['smoking', 'alcohol', 'chronic', 'allergies', 'long_meds', 'past_history', 'personal_note', 'height', 'onc']
 
 
@@ -300,8 +300,8 @@ def save_patient(conn, pid, b, user):
     if pid is None:
         if not f.get('name'):
             raise ApiError('Patient name is required')
-        pid = conn.execute('INSERT INTO patients(name,name_norm,created_by) VALUES(?,?,?)',
-                           (f['name'], norm_name(f['name']), user['name'])).lastrowid
+        pid = conn.execute('INSERT INTO patients(name,name_norm,created_by,doctor) VALUES(?,?,?,?)',     # a doctor's new patient is his
+                           (f['name'], norm_name(f['name']), user['name'], user['name'] if user.get('role') == 'doctor' else None)).lastrowid
     elif 'name' in f and not f['name']:
         raise ApiError('Patient name is required')
     if 'name' in f:
@@ -711,6 +711,8 @@ def save_visit(conn, vid, b):
                 price = num(m.get('review_price')) if str(m.get('review_price') or '').strip() else 0
         vid = conn.execute('INSERT INTO visits(patient_id,date,price,height,fee_type,doctor) VALUES(?,?,?,?,?,?)',
                            (pid, f.get('date') or today(), price, last_h[0] if last_h else None, fee, b.get('_doctor') or None)).lastrowid
+        if b.get('_doctor'):     # a patient the secretary registered becomes the patient of the first doctor who sees him
+            conn.execute("UPDATE patients SET doctor=? WHERE id=? AND COALESCE(doctor,'')=''", (b['_doctor'], pid))
         f.pop('date', None) if not f.get('date') else None
     if f:
         conn.execute("UPDATE visits SET %s, updated_at=datetime('now','localtime') WHERE id=?" % ', '.join('%s=?' % k for k in f),
@@ -1691,6 +1693,13 @@ class Handler(BaseHTTPRequestHandler):
                 if k in b:
                     conn.execute('INSERT OR REPLACE INTO meta VALUES(?,?)', (k, str(b[k] if b[k] is not None else '')))
             return {'ok': True}
+        if p0 == 'import_patients' and method == 'POST':     # a patient list in Excel (.xlsx), given to one doctor
+            import base64, xlsx_import
+            try:
+                data = base64.b64decode(b.get('data') or '')
+                return xlsx_import.import_into(conn, data, (b.get('doctor') or '').strip(), user['name'])
+            except Exception as e:
+                raise ApiError('Could not read this Excel file: %s' % e)
         if p0 == 'user':
             if method == 'POST':
                 if len(str(b.get('pin') or '')) < 4:

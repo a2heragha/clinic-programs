@@ -615,3 +615,5 @@ html.dark .lsug{background:#0e1a2a}
 .obio,.otox{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}
 .obio label,.otox label{font-size:12px}
 .warn{color:#b91c1c}
+.vdoc.other{background:#fff4e5;color:#9a4b00;border:1px dashed #f59e0b}
+.flag.pdoc{background:#eef2ff;color:#3730a3;cursor:pointer}

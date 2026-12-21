@@ -72,7 +72,7 @@
     <div class="card onc"><h3>🎗️ Diagnosis &amp; staging<span class="sp"></span><button class="small" id="oDx">✏️ Edit</button></h3>
       ${dx.site ? `<div class="odx"><b>${esc(dx.site)}</b>${dx.histology ? ' — ' + esc(dx.histology) : ''}${dx.date ? ` <span class="muted">· diagnosed ${dmy(dx.date)}</span>` : ''}</div>
         <div class="ochips">${dx.t || dx.n || dx.m ? `<span>T${esc(dx.t || 'x')} N${esc(dx.n || 'x')} M${esc(dx.m || 'x')}</span>` : ''}${dx.stage ? `<span class="st">Stage ${esc(dx.stage)}</span>` : ''}
-        ${dx.ecog !== undefined && dx.ecog !== '' ? `<span>ECOG ${esc(dx.ecog)}</span>` : ''}${dx.intent ? `<span>${esc(dx.intent)}</span>` : ''}
+        ${dx.ecog !== undefined && dx.ecog !== '' ? `<span>ECOG ${esc(dx.ecog)}</span>` : ''}${dx.intent ? `<span>${esc(dx.intent)}</span>` : ''}${dx.plan ? `<span>Treatment: ${esc(dx.plan)}</span>` : ''}${dx.note ? `<span class="st">${esc(dx.note)}</span>` : ''}
         ${Object.entries(dx.bio || {}).filter(e => e[1]).map(([k, v]) => `<span class="bio">${esc(k)}: ${esc(v)}</span>`).join('')}</div>`
         : '<div class="muted">No oncology diagnosis yet — press Edit.</div>'}
       <div class="olinks"><a href="https://www.nccn.org/guidelines/category_1" target="_blank">NCCN guidelines ↗</a><a href="https://www.esmo.org/guidelines" target="_blank">ESMO guidelines ↗</a></div></div>
@@ -131,7 +131,7 @@
       <div class="foot"><span class="sp"></span><button data-close>Cancel</button><button class="primary" id="dSave">Save</button></div>`);
     $('#dSave').onclick = async () => {
       const bio = {}; $$('[data-bio]').forEach(i => { if (i.value.trim()) bio[i.dataset.bio] = i.value.trim(); });
-      const o2 = onc(); o2.dx = { site: $('#dSite').value.trim(), histology: $('#dHist').value.trim(), date: $('#dDate').value, t: $('#dT').value.trim(), n: $('#dN').value.trim(),
+      const o2 = onc(); o2.dx = { ...(o2.dx || {}), site: $('#dSite').value.trim(), histology: $('#dHist').value.trim(), date: $('#dDate').value, t: $('#dT').value.trim(), n: $('#dN').value.trim(),
         m: $('#dM').value.trim(), stage: $('#dSt').value.trim(), ecog: $('#dEcog').value, intent: $('#dInt').value, abo: $('#dAbo').value, bio };
       await saveOnc(o2); close(); ONC.render(); toast('Saved');
     };
