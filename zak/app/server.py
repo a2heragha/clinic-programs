@@ -1251,7 +1251,7 @@ class Handler(BaseHTTPRequestHandler):
                 if p0 == 'errors' and method == 'GET':
                     return self._send(200, {'pc': errlog.PC, 'ver': errlog.VER, 'rows': errlog.recent(int(qs.get('n') or 300)),
                                             'state': {k: (v or {}).get('error') for k, v in (('sync', cloudsync.STATE), ('handoff', handoff.STATE), ('update', updater.STATE), ('backup', BACKUP_STATE))}})
-                if handoff.STATE['readonly'] and method != 'GET' and p0 not in ('login', 'logout', 'shutdown') and p0 not in ('ai_ocr', 'ai_summary', 'ai_test', 'ai_plan', 'ai_doc', 'ai_chat', 'ai_chat_apply'):
+                if handoff.STATE['readonly'] and method != 'GET' and p0 not in ('login', 'logout', 'shutdown') and p0 not in ('ai_ocr', 'ai_report', 'ai_summary', 'ai_test', 'ai_plan', 'ai_doc', 'ai_chat', 'ai_chat_apply'):
                     raise ApiError('البرنامج انتقل إلى الحاسبة %s — هذه الحاسبة للقراءة فقط. أعد تشغيل البرنامج هنا لاستلامه. '
                                    '(The program moved to another PC — read-only here.)' % (handoff.STATE.get('other') or 'الأخرى'), 423)
                 if p0 == 'shutdown' and method == 'POST':
@@ -1270,7 +1270,7 @@ class Handler(BaseHTTPRequestHandler):
                         res = {'ok': True, 'rows': diag.send_once(connect, DB_PATH, WRITE_LOCK)}
                     except Exception as e:
                         raise ApiError('Not sent: %s' % e)
-                elif p0 in ('restore', 'ai_ocr', 'ai_summary', 'ai_test', 'ai_plan', 'ai_doc', 'ai_chat', 'ai_chat_apply') and method == 'POST':
+                elif p0 in ('restore', 'ai_ocr', 'ai_report', 'ai_summary', 'ai_test', 'ai_plan', 'ai_doc', 'ai_chat', 'ai_chat_apply') and method == 'POST':
                     res = self._special(conn, p0, body, user)
                 elif method == 'GET':
                     res = self._get(conn, parts, qs, user)
