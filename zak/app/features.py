@@ -379,6 +379,7 @@ def ai_read_labs(key, model, data, mime, tests, extra=''):
     prompt = ('This is a laboratory report from Iraq. Extract every result that matches one of these test codes:\n' + codes +
               '\n\nConvert to the unit shown when the report uses another unit (e.g. creatinine µmol/L ÷ 88.4 → mg/dL, glucose mmol/L × 18 → mg/dL, '
               'cholesterol mmol/L × 38.67, TG mmol/L × 88.57, urea mmol/L × 6.006, Hb g/L ÷ 10). '
+              + 'DATE: the date the sample was taken or the study was performed, as written on the sheet (collection / examination / report date — not a printing date or the date of birth). Iraqi sheets write the day first: 05/03/2026 is 2026-03-05. Give it as YYYY-MM-DD, or null if no date is written. ' +
               'Give the answer with the answer tool: {"date":"YYYY-MM-DD or null","items":[{"code":"CODE","value":number,"as_written":"text on the sheet"}],'
               '"other":["results that have no code, as written"]}') + doctor_says(extra)
     schema = {'type': 'object', 'properties': {
@@ -402,6 +403,7 @@ def ai_read_report(key, model, data, mime, extra=''):
               'Copy it faithfully in its own language (usually English), do not summarise away numbers: sizes, SUVmax, sites, grades, margins, '
               'receptor results. Put the body of the report in findings and the conclusion / impression / final diagnosis in conclusion. '
               'kind is one of: PET-CT, CT, MRI, US, Bone scan, X-ray, Mammogram, Echo, Endoscopy, Pathology, Other. '
+              + 'DATE: the date the sample was taken or the study was performed, as written on the sheet (collection / examination / report date — not a printing date or the date of birth). Iraqi sheets write the day first: 05/03/2026 is 2026-03-05. Give it as YYYY-MM-DD, or null if no date is written. ' +
               'Answer with the answer tool.') + doctor_says(extra)
     schema = {'type': 'object', 'properties': {
         'kind': {'type': 'string'}, 'date': {'type': ['string', 'null'], 'description': 'YYYY-MM-DD or null'},

@@ -907,7 +907,7 @@ function fileDialog(f) {
       if (!$('#fF').value.trim()) $('#fF').value = r.findings || ''; else $('#fF').value += '\n\n' + (r.findings || '');
       if (!$('#fC').value.trim()) $('#fC').value = r.conclusion || '';
       if (r.title && (!$('#fT').value || $('#fT').value === (f.name || '').replace(/\.[^.]+$/, '').slice(0, 40))) { $('#fT').value = r.title; save(); }
-      if (r.date && /^\d{4}-\d\d-\d\d$/.test(r.date) && r.date !== $('#fD').value) { $('#fD').value = r.date; save(); }
+      if (okDate(r.date) && r.date !== $('#fD').value) { $('#fD').value = r.date; f.date = r.date; save(); }      // the date written on the report
       saveRep(); $('#fRS').textContent = '✓ read — check it against the picture';
     } catch (e) { $('#fRS').textContent = e.message; }
   };

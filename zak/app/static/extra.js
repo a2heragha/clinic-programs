@@ -377,13 +377,18 @@ async function aiSummary() {
     box.innerHTML = `<div class="aibox"><div style="white-space:pre-wrap">${esc(r.text)}</div><div class="muted small" style="margin-top:4px">AI summary · ${esc(r.at)}${r.cached ? ' (saved — file unchanged)' : ''} · check against the record</div></div>`;
   } catch (e) { delete AI_CACHE[pid]; box.innerHTML = `<div class="aibox" style="color:var(--warn)">${esc(e.message)}</div>`; }
 }
+// a date read from a sheet: a real date, not in the future, not before 1990
+function okDate(d) { return !!d && /^\d{4}-\d\d-\d\d$/.test(d) && !isNaN(new Date(d + 'T00:00:00')) && d <= todayISO() && d >= '1990-01-01'; }
 async function aiReadLabs(f) {
   if (needKey()) return;
   const close = modal(`<h2>${ic('spark')} Reading lab values<span class="sp"></span><button data-close>✕</button></h2><div class="muted" style="padding:20px 0">Reading the sheet… (10–30 seconds)</div>`);
   let r; try { r = await api('POST', '/api/ai_ocr', { file_id: f.id }); } catch (e) { close(); return toast(e.message, true); }
   close();
+  if (okDate(r.date) && r.date !== f.date) {      // the date written on the sheet is the date of the test
+    try { await api('PUT', '/api/file/' + f.id, { date: r.date }); f.date = r.date; } catch (e) { }
+  }
   const tests = Object.fromEntries((L.lab_tests || []).map(t => [t.code, t]));
-  const c2 = modal(`<h2>${ic('spark')} Lab values found<span class="sp"></span><label class="small">Test date <input type="date" id="oDate" value="${r.date && /^\d{4}-\d\d-\d\d$/.test(r.date) ? r.date : f.date}"></label><button data-close>✕</button></h2>
+  const c2 = modal(`<h2>${ic('spark')} Lab values found<span class="sp"></span><label class="small">Test date <input type="date" id="oDate" value="${okDate(r.date) ? r.date : f.date}"></label><button data-close>✕</button></h2>
     ${r.items.length ? `<table class="t"><thead><tr><th></th><th>Test</th><th>Value</th><th>Unit</th><th>As written</th></tr></thead><tbody>
       ${r.items.map((it, i) => `<tr><td><input type="checkbox" data-ok="${i}" checked></td><td>${esc((tests[it.code] || {}).name || it.code)}</td><td><input data-v="${i}" value="${it.value}" style="width:80px;text-align:right" inputmode="decimal"></td><td class="muted small">${esc((tests[it.code] || {}).unit || '')}</td><td class="muted small" dir="auto">${esc(it.as_written || '')}</td></tr>`).join('')}</tbody></table>` : '<div class="muted">No matching values were found on this sheet.</div>'}
     ${(r.other || []).length ? `<div class="small muted" style="margin-top:8px"><b>Other results (not saved):</b> ${r.other.map(esc).join(' · ')}</div>` : ''}
