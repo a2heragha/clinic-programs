@@ -130,6 +130,7 @@ input.wt{width:70px;border:0;padding:6px 4px;font-size:14px;direction:ltr;text-a
 <header class="hidden" id="hd"><div class="logo" id="hlogo"></div><div class="t"><b id="ttl"></b><small id="who"></small></div><span id="mode" class="mpill hidden"></span><button id="out"></button></header>
 <main id="view"><div class="spin">…</div></main>
 <nav class="tabs hidden" id="tabs"></nav>
+<script src="a4cam.js"></script>
 <script>
 /* ---------------------------------------------------------------- icons */
 const IC = {
@@ -641,7 +642,7 @@ async function patient(pid) {
     ${DR() ? '' : `<div class="row mt" style="background:var(--accent-2);border-radius:12px;padding:8px"><label class="wtl" style="flex:1;font-size:14px">${ic('scale')}الوزن اليوم<input class="wt" id="pwt" inputmode="decimal" placeholder="كغم" style="flex:1"></label><button class="s pri" id="pwts" style="flex:0 0 auto">${ic('check')}حفظ الوزن</button></div>
       <h3 class="mt">${ic('cal')}حجز موعد</h3><div class="row"><input type="date" id="bd" value="${todayISO()}">${timeSel('bt')}</div>
       <input id="bn" class="mt" placeholder="ملاحظة"><button class="p w100 mt" id="bok">${ic('check')}حجز</button>`}
-    ${!DR() ? `<div class="row mt">${!LOCALMODE() ? '' : `<button class="s" id="ped" style="justify-content:center;padding:10px">${ic('edit')}تعديل البيانات</button>`}<label class="upl">${ic('camera')}تصوير فحص<input type="file" id="upc" accept="${'image/' + '*'}" capture="environment" hidden></label><label class="upl">${ic('camera')}رفع ملفات فحص<input type="file" id="up" accept="${'image/' + '*,application/pdf'}" multiple hidden></label></div>
+    ${!DR() ? `<div class="row mt">${!LOCALMODE() ? '' : `<button class="s" id="ped" style="justify-content:center;padding:10px">${ic('edit')}تعديل البيانات</button>`}<button class="upl" id="upcB" type="button">${ic('camera')}تصوير فحص (A4)</button><input type="file" id="upc" accept="${'image/' + '*'}" capture="environment" hidden><label class="upl">${ic('camera')}رفع ملفات فحص<input type="file" id="up" accept="${'image/' + '*,application/pdf'}" multiple hidden></label></div>
       <div class="small muted mt">الفحوصات تظهر للطبيب في ملف المريض، ويختار هو قراءتها بالذكاء الاصطناعي.</div>` : ''}</div>`;
   if (!DR()) {
     v.innerHTML = head + (String(pid).startsWith('n:') ? '<div class="card small muted">ملف جديد — يظهر رقمه بعد المزامنة مع حاسبة العيادة.</div>' : '');
@@ -655,7 +656,8 @@ async function patient(pid) {
       }
       if (ok) toast('تم إرسال ' + ok + ' ملف إلى ملف المريض');
     };
-    if ($('#up')) { $('#up').onchange = upl; $('#upc').onchange = upl; }
+    if ($('#up')) { $('#up').onchange = upl; $('#upc').onchange = upl;
+      $('#upcB').onclick = () => window.A4Cam ? A4Cam.open(f => f && upl({ target: { files: [f], value: '' } })) : $('#upc').click(); }
     $('#pwts').onclick = async () => {   // weight taken by the secretary → today's appointment (and the visit) — added to today's list if not there
       const w = digits2($('#pwt').value); if (!(+w >= 2 && +w <= 300)) return toast('الوزن بين 2 و 300 كغم', true);
       try {

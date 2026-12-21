@@ -3,6 +3,11 @@
    for its Arabic version as soon as it appears. Patient names and typed data are never touched. */
 (function () {
   const AR = {
+    // added Dec 2026: camera, referral, vitals by the secretary, display menu
+    '📷 Photograph a result (A4)': '📷 تصوير فحص (بحجم A4)', '📷 Camera (A4)': '📷 تصوير (A4)',
+    'The doctor sees it as a new result in the file.': 'يراه الطبيب نتيجة جديدة في ملف المريض.',
+    'Referred by (المرسل)': 'المرسل (الطبيب أو الجهة)', 'Weight · BP · RBS': 'الوزن · الضغط · السكر', 'Text size, dark mode, lock': 'حجم الخط، الوضع الليلي، القفل',
+    'Secretary': 'السكرتير', 'Photograph a result sheet in the shape of an A4 page': 'تصوير ورقة الفحص بحجم صفحة A4',
     // top bar
     'Today': 'اليوم', '+ New patient': '+ مريض جديد', 'Settings': 'الإعدادات', '● Saved': '● محفوظ', 'Saved': 'تم الحفظ', 'Saving…': 'جارٍ الحفظ…',
     'Offline': 'غير متصل', 'Online': 'متصل', 'Sign out': 'خروج', 'Save status': 'حالة الحفظ', 'Calendar': 'التقويم',

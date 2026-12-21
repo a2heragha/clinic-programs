@@ -232,7 +232,7 @@ function showSetup(me) {
   $('#view').innerHTML = `<div class="login"><h1>${esc(me.clinic_name || '')}</h1>
     <p class="muted" style="text-align:center">First run — choose the sign-in PINs (at least 4 digits). Each doctor signs in with his own PIN, and his name goes on the visits he writes.</p>
     ${((me.doctors || []).length ? me.doctors : [me.doctor_name || '']).map((d, i) => `<div class="row" style="margin-top:8px"><label class="grow">Doctor name<input class="dn" value="${esc(d)}" placeholder="Dr. …"></label><label>Doctor PIN<input class="dp" type="password" inputmode="numeric" style="letter-spacing:.2em;font-size:16px;width:110px"></label></div>`).join('')}
-    <div class="row" style="margin-top:8px"><label class="grow">Secretary name<input id="sn" value="Secretary"></label><label>Secretary PIN<input id="sp" type="password" inputmode="numeric" style="letter-spacing:.2em;font-size:16px;width:110px"></label></div>
+    <div class="row" style="margin-top:8px"><label class="grow">Secretary name<input id="sn" value="السكرتير"></label><label>Secretary PIN<input id="sp" type="password" inputmode="numeric" style="letter-spacing:.2em;font-size:16px;width:110px"></label></div>
     <button class="primary" id="go" style="width:100%;margin-top:14px;padding:10px">Save</button><div class="err" id="err"></div></div>`;
   $('#go').onclick = async () => {
     try { await api('POST', '/api/setup', { doctors: $$('.dn').map((x, i) => ({ name: x.value, pin: $$('.dp')[i].value })), secretary_name: $('#sn').value, secretary_pin: $('#sp').value }); boot(); }
@@ -847,7 +847,7 @@ async function reloadPatient() { const vid = VIS.id; P = await api('GET', '/api/
 /* ------------------------------------------------------------ attached investigations (image / PDF) */
 function renderFiles() {
   const fs = P.files || [];
-  $('#filesCard').innerHTML = `<h3>Investigation files<span class="sp"></span><label class="small primary" style="text-transform:none;cursor:pointer;background:var(--accent);color:#fff;border-radius:6px;padding:2px 8px">+ Image / PDF<input type="file" id="fUp" accept="image/*,application/pdf" multiple hidden></label></h3>
+  $('#filesCard').innerHTML = `<h3>Investigation files<span class="sp"></span><label class="small primary" style="text-transform:none;cursor:pointer;background:var(--accent);color:#fff;border-radius:6px;padding:2px 8px">+ Image / PDF<input type="file" id="fUp" accept="image/*,application/pdf" multiple hidden></label> <button class="small" id="fCam" type="button" title="Photograph a result sheet in the shape of an A4 page">📷 Camera (A4)</button></h3>
     <div id="fDrop" class="drop">${fs.length ? `<div class="thumbs">${fs.map(f => `<div class="th${f.seen === 0 ? ' new' : ''}" data-f="${f.id}" title="${esc((f.title || f.name || '') + ' — ' + dmy(f.date))}">${f.seen === 0 ? '<b class="newb">NEW</b>' : ''}
         ${f.mime === 'application/pdf' ? '<div class="pdf">PDF</div>' : `<img src="/api/file/${f.id}" loading="lazy" alt="">`}<div class="cap">${dmy(f.date).slice(0, 5)} ${esc(f.title || '')}</div></div>`).join('')}</div>`
       : '<div class="muted small">Drop scans or photos here, press + Image / PDF, or paste a screenshot (Ctrl+V).</div>'}</div>
@@ -856,6 +856,7 @@ function renderFiles() {
       ${f.conclusion ? `<div class="oc">${esc(f.conclusion)}</div>` : `<div class="small">${esc(f.findings.slice(0, 220))}${f.findings.length > 220 ? '…' : ''}</div>`}</div>`).join('')}</div>` : ''}`;
   $$('.freps [data-f]').forEach(t => t.onclick = () => fileDialog(fs.find(f => f.id === +t.dataset.f)));
   $('#fUp').onchange = e => { uploadFiles(Array.from(e.target.files)); e.target.value = ''; };
+  if ($('#fCam')) $('#fCam').onclick = () => window.A4Cam && A4Cam.open(f => f && uploadFiles([f]));
   const d = $('#fDrop');
   d.ondragover = e => { e.preventDefault(); d.classList.add('over'); };
   d.ondragleave = () => d.classList.remove('over');
@@ -1333,7 +1334,7 @@ function viewPatientBasic(v, d) {
     <div class="wrow"><label class="wbox">${ic('scale')}Weight today (kg)<input id="pWt" data-lang="en" inputmode="decimal" style="width:80px" value="${d.today_weight != null ? d.today_weight : ''}"></label><button class="primary" id="pWtS">Save weight</button>
       <span class="muted small">${(d.weights || []).length ? 'Previous: ' + d.weights.map(w => `${fnum(w[1])} kg <span class="muted">(${dmy(w[0])})</span>`).join(' · ') : ''}</span></div>
     <div class="famline" id="famLine"></div><div id="linker" class="linker hidden"></div>
-    <div class="row"><label class="small" style="cursor:pointer"><span class="primary" style="background:var(--accent);color:#fff;border-radius:6px;padding:5px 12px;display:inline-block">📷 Photograph a result</span><input type="file" id="sCam" accept="image/*" capture="environment" hidden></label>
+    <div class="row"><button class="primary" id="sCamB" type="button">📷 Photograph a result (A4)</button><input type="file" id="sCam" accept="image/*" capture="environment" hidden>
       <label class="small" style="cursor:pointer"><span class="primary" style="background:var(--accent);color:#fff;border-radius:6px;padding:5px 12px;display:inline-block">+ Attach investigation (image / PDF)</span><input type="file" id="sUp" accept="image/*,application/pdf" multiple hidden></label>
       <span class="muted small">The doctor sees it as a new result in the file.</span></div>
     <h3>Upcoming appointments</h3>${d.appointments.length ? d.appointments.map(a => `<div>${dmy(a.date)} ${esc(fmtTime(a.time))} — ${ST[a.status || '']}</div>`).join('') : '<div class="muted">None</div>'}
@@ -1344,6 +1345,7 @@ function viewPatientBasic(v, d) {
   $('#pWtS').onclick = sw; $('#pWt').onkeydown = e => { if (e.key === 'Enter') sw(); };
   renderFamily(d);
   $('#sCam').onchange = e => $('#sUp').onchange(e);
+  $('#sCamB').onclick = () => window.A4Cam ? A4Cam.open(f => f && $('#sUp').onchange({ target: { files: [f] } })) : $('#sCam').click();
   $('#sUp').onchange = async e => { P = { patient: p, visits: [], labs: [], files: [] }; VIS.id = null; const fs = Array.from(e.target.files);
     for (const f of fs) { try { const pl = await fileToPayload(f); await api('POST', '/api/file', Object.assign(pl, { patient_id: p.id, date: todayISO(), name: f.name, title: f.name.replace(/\.[^.]+$/, '').slice(0, 40) })); } catch (er) { toast(er.message, true); } }
     toast(fs.length + ' file(s) attached'); viewPatient(v, p.id, {}); };
