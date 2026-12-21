@@ -2,7 +2,7 @@
 """Patients from an Excel list (.xlsx) — read with the standard library only.
 The columns are found by their Arabic or English headings (name, gender, age, phone, governorate, district,
 quarter, diagnosis, treatment, referring doctor …); every sheet is read. A patient already in the file
-(same name) is not added twice. All the new patients are given to the chosen doctor."""
+(same name) is not added twice: only its empty fields are filled in (so a list can be imported again safely). All the new patients are given to the chosen doctor."""
 import zipfile, re, json, datetime
 import xml.etree.ElementTree as ET
 
@@ -147,32 +147,35 @@ def patients_from(data):
 def import_into(conn, data, doctor, user_name):
     from common import norm_name, norm_phone
     rows, report = patients_from(data)
-    have_n = {r[0] for r in conn.execute('SELECT name_norm FROM patients')}
-    added = skipped = 0
+    have = {r[1]: r[0] for r in conn.execute('SELECT id, name_norm FROM patients')}
+    added = updated = skipped = 0
     for p in rows:
         nn = norm_name(p['name'])
         pn = [norm_phone(x) for x in p['phones']]
-        if nn in have_n:      # same name: already in the file (a shared phone alone is often a relative — still added)
-            skipped += 1
-            continue
-        hist = []
-        if p.get('ref') and p['ref'] not in ('نفسه', 'نفسها'):
-            hist.append('Referred by: ' + p['ref'])
-        elif p.get('ref'):
-            hist.append('Came by himself / herself')
+        ref = p.get('ref') or ''
+        ref = 'جاء بنفسه' if ref in ('نفسه', 'نفسها') else ref
         onc = {}
         if p.get('dx') or p.get('tx'):
-            onc = {'dx': {'site': p.get('dx') or '', 'histology': '', 'stage': 'IV' if (p.get('dx_note') or '').startswith('منتشر') else '',
-                          'm': '1' if (p.get('dx_note') or '').startswith('منتشر') else '',
+            metas = (p.get('dx_note') or '').startswith('منتشر')
+            onc = {'dx': {'site': p.get('dx') or '', 'histology': '', 'stage': 'IV' if metas else '', 'm': '1' if metas else '',
                           'intent': '', 'bio': {}, 'plan': TX.get(p.get('tx') or '', p.get('tx') or ''), 'note': p.get('dx_note') or ''}}
-        if p.get('tx'):
-            hist.append('Treatment: ' + TX.get(p['tx'], p['tx']))
-        conn.execute('''INSERT INTO patients(name, name_norm, gender, birth_year, phone, phone_norm, address, past_history, onc, doctor, created_by)
-                        VALUES(?,?,?,?,?,?,?,?,?,?,?)''',
-                     (p['name'], nn, p.get('gender'), p.get('birth_year'), ' / '.join(p['phones']) or None, pn[0] if pn else None,
-                      p.get('address') or None, '\n'.join(hist) or None, json.dumps(onc, ensure_ascii=False) if onc else None,
-                      doctor or None, user_name))
-        have_n.add(nn)
+        vals = {'gender': p.get('gender'), 'birth_year': p.get('birth_year'), 'phone': ' / '.join(p['phones']) or None,
+                'phone_norm': pn[0] if pn else None, 'address': p.get('address') or None, 'referred_by': ref or None,
+                'onc': json.dumps(onc, ensure_ascii=False) if onc else None, 'doctor': doctor or None}
+        if nn in have:
+            # already in the file (imported before, or the same name twice in the list): only its EMPTY fields are filled
+            pid = have[nn]
+            cur = conn.execute('SELECT gender, birth_year, phone, phone_norm, address, referred_by, onc, doctor FROM patients WHERE id=?', (pid,)).fetchone()
+            put = {k: v for (k, v), c in zip(vals.items(), cur) if v not in (None, '') and c in (None, '')}
+            if put:
+                conn.execute("UPDATE patients SET %s, updated_at=datetime('now','localtime') WHERE id=?" % ', '.join('%s=?' % k for k in put), list(put.values()) + [pid])
+                updated += 1
+            else:
+                skipped += 1
+            continue
+        cols = ['name', 'name_norm', 'created_by'] + list(vals)
+        have[nn] = conn.execute('INSERT INTO patients(%s) VALUES(%s)' % (', '.join(cols), ', '.join('?' * len(cols))),
+                                [p['name'], nn, user_name] + list(vals.values())).lastrowid
         added += 1
     conn.commit()
-    return {'added': added, 'skipped': skipped, 'sheets': report}
+    return {'added': added, 'updated': updated, 'skipped': skipped, 'sheets': report}

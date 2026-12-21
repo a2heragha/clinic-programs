@@ -480,6 +480,7 @@ async function viewPatientForm(v, pid, params = {}) {
     <div class="row" style="margin-top:8px">
       <label>Address (السكن)<input id="f_address" data-lang="ar" dir="rtl" autocomplete="off" style="width:260px" value="${esc(p.address || '')}"></label>
       <label>Occupation (العمل)<input id="f_occupation" data-lang="ar" dir="rtl" autocomplete="off" style="width:200px" value="${esc(p.occupation || '')}"></label>
+      <label>Referred by (المرسل)<input id="f_referred_by" data-lang="ar" dir="rtl" autocomplete="off" list="refList" style="width:200px" value="${esc(p.referred_by || '')}" placeholder="الطبيب أو الجهة"><datalist id="refList">${(L.referrers || []).map(x => `<option>${esc(x)}</option>`).join('')}</datalist></label>
       <label>Marital<select id="f_marital">${['', 'Single', 'Married', 'Widowed', 'Divorced'].map(x => `<option${p.marital === x ? ' selected' : ''}>${x}</option>`).join('')}</select></label>
     </div>
     <div id="simil" class="small" style="margin-top:6px"></div>
@@ -519,7 +520,7 @@ async function viewPatientForm(v, pid, params = {}) {
   }, 400); };
   $('#f_name').addEventListener('input', checkSim); $('#f_phone').addEventListener('input', checkSim); if (!pid && p.name) checkSim();
   const collect = () => {
-    const b = {}; ['name', 'gender', 'birth_year', 'phone', 'address', 'occupation', 'marital'].concat(dr ? ['chronic', 'allergies', 'long_meds', 'smoking', 'alcohol', 'height', 'past_history', 'personal_note'] : [])
+    const b = {}; ['name', 'gender', 'birth_year', 'phone', 'address', 'occupation', 'marital', 'referred_by'].concat(dr ? ['chronic', 'allergies', 'long_meds', 'smoking', 'alcohol', 'height', 'past_history', 'personal_note'] : [])
       .forEach(k => b[k] = $('#f_' + k).value);
     return b;
   };
@@ -618,7 +619,7 @@ async function viewPatient(v, pid, params) {
     <div class="pav ${p.gender === 'F' ? 'f' : 'm'}">${esc(init)}</div>
     <div class="pinfo">
       <div class="pname">${esc(p.name)}</div>
-      <div class="pmeta">${p.age != null ? `<span>🎂 ${p.age} y</span>` : ''}${sex ? `<span>${sex}</span>` : ''}${p.phone ? `<span>📞 ${esc(p.phone)}</span>` : ''}${p.address ? `<span class="ar">📍 ${esc(p.address)}</span>` : ''}${p.occupation ? `<span class="ar">💼 ${esc(p.occupation)}</span>` : ''}
+      <div class="pmeta">${p.age != null ? `<span>🎂 ${p.age} y</span>` : ''}${sex ? `<span>${sex}</span>` : ''}${p.phone ? `<span>📞 ${esc(p.phone)}</span>` : ''}${p.address ? `<span class="ar">📍 ${esc(p.address)}</span>` : ''}${p.occupation ? `<span class="ar">💼 ${esc(p.occupation)}</span>` : ''}${p.referred_by ? `<span class="ar" title="Referred by">↪️ ${esc(p.referred_by)}</span>` : ''}
         <span class="muted">#${p.id} · ${d.visits.length} visits${d.visits.length ? ' since ' + dmy(d.visits[d.visits.length - 1].date) : ''}</span></div>
       <div class="famline" id="famLine"></div><div id="linker" class="linker hidden"></div>
     </div>
@@ -1881,7 +1882,7 @@ async function showSetTab(tab) {
       <div class="row" style="margin-top:8px"><label class="grow">New user<input id="nuName"></label><label>Role<select id="nuRole"><option value="secretary">Secretary</option><option value="doctor">Doctor</option></select></label><label>PIN<input id="nuPin" type="password" inputmode="numeric" data-lang="en" style="width:90px"></label><button id="nuAdd">Add</button></div>
       <h3 style="margin-top:14px">My PIN</h3>${pinBox()}
       <h3 style="margin-top:18px">📥 Import patients from Excel</h3>
-      <div class="small muted" style="margin-bottom:6px">An .xlsx list — columns found by their headings (الاسم، الجنس، العمر، الهاتف، المحافظة، القضاء، الحي، التشخيص، العلاج، الطبيب المرسل). Every sheet is read; a patient already in the file (same name) is skipped.</div>
+      <div class="small muted" style="margin-bottom:6px">An .xlsx list — columns found by their headings (الاسم، الجنس، العمر، الهاتف، المحافظة، القضاء، الحي، التشخيص، العلاج، الطبيب المرسل). Every sheet is read; a patient already in the file (same name) is not added again — only his empty fields are filled in.</div>
       <div class="row"><label class="grow">File<input type="file" id="ixF" accept=".xlsx"></label>
         <label>Patients of<select id="ixD"><option value="">— no doctor —</option>${L.users.filter(u => u.role === 'doctor' && u.active).map(u => `<option${u.name === ME.name ? ' selected' : ''}>${esc(u.name)}</option>`).join('')}</select></label>
         <button id="ixGo">Import</button></div><div id="ixR" class="small"></div>`, ' style="max-width:820px"');
@@ -1890,7 +1891,7 @@ async function showSetTab(tab) {
       const buf = new Uint8Array(await f.arrayBuffer()); let bin = ''; for (let i = 0; i < buf.length; i += 32768) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 32768));
       $('#ixR').textContent = '…';
       try { const r = await api('POST', '/api/import_patients', { data: btoa(bin), doctor: $('#ixD').value });
-        $('#ixR').innerHTML = `✓ <b>${r.added}</b> patients added${r.skipped ? ` · ${r.skipped} already in the file — skipped` : ''} — ${esc(r.sheets.join(' · '))}`; }
+        $('#ixR').innerHTML = `✓ <b>${r.added}</b> patients added${r.updated ? ` · <b>${r.updated}</b> already in the file — their empty fields filled in` : ''}${r.skipped ? ` · ${r.skipped} unchanged` : ''} — ${esc(r.sheets.join(' · '))}`; }
       catch (e) { $('#ixR').textContent = e.message; }
     };
     $$('[data-pin]').forEach(b => b.onclick = async () => { const p = prompt('New PIN (at least 4 digits, different from the other users):'); if (!p) return; try { await api('PUT', '/api/user/' + b.dataset.pin, { pin: p }); toast('PIN changed'); } catch (e) { toast(e.message, true); } });

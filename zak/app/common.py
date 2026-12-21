@@ -180,11 +180,18 @@ def init_schema(conn):
     add('visits', 'imaging', 'TEXT')                       # X-ray / US / CT / MRI / echo findings
     add('visits', 'fee_type', "TEXT DEFAULT ''")            # '' paid · review · free
     add('visits', 'ai_chat', 'TEXT')                       # the doctor's conversation with the AI about this visit (JSON)
-    add('visits', 'ai_plan', 'TEXT')
-    add('visits', 'doctor', 'TEXT')                        # the doctor who wrote the visit (a clinic of two doctors shows it)                       # the last "AI suggestions for today" of this visit (JSON)
+    add('visits', 'ai_plan', 'TEXT')                       # the last "AI suggestions for today" of this visit (JSON)
+    add('visits', 'doctor', 'TEXT')                        # the doctor who wrote the visit (a clinic of two doctors shows it)
     add('visits', 'onc', 'TEXT')                           # oncology: the cycle given in this visit (JSON)
-    add('patients', 'onc', 'TEXT')
-    add('patients', 'doctor', 'TEXT')                      # shared clinics: whose patient this is (set by the doctor who first sees him)                         # oncology: diagnosis, staging, regimens, radiotherapy (JSON)
+    add('patients', 'onc', 'TEXT')                         # oncology: diagnosis, staging, regimens, radiotherapy (JSON)
+    add('patients', 'doctor', 'TEXT')                      # shared clinics: whose patient this is (set by the doctor who first sees him)
+    add('patients', 'referred_by', 'TEXT')                 # who sent the patient
+    # an Excel import before this column put «Referred by: …» as the first line of the past history: moved to its place
+    for pid, ph in conn.execute("SELECT id, past_history FROM patients WHERE COALESCE(referred_by,'')='' AND past_history LIKE 'Referred by: %'").fetchall():
+        first, _, rest = ph.partition('\n')
+        conn.execute('UPDATE patients SET referred_by=?, past_history=? WHERE id=?', (first[len('Referred by: '):].strip(), rest.strip() or None, pid))
+    for pid, ph in conn.execute("SELECT id, past_history FROM patients WHERE COALESCE(referred_by,'')='' AND past_history LIKE 'Came by himself / herself%'").fetchall():
+        conn.execute('UPDATE patients SET referred_by=?, past_history=? WHERE id=?', ('جاء بنفسه', ph.partition('\n')[2].strip() or None, pid))
     add('files', 'seen', 'INTEGER DEFAULT 1')                # 0 = brought by the secretary, not opened by the doctor yet
     add('rx_templates', 'complaint', 'TEXT')
     add('rx_templates', 'exam', 'TEXT')

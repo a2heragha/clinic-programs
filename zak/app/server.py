@@ -200,7 +200,7 @@ def iso(v):
 
 
 # ------------------------------------------------------------------ patients
-PAT_BASIC = ['name', 'gender', 'birth_year', 'dob', 'phone', 'address', 'occupation', 'marital', 'doctor']
+PAT_BASIC = ['name', 'gender', 'birth_year', 'dob', 'phone', 'address', 'occupation', 'marital', 'doctor', 'referred_by']
 PAT_CLINICAL = ['smoking', 'alcohol', 'chronic', 'allergies', 'long_meds', 'past_history', 'personal_note', 'height', 'onc']
 
 
@@ -984,6 +984,7 @@ def lists(conn, user):
     for k in ('ai_key', 'sync_token'):
         out['meta'].pop(k, None)
     out['occupations'] = vocab(conn, 'occupation')
+    out['referrers'] = [r[0] for r in conn.execute("SELECT referred_by FROM patients WHERE COALESCE(referred_by,'')<>'' GROUP BY referred_by ORDER BY COUNT(*) DESC LIMIT 300")]
     out['areas'] = vocab(conn, 'area')
     if user['role'] == 'doctor':
         out['lab_tests'] = [dict(r) for r in conn.execute('SELECT * FROM lab_tests ORDER BY seq, code')]
