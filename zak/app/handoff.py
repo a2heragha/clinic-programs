@@ -432,7 +432,7 @@ def ask(text, title=None):
 
 def choose_offline():
     """start-up without internet: 'retry', 'exit' or 'offline' (work on this PC's data, at the user's own risk)"""
-    text = ('لا يوجد اتصال بالإنترنت الآن، فلم يُتأكد من وجود بيانات أحدث على Google Drive.\n\n'
+    text = ('لا يوجد اتصال بالإنترنت الآن، فلم يُتأكد من وجود بيانات أحدث على الخادم.\n\n'
             'Retry : إعادة المحاولة (بعد التأكد من الإنترنت)\n'
             'Abort : خروج من البرنامج\n'
             'Ignore : الاستمرار بدون نت على مسؤوليتك\n\n'
@@ -447,7 +447,7 @@ def choose_offline():
         except Exception:
             pass
     # the phone (and any other system): two yes/no questions, shown by the app as its own dialogs
-    if ask('لا يوجد اتصال بالإنترنت الآن، فلم يُتأكد من وجود بيانات أحدث على Google Drive.\n\nإعادة المحاولة؟'):
+    if ask('لا يوجد اتصال بالإنترنت الآن، فلم يُتأكد من وجود بيانات أحدث على الخادم.\n\nإعادة المحاولة؟'):
         return 'retry'
     if ask('الاستمرار بدون نت على مسؤوليتك؟\n\nلا تستخدموا أي جهاز آخر حتى يعود الإنترنت هنا وتُرفع البيانات.\n(لا = خروج من البرنامج)'):
         return 'offline'
@@ -788,7 +788,7 @@ def _shutdown_guard():
         u32.ShutdownBlockReasonCreate.argtypes = [wintypes.HWND, wintypes.LPCWSTR]
         u32.ShutdownBlockReasonDestroy.argtypes = [wintypes.HWND]
         WM_QUERYENDSESSION, WM_ENDSESSION = 0x0011, 0x0016
-        reason = 'جارٍ رفع بيانات العيادة إلى Google Drive… انتظر قليلاً — Uploading clinic data'
+        reason = 'جارٍ رفع بيانات العيادة إلى الخادم… انتظر قليلاً — Uploading clinic data'
 
         def proc(hwnd, msg, wp, lp):
             try:

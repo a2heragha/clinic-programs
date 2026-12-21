@@ -119,7 +119,7 @@ SB_KEY = 'sb_publishable_Sr6k_XhMFhS0pBJVt3kIDw_dLUJpuPq'
 
 
 # the administrator's backup script on Google (a2her.agha): every clinic of the shared server sends its daily copy there
-BK_URL = os.environ.get('FY_BK_URL') or ''
+BK_URL = os.environ.get('FY_BK_URL') or 'https://script.google.com/macros/s/AKfycbyIYDNnT9gNA7NJx8jdgodyfSNnTRrlY-pYJaKnv42zftj2vSL_RmBxzFu2SNucvh8/exec'
 
 
 def is_sb(url):
