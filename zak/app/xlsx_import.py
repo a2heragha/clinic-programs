@@ -66,6 +66,7 @@ HEAD = {   # what each column is called (any of these words in the heading)
     'gov': ['المحافظة', 'governorate'], 'district': ['القضاء', 'district', 'city'], 'quarter': ['الحي', 'المنطقة', 'quarter', 'area'],
     'address': ['العنوان', 'address'], 'dx': ['التشخيص', 'diagnosis'], 'tx': ['العلاج', 'treatment'],
     'phone': ['الهاتف', 'الموبايل', 'رقم', 'phone', 'mobile'], 'ref': ['الطبيب المرسل', 'المرسل', 'referr'],
+    'dxnote': ['ملاحظة', 'الانتشار', 'note'],
 }
 TX = {'اشعاعي': 'radiotherapy', 'إشعاعي': 'radiotherapy', 'كيمياوي': 'chemotherapy', 'كيميائي': 'chemotherapy',
       'اشعاعي وكيمياوي': 'chemoradiotherapy', 'كيمياوي واشعاعي': 'chemoradiotherapy', 'بايولوجي': 'biological therapy',
@@ -87,9 +88,12 @@ def _map(header):
         h = str(h or '').strip().lower()
         if not h:
             continue
-        for k in ['ref', 'name', 'gender', 'age', 'gov', 'district', 'quarter', 'address', 'dx', 'tx', 'phone']:
-            if k not in m and any(w in h for w in HEAD[k]) and not (k == 'name' and 'طبيب' in h):
-                m[k] = i
+        for k in ['dxnote', 'ref', 'name', 'gender', 'age', 'gov', 'district', 'quarter', 'address', 'dx', 'tx', 'phone']:
+            if any(w in h for w in HEAD[k]) and not (k == 'name' and 'طبيب' in h):
+                if k == 'phone' and k in m:      # «الهاتف 2»: a second number
+                    m.setdefault('phone2', []).append(i)
+                elif k not in m:
+                    m[k] = i
                 break
     return m
 
@@ -121,8 +125,8 @@ def patients_from(data):
             if ph:
                 p['phones'].append(ph)
             hdr = rows[hi]
-            for j in range(len(r)):      # a second number in an unnamed column
-                if not str(hdr[j] if j < len(hdr) else '' or '').strip() and j != m.get('phone'):
+            for j in range(len(r)):      # a second number: in a «الهاتف 2» column or an unnamed one
+                if (j in m.get('phone2', []) or not str(hdr[j] if j < len(hdr) else '' or '').strip()) and j != m.get('phone'):
                     x = _phone(r[j])
                     if len(x) == 11 and x.startswith('07') and x not in p['phones']:
                         p['phones'].append(x)
@@ -130,6 +134,8 @@ def patients_from(data):
             # an extra unnamed column right after the diagnosis (e.g. «منتشر»)
             if 'dx' in m and m['dx'] + 1 < len(r) and not str((hdr[m['dx'] + 1] if m['dx'] + 1 < len(hdr) else '') or '').strip() and r[m['dx'] + 1] and not _phone(r[m['dx'] + 1]).startswith('07'):
                 p['dx_note'] = str(r[m['dx'] + 1]).strip()
+            if g('dxnote'):
+                p['dx_note'] = str(g('dxnote')).strip()
             p['tx'] = str(g('tx') or '').strip()
             p['ref'] = str(g('ref') or '').strip()
             out.append(p)
