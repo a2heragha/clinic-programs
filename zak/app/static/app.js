@@ -884,6 +884,22 @@ async function uploadFiles(list) {
   }
   await reloadPatient(); toast('Attached');
 }
+// a report just read goes into the Imaging box of today's visit (made if there is none), once
+async function reportToToday(line) {
+  if (!P || !P.patient || !line.trim()) return false;
+  const today = todayISO();
+  const ta = $('#vedit textarea[data-k="imaging"]'), open = P.visits.find(v => v.id === VIS.id);
+  if (ta && open && open.date === today) {                  // today's visit is on the screen: typed into its box, saved as usual
+    if (!ta.value.includes(line)) { ta.value += (ta.value.trim() ? '\n' : '') + line; ta.dispatchEvent(new Event('input', { bubbles: true })); }
+    return true;
+  }
+  let v = P.visits.find(x => x.date === today);
+  if (!v) { const id = (await api('POST', '/api/visit', { patient_id: P.patient.id })).id; v = { id, imaging: '' }; }
+  if ((v.imaging || '').includes(line)) return true;
+  await api('PUT', '/api/visit/' + v.id, { imaging: (v.imaging ? v.imaging.trim() + '\n' : '') + line });
+  await reloadPatient();
+  return true;
+}
 function fileDialog(f) {
   const url = '/api/file/' + f.id;
   const close = modal(`<h2><input id="fT" value="${esc(f.title || '')}" placeholder="What is it? (CBC, echo report …)" data-lang="en" dir="auto" style="flex:1"><input type="date" id="fD" value="${f.date}">
@@ -909,6 +925,8 @@ function fileDialog(f) {
       if (r.title && (!$('#fT').value || $('#fT').value === (f.name || '').replace(/\.[^.]+$/, '').slice(0, 40))) { $('#fT').value = r.title; save(); }
       if (okDate(r.date) && r.date !== $('#fD').value) { $('#fD').value = r.date; f.date = r.date; save(); }      // the date written on the report
       saveRep(); $('#fRS').textContent = '✓ read — check it against the picture';
+      const line = [$('#fK').value, $('#fT').value].filter(Boolean).join(' — ') + ' (' + dmy($('#fD').value) + '): ' + ($('#fC').value || $('#fF').value.slice(0, 300)).replace(/\s*\n\s*/g, ' ');
+      if (await reportToToday(line)) $('#fRS').textContent = '✓ read — added to today\'s visit (Imaging); check it against the picture';
     } catch (e) { $('#fRS').textContent = e.message; }
   };
   const save = () => api('PUT', '/api/file/' + f.id, { title: $('#fT').value, date: $('#fD').value }).then(reloadPatient);
