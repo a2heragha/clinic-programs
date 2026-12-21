@@ -751,7 +751,7 @@ function openVisit(vid) {
   }
   const p = P.patient;
   const today = x.date === todayISO();
-  const VT = [['bp_sys', 'BP sys', '🩸'], ['bp_dia', 'BP dia', '🩸'], ['hr', 'Pulse', '💓'], ['rr', 'RR', '🌬️'], ['temp', 'Temp °C', '🌡️'], ['spo2', 'SpO₂ %', '💨'],
+  const VT = [['bp_sys', 'BP sys', '🩸'], ['bp_dia', 'BP dia', '🩸'], ['hr', 'Pulse', '💓'], ['spo2', 'SpO₂ %', '💨'], ['rr', 'RR', '🌬️'], ['temp', 'Temp °C', '🌡️'],
     ['rbs', 'RBS', '🍬'], ['weight', 'Wt kg', '⚖️'], ['height', 'Ht cm', '📏'], ['waist', 'Waist', '📐']];
   const SO = [['complaint', 'S', 'Complaint', '🗣️', 'Chief complaint, history of present illness', 's'], ['exam', 'O', 'Exam', '🔍', 'Examination findings', 'o'],
     ['diagnosis', 'A', 'Diagnosis', '🎯', 'One diagnosis per line (suggestions appear while typing)', 'a'], ['plan', 'P', 'Plan', '📋', 'Plan, investigations, advice', 'p'],
@@ -769,7 +769,7 @@ function openVisit(vid) {
         <button id="pChat" class="aibtn chatbtn" title="Talk with the AI about this patient — then put what you agreed into the suggestions box">💬 Chat</button>
         <button class="primary" id="pRx" title="Ctrl+P">🖨️ Prescription</button>
         <button id="addLabs">🧪 + Lab results</button>
-        <button id="pLab">🧾 Lab request</button><button id="pEcho">❤️ Echo</button><button id="pFree" title="A letter written freely: echo / referral / any request">📝 Letter</button>
+        <button id="pLab">🧾 Lab request</button><button id="pEcho">❤️ Echo</button><button id="pImg" title="Ultrasound, CT or MRI request">🩻 US / CT / MRI</button><button id="pFree" title="A letter written freely: echo / referral / any request">📝 Letter</button>
         <button class="danger small" id="delV" title="Delete visit">🗑️</button>
       </div>
     </div>
@@ -822,7 +822,7 @@ function openVisit(vid) {
   $('#copyLast').onclick = () => { const prev = P.visits.find(y => y.id !== VIS.id && y.date <= x.date && (y.meds || []).length); if (!prev) return toast('No previous medications');
     const cur = currentMeds(); prev.meds.forEach(l => { if (!cur.includes(l)) cur.push(l); }); renderMeds(cur); saveMeds(); toast('Copied from ' + dmy(prev.date)); };
   $('#saveTpl').onclick = () => templateDialog({ name: ($('[data-k=diagnosis]', root).value.split('\n')[0] || ''), lines: currentMeds(), diagnosis: '', plan: '' });
-  $('#pRx').onclick = printRx; $('#pLab').onclick = labRequestDialog; $('#pEcho').onclick = echoDialog; $('#pFree').onclick = freeLetterDialog; $('#pRep').onclick = reportDialog; $('#pRef').onclick = referralDialog; $('#pSick').onclick = sickDialog; $('#pSum').onclick = printSummaryAr; $('#pAi').onclick = aiPlan; $('#pChat').onclick = aiChatOpen;
+  $('#pRx').onclick = printRx; $('#pLab').onclick = labRequestDialog; $('#pEcho').onclick = echoDialog; $('#pImg').onclick = () => imagingDialog(); $('#pFree').onclick = freeLetterDialog; $('#pRep').onclick = reportDialog; $('#pRef').onclick = referralDialog; $('#pSick').onclick = sickDialog; $('#pSum').onclick = printSummaryAr; $('#pAi').onclick = aiPlan; $('#pChat').onclick = aiChatOpen;
   $('#addLabs').onclick = () => addLabsDialog(x.date);
   $('#toCalc').onclick = () => location.hash = '#/calc?p=' + p.id + '&v=' + x.id;
   $('#delV').onclick = async () => { if (!confirm('Delete this visit (' + dmy(x.date) + ')?')) return; await saveVisitNow(); await api('DELETE', '/api/visit/' + x.id); location.hash = '#/p/' + p.id; };
@@ -1556,6 +1556,48 @@ function letterDialog(kind) {
     if (kind === 'free') localStorageSet('lgTitle', $('#lgTitle').value.trim());
     printDoc(curVisit().date, `<h1>${esc(ttl)}</h1>${to ? `<p dir="${dir}" style="text-align:${al}"><b>${ar ? 'إلى: ' : 'To: '}${esc(to)}</b></p>` : ''}
       <p dir="${dir}" style="text-align:${al}">${esc($('#lgT').value)}</p>${sig(ar)}`);
+    close();
+  };
+}
+// ------------------------------------------------------------------ imaging request: ultrasound (سونار), CT (مفراس), MRI (رنين)
+const IMG_KINDS = { us: ['Ultrasound', 'سونار'], ct: ['CT scan', 'مفراس'], mri: ['MRI', 'رنين'] };
+const IMG_AREAS = { us: ['Abdomen & pelvis', 'Abdomen', 'Pelvis', 'Kidneys, ureters & bladder (KUB)', 'Thyroid & neck', 'Breast', 'Scrotum', 'Soft tissue', 'Doppler — lower limb veins', 'Doppler — carotid arteries', 'Doppler — renal arteries', 'Obstetric'],
+  ct: ['Brain', 'Chest', 'Chest (HRCT)', 'CT pulmonary angiography (CTPA)', 'Abdomen & pelvis', 'KUB (stone protocol)', 'Neck', 'Sinuses', 'Spine — lumbar', 'Spine — cervical', 'Coronary angiography (CTCA)'],
+  mri: ['Brain', 'Brain with MRA', 'Spine — lumbar', 'Spine — cervical', 'Spine — whole', 'Knee', 'Shoulder', 'Pelvis', 'Abdomen', 'MRCP', 'Pituitary', 'Cardiac'] };
+function imagingDialog(kind) {
+  kind = kind || localStorageGet('imgKind') || 'us';
+  const x = curVisit(), p = P.patient, cr = P.labs.filter(l => l.code === 'CREAT' && l.value).slice(-1)[0];
+  const eg = cr ? C.egfr(+cr.value, ageAt(p, cr.date), p.gender) : null;
+  const close = modal(`<h2>Imaging request<span class="sp"></span><button data-close>✕</button></h2>
+    <div class="row">${Object.entries(IMG_KINDS).map(([k, [en, ar]]) => `<label style="flex-direction:row;gap:6px;align-items:center"><input type="radio" name="imK" value="${k}"${k === kind ? ' checked' : ''}> ${en} — ${ar}</label>`).join('')}</div>
+    <div class="row"><label class="grow">Area / study<input id="imA" list="imAs" placeholder="choose or type"><datalist id="imAs"></datalist></label>
+      <label id="imCw" style="flex-direction:row;gap:6px;align-items:center"><input type="checkbox" id="imC"> with contrast</label>
+      <label style="flex-direction:row;gap:6px;align-items:center"><input type="checkbox" id="imU"> Urgent</label></div>
+    <div class="small muted" id="imR"></div>
+    <label>Clinical information<textarea id="imI" rows="3"></textarea></label>
+    <div class="row"><label class="grow">Question to the radiologist (optional)<input id="imQ" placeholder="e.g. exclude gallstones / liver lesions"></label></div>
+    <div class="foot"><span class="sp"></span><button data-close>Cancel</button><button class="primary" id="imP">🖨 Print</button></div>`);
+  const info = [x.complaint && x.complaint.replace(/\n/g, ', '), x.diagnosis && 'Provisional diagnosis: ' + x.diagnosis.replace(/\n/g, ', '), p.chronic && 'Background: ' + p.chronic.replace(/\n/g, ', ')].filter(Boolean).join('. ');
+  $('#imI').value = info;
+  const set = () => {
+    const k = $('[name=imK]:checked').value; localStorageSet('imgKind', k);
+    $('#imAs').innerHTML = IMG_AREAS[k].map(a => `<option>${esc(a)}</option>`).join('');
+    $('#imCw').style.display = k === 'us' ? 'none' : '';
+    const con = k !== 'us' && $('#imC').checked;
+    $('#imR').innerHTML = con ? (cr ? `Creatinine <b>${esc(cr.value)}</b> (${dmy(cr.date)})${eg ? ` · eGFR <b>${Math.round(eg)}</b>${eg < 30 ? ' <span class="warn">— below 30: contrast needs care</span>' : ''}` : ''}` : '<span class="warn">No creatinine on file — usually needed before contrast.</span>') : '';
+  };
+  $$('[name=imK]').forEach(r => r.onchange = set); $('#imC').onchange = set; set();
+  $('#imP').onclick = async () => {
+    await saveVisitNow();
+    const k = $('[name=imK]:checked').value, area = $('#imA').value.trim();
+    if (!area) return toast('Choose the area / study', true);
+    const con = k !== 'us' && $('#imC').checked, q = $('#imQ').value.trim(), inf = $('#imI').value.trim();
+    const study = `${IMG_KINDS[k][0]} — ${area}${k !== 'us' ? (con ? ' (with contrast)' : ' (without contrast)') : ''}`;
+    printDoc(x.date, `<h1>${esc(IMG_KINDS[k][0])} request${$('#imU').checked ? ' — URGENT' : ''}</h1><p>Kindly perform: <b>${esc(study)}</b></p>
+      ${inf ? `<p><b>Clinical information:</b> ${esc(inf)}</p>` : ''}${q ? `<p><b>Question:</b> ${esc(q)}</p>` : ''}
+      ${con && cr ? `<p>Creatinine ${esc(cr.value)} mg/dL (${dmy(cr.date)})${eg ? ', eGFR ' + Math.round(eg) : ''}${p.allergies ? ' · Allergies: ' + esc(p.allergies) : ''}</p>` : ''}${sig(false)}`);
+    const line = 'Requested: ' + study, ta = $('textarea[data-k="imaging"]');   // noted in the visit's Imaging box, saved like typing
+    if (ta && !ta.value.includes(line)) { ta.value += (ta.value.trim() ? '\n' : '') + line; ta.dispatchEvent(new Event('input', { bubbles: true })); }
     close();
   };
 }

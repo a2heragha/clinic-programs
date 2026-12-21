@@ -76,6 +76,8 @@
         ${Object.entries(dx.bio || {}).filter(e => e[1]).map(([k, v]) => `<span class="bio">${esc(k)}: ${esc(v)}</span>`).join('')}</div>`
         : '<div class="muted">No oncology diagnosis yet — press Edit.</div>'}
       <div class="olinks"><a href="https://www.nccn.org/guidelines/category_1" target="_blank">NCCN guidelines ↗</a><a href="https://www.esmo.org/guidelines" target="_blank">ESMO guidelines ↗</a></div></div>
+    <div class="card onc"><h3>🏥 Hospital &amp; blood<span class="sp"></span>${dx.abo ? `<span class="ochips"><span class="st">🩸 ${esc(dx.abo)}</span></span>` : ''}</h3>
+      <div class="orow"><button id="oAdm">🏥 Admission request</button><button id="oTx">🩸 Blood transfusion request</button></div></div>
     <div class="card onc"><h3>💉 Regimens<span class="sp"></span><button class="small primary" id="oReg">+ Start a regimen</button></h3>
       <div class="obody">BSA <b>${b.bsa ? b.bsa.toFixed(2) + ' m²' : '—'}</b> · Weight <b>${b.w || '—'}</b> kg · Height <b>${b.h || '—'}</b> cm · CrCl <b>${b.crcl ? Math.round(b.crcl) + ' mL/min' : '—'}</b>
         ${!b.bsa ? '<span class="warn"> — enter weight and height in a visit</span>' : ''}</div>
@@ -98,6 +100,8 @@
     <div class="card onc"><h3>📈 Tumour markers</h3><div class="ochips">${['CEA', 'CA153', 'CA125', 'CA199', 'AFP', 'BHCG', 'LDH', 'PSA'].map(c => { const l = lastLab(c);
       const t = (L.lab_tests || []).find(x => x.code === c); return t ? `<button class="small" data-mk="${c}">${esc(t.name)}${l ? ` <b>${esc(l.value)}</b> <span class="muted">${dmy(l.date)}</span>` : ''}</button>` : ''; }).join('')}</div></div>`;
     $('#oDx').onclick = editDx;
+    $('#oAdm').onclick = admissionDialog;
+    $('#oTx').onclick = transfusionDialog;
     $('#oReg').onclick = () => editReg(null);
     $('#oRt').onclick = () => editRt(null);
     $$('[data-redit]', box).forEach(x => x.onclick = () => editReg(+x.dataset.redit));
@@ -120,6 +124,7 @@
         <label>T<input id="dT" value="${esc(dx.t || '')}" style="width:70px"></label><label>N<input id="dN" value="${esc(dx.n || '')}" style="width:70px"></label><label>M<input id="dM" value="${esc(dx.m || '')}" style="width:70px"></label>
         <label>Stage<input id="dSt" value="${esc(dx.stage || '')}" style="width:90px" placeholder="IIA"></label>
         <label>ECOG<select id="dEcog"><option></option>${[0, 1, 2, 3, 4].map(e => `<option${String(dx.ecog) === String(e) ? ' selected' : ''}>${e}</option>`).join('')}</select></label>
+        <label>Blood group<select id="dAbo"><option></option>${['O+', 'O−', 'A+', 'A−', 'B+', 'B−', 'AB+', 'AB−'].map(e => `<option${dx.abo === e ? ' selected' : ''}>${e}</option>`).join('')}</select></label>
         <label>Intent<select id="dInt"><option></option>${['Curative', 'Adjuvant', 'Neoadjuvant', 'Palliative'].map(e => `<option${dx.intent === e ? ' selected' : ''}>${e}</option>`).join('')}</select></label></div>
       <div class="small muted" style="margin-top:8px">Biomarkers</div>
       <div class="obio">${MARKERS.map(m => `<label>${m}<input data-bio="${esc(m)}" value="${esc((dx.bio || {})[m] || '')}" placeholder="—"></label>`).join('')}</div>
@@ -127,7 +132,7 @@
     $('#dSave').onclick = async () => {
       const bio = {}; $$('[data-bio]').forEach(i => { if (i.value.trim()) bio[i.dataset.bio] = i.value.trim(); });
       const o2 = onc(); o2.dx = { site: $('#dSite').value.trim(), histology: $('#dHist').value.trim(), date: $('#dDate').value, t: $('#dT').value.trim(), n: $('#dN').value.trim(),
-        m: $('#dM').value.trim(), stage: $('#dSt').value.trim(), ecog: $('#dEcog').value, intent: $('#dInt').value, bio };
+        m: $('#dM').value.trim(), stage: $('#dSt').value.trim(), ecog: $('#dEcog').value, intent: $('#dInt').value, abo: $('#dAbo').value, bio };
       await saveOnc(o2); close(); ONC.render(); toast('Saved');
     };
   }
@@ -229,6 +234,94 @@
       const y = { site: $('#tSite').value.trim(), dose: $('#tDose').value.trim(), fx: $('#tFx').value.trim(), technique: $('#tTech').value.trim(), start: $('#tS').value, end: $('#tE').value, concurrent: $('#tCon').value.trim() };
       if (i == null) o2.rt.push(y); else o2.rt[i] = y; await saveOnc(o2); close(); ONC.render(); };
     if ($('#tDel')) $('#tDel').onclick = async () => { const o2 = onc(); o2.rt.splice(i, 1); await saveOnc(o2); close(); ONC.render(); };
+  }
+
+
+  // ------------------------------------------------------------------ hospital admission & blood transfusion requests
+  // filled from the file (diagnosis, stage, regimen, last cycle, latest Hb / platelets, blood group), editable, printed on the clinic sheet
+  const LS = (k, v) => { try { if (v === undefined) return localStorage.getItem('onc_' + k) || ''; localStorage.setItem('onc_' + k, v); } catch (e) { return ''; } };
+  const docName = () => L.meta.multi_doctor === '1' && L.user && L.user.role === 'doctor' ? L.user.name : (L.meta.doctor_name || (L.user || {}).name || '');
+  const sign = ar => `<div class="sig" style="text-align:${ar ? 'left' : 'right'}">${esc(docName())}</div>`;
+  const G = p => p.gender === 'F' ? { pt: 'المريضة', age: 'البالغة', dx: 'المشخّصة', en: 'Mrs.' } : { pt: 'المريض', age: 'البالغ', dx: 'المشخّص', en: 'Mr.' };
+  function facts() {
+    const o = onc(), dx = o.dx || {}, p = P.patient, age = ageNow();
+    const reg = (o.regimens || []).filter(r => !r.status || r.status === 'active').slice(-1)[0];
+    const last = (P.visits || []).map(v => ({ v, c: vonc(v) })).find(x => x.c.reg);
+    const lab = c => { const l = lastLab(c); return l ? `${l.value} (${dmy(l.date)})` : ''; };
+    const dxEn = [dx.site && (dx.site + (dx.histology ? ' — ' + dx.histology : '')), (dx.t || dx.n || dx.m) && `T${dx.t || 'x'}N${dx.n || 'x'}M${dx.m || 'x'}`, dx.stage && 'stage ' + dx.stage].filter(Boolean).join(', ');
+    return { o, dx, p, age, g: G(p), reg, last, dxEn, hb: lab('HB'), plt: lab('PLT'), anc: lab('ANC'), wbc: lab('WBC') };
+  }
+  function letter(title, build, extra) {
+    const f = facts();
+    const close = modal(`<h2>${title}<span class="sp"></span><select id="lgL"><option value="ar">العربية</option><option value="en">English</option></select><button data-close>✕</button></h2>
+      ${extra(f)}
+      <textarea id="lgT" rows="13" style="width:100%;margin-top:8px"></textarea>
+      <div class="foot"><span class="sp"></span><button data-close>Cancel</button><button class="primary" id="lgP">🖨 Print</button></div>`);
+    const lang = LS('lang_' + title) || 'ar'; $('#lgL').value = lang;
+    const fill = () => { const ar = $('#lgL').value === 'ar'; const t = $('#lgT'); t.value = build(f, ar); t.dir = ar ? 'rtl' : 'ltr'; t.dataset.lang = ar ? 'ar' : 'en'; };
+    $$('.modal [data-f]').forEach(i => i.addEventListener(i.tagName === 'SELECT' || i.type === 'checkbox' ? 'change' : 'input', fill));
+    $('#lgL').onchange = () => { LS('lang_' + title, $('#lgL').value); fill(); };
+    fill();
+    $('#lgP').onclick = () => {
+      const ar = $('#lgL').value === 'ar', dir = ar ? 'rtl' : 'ltr', al = ar ? 'right' : 'left';
+      $$('.modal [data-keep]').forEach(i => LS(i.dataset.keep, i.value));
+      const h = ar ? $('#lgT').dataset.ttlAr : $('#lgT').dataset.ttlEn;
+      printDoc(typeof todayISO === 'function' ? todayISO() : '', `<h1>${esc(h || title)}</h1><p dir="${dir}" style="text-align:${al}">${esc($('#lgT').value)}</p>${sign(ar)}`, { rtl: ar });
+      close();
+    };
+  }
+  const val = k => { const i = document.querySelector(`.modal [data-f="${k}"]`); return i ? (i.type === 'checkbox' ? i.checked : i.value.trim()) : ''; };
+
+  const ADM = [['chemo', 'إعطاء العلاج الكيميائي', 'administration of chemotherapy'], ['tx', 'نقل الدم', 'blood transfusion'],
+    ['fn', 'علاج الحمى مع قلة العدلات', 'management of febrile neutropenia'], ['sup', 'العلاج الداعم ومعالجة الأعراض', 'supportive care and symptom control'],
+    ['work', 'استكمال الفحوصات والتقييم', 'completion of investigations and staging'], ['surg', 'التحضير للعملية الجراحية', 'preparation for surgery'], ['other', 'أخرى', 'other']];
+  function admissionDialog() {
+    letter('Admission request', (f, ar) => {
+      const why = ADM.find(x => x[0] === val('why')) || ADM[0], ward = val('ward'), hosp = val('hosp'), more = val('more'), dur = val('dur');
+      const reg = f.reg ? `${f.reg.name}${f.last && f.last.c.reg === f.reg.uid ? (ar ? ` (الكورس ${f.last.c.no + 1})` : ` (cycle ${f.last.c.no + 1})`) : ''}` : '';
+      $('#lgT').dataset.ttlAr = 'طلب إدخال مريض'; $('#lgT').dataset.ttlEn = 'Admission request';
+      const labs = [f.hb && 'Hb ' + f.hb, f.plt && 'PLT ' + f.plt, f.anc && 'ANC ' + f.anc].filter(Boolean).join(' · ');
+      if (ar) return `إلى / إدارة ${hosp || 'مستشفى ...........'}${ward ? ' — ' + ward : ''}\nم/ إدخال ${f.g.pt}\n\nيرجى التفضل بإدخال ${f.g.pt} (${f.p.name}) ${f.g.age} من العمر ${f.age != null ? f.age : '...'} سنة`
+        + `${f.dxEn ? '، ' + f.g.dx + ' بـ ' + f.dxEn : ''}، وذلك لغرض ${why[0] === 'other' ? (more || '...........') : why[1]}${reg && why[0] === 'chemo' ? ' حسب بروتوكول ' + reg : ''}${dur ? ' لمدة ' + dur : ''}.`
+        + `${f.dx.ecog !== undefined && f.dx.ecog !== '' ? '\nECOG ' + f.dx.ecog : ''}${labs ? '\nآخر الفحوصات: ' + labs : ''}${f.p.allergies ? '\nالحساسية: ' + f.p.allergies : ''}`
+        + `${more && why[0] !== 'other' ? '\n' + more : ''}\n\nمع التقدير`;
+      return `To: ${hosp || '..........'} Hospital${ward ? ' — ' + ward : ''}\nRe: admission request\n\nKindly admit ${f.g.en} ${f.p.name}, ${f.age != null ? f.age + ' years old' : ''}${f.dxEn ? ', a known case of ' + f.dxEn : ''}, for ${why[0] === 'other' ? (more || '..........') : why[2]}`
+        + `${reg && why[0] === 'chemo' ? ' (' + reg + ')' : ''}${dur ? ' for ' + dur : ''}.${f.dx.ecog !== undefined && f.dx.ecog !== '' ? '\nECOG ' + f.dx.ecog + '.' : ''}${labs ? '\nLatest labs: ' + labs + '.' : ''}`
+        + `${f.p.allergies ? '\nAllergies: ' + f.p.allergies + '.' : ''}${more && why[0] !== 'other' ? '\n' + more : ''}\n\nWith thanks.`;
+    }, f => `<div class="row"><label class="grow">Hospital<input data-f="hosp" data-keep="hosp" value="${esc(LS('hosp'))}" placeholder="e.g. مستشفى ابن سينا التعليمي"></label>
+        <label class="grow">Ward / unit<input data-f="ward" data-keep="ward" value="${esc(LS('ward'))}" placeholder="e.g. ردهة الأورام"></label></div>
+      <div class="row"><label class="grow">Reason<select data-f="why">${ADM.map(x => `<option value="${x[0]}">${x[1]} — ${x[2]}</option>`).join('')}</select></label>
+        <label>Duration<input data-f="dur" placeholder="e.g. 3 days / ٣ أيام" style="width:150px"></label></div>
+      <div class="row"><label class="grow">Add (optional)<input data-f="more" placeholder="extra line, e.g. hydration, antiemetics, G-CSF"></label></div>
+      ${f.dxEn ? '' : '<div class="warn small">No oncology diagnosis in the file — fill it in the Diagnosis card first, or type it in the text.</div>'}`);
+  }
+
+  const PROD = [['prbc', 'Packed RBCs', 'كريات دم حمراء مركّزة (Packed RBCs)', 'قنينة'], ['wb', 'Whole blood', 'دم كامل (Whole blood)', 'قنينة'],
+    ['plt', 'Platelet concentrate', 'صفائح دموية (Platelets)', 'وحدة'], ['sdp', 'Single-donor platelets (apheresis)', 'صفائح من متبرع واحد (Apheresis)', 'وحدة'],
+    ['ffp', 'Fresh frozen plasma', 'بلازما طازجة مجمدة (FFP)', 'وحدة'], ['cryo', 'Cryoprecipitate', 'كرايو (Cryoprecipitate)', 'وحدة']];
+  function transfusionDialog() {
+    letter('Blood transfusion request', (f, ar) => {
+      const pr = PROD.find(x => x[0] === val('prod')) || PROD[0], n = val('n') || '1', abo = val('abo'), why = val('why'), urg = val('urg');
+      const sp = [val('irr') && (ar ? 'مشعّع (Irradiated)' : 'irradiated'), val('lr') && (ar ? 'مفلتر / منزوع الكريات البيض (Leukoreduced)' : 'leukoreduced')].filter(Boolean).join(ar ? ' و' : ' and ');
+      const lab = ['plt', 'sdp'].includes(pr[0]) && f.plt ? 'PLT ' + f.plt : f.hb ? 'Hb ' + f.hb : '';
+      $('#lgT').dataset.ttlAr = 'طلب دم'; $('#lgT').dataset.ttlEn = 'Blood transfusion request';
+      if (ar) return `إلى / مصرف الدم${val('hosp') ? ' — ' + val('hosp') : ''}\n\nيرجى التفضل بتجهيز (${n}) ${pr[3]} ${pr[2]}${abo ? ' فصيلة ' + abo : ''}${sp ? '، ' + sp : ''}\n${f.p.gender === 'F' ? 'للمريضة' : 'للمريض'} (${f.p.name}) ${f.g.age} من العمر ${f.age != null ? f.age : '...'} سنة`
+        + `${f.dxEn ? '\nالتشخيص: ' + f.dxEn : ''}${lab ? '\nآخر نتيجة: ' + lab : ''}\nالسبب: ${why || '...........'}${urg === 'urgent' ? '\nالطلب: عاجل' : ''}`
+        + `\nمع إجراء فحص التوافق (Cross-match)${f.reg ? '\n' + f.g.pt + (f.p.gender === 'F' ? ' تتلقى' : ' يتلقى') + ' علاجاً كيميائياً (' + f.reg.name + ')' : ''}\n\nمع التقدير`;
+      return `To: Blood bank${val('hosp') ? ' — ' + val('hosp') : ''}\n\nKindly prepare ${n} unit(s) of ${pr[1]}${abo ? ', group ' + abo : ''}${sp ? ', ' + sp : ''}\nfor ${f.g.en} ${f.p.name}, ${f.age != null ? f.age + ' years old' : ''}.`
+        + `${f.dxEn ? '\nDiagnosis: ' + f.dxEn + '.' : ''}${lab ? '\nLatest: ' + lab + '.' : ''}\nIndication: ${why || '..........'}.${urg === 'urgent' ? '\nUrgency: URGENT.' : ''}\nPlease cross-match.`
+        + `${f.reg ? '\nOn chemotherapy (' + f.reg.name + ').' : ''}\n\nWith thanks.`;
+    }, f => `<div class="row"><label class="grow">Product<select data-f="prod">${PROD.map(x => `<option value="${x[0]}">${x[1]}</option>`).join('')}</select></label>
+        <label>Units<input data-f="n" value="1" inputmode="numeric" style="width:70px"></label>
+        <label>Blood group<select data-f="abo"><option value="${esc(f.dx.abo || '')}">${f.dx.abo ? esc(f.dx.abo) : '— unknown'}</option>${['O+', 'O−', 'A+', 'A−', 'B+', 'B−', 'AB+', 'AB−'].filter(x => x !== f.dx.abo).map(x => `<option>${x}</option>`).join('')}</select></label>
+        <label>Urgency<select data-f="urg"><option value="routine">Routine</option><option value="urgent">Urgent</option></select></label></div>
+      <div class="row"><label class="grow">Indication<input data-f="why" list="txWhy" placeholder="e.g. chemotherapy-induced anaemia, symptomatic"><datalist id="txWhy">
+        <option>فقر دم ناتج عن العلاج الكيميائي مع أعراض</option><option>فقر دم قبل الكورس القادم</option><option>نقص الصفائح مع نزف</option><option>نقص الصفائح الشديد (أقل من 10)</option>
+        <option>Chemotherapy-induced anaemia, symptomatic</option><option>Severe thrombocytopenia</option><option>Bleeding</option></datalist></label>
+        <label>Blood bank / hospital<input data-f="hosp" data-keep="bank" value="${esc(LS('bank'))}"></label></div>
+      <div class="row" style="align-items:center"><label style="flex-direction:row;gap:6px"><input type="checkbox" data-f="irr"> Irradiated</label><label style="flex-direction:row;gap:6px"><input type="checkbox" data-f="lr"> Leukoreduced</label>
+        <span class="muted small">Hb ${esc(f.hb || '—')} · PLT ${esc(f.plt || '—')}</span></div>
+      ${f.dx.abo ? '' : '<div class="small muted">Tip: save the blood group in the Diagnosis card once — it then fills itself here.</div>'}`);
   }
 
   // chemotherapy order sheet (A5 / A4 through the usual print)
