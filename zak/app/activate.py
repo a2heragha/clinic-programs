@@ -20,18 +20,24 @@ button{font:inherit;font-weight:700;width:100%;margin-top:12px;padding:12px;bord
 small{display:block;color:#5b6e7b;margin-top:14px;font-size:13.5px}</style></head><body><div class="b">
 <h1>فهو يشفين</h1><div class="v">﴿ وَإِذَا مَرِضْتُ فَهُوَ يَشْفِينِ ﴾</div>
 <p>اكتب رمز التفعيل الذي أرسله لك د. أزهر</p>
-<input id="c" placeholder="XXXX-XXXX" maxlength="9" autocomplete="off" autofocus>
+<input id="c" placeholder="XXXX-XXXX" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" autofocus>
 <button id="go">تفعيل</button><div id="m"></div>
 <small>يُطلب مرة واحدة على هذا الجهاز. الإنترنت مطلوب الآن فقط.</small></div>
 <script>
 const c=document.getElementById('c'),m=document.getElementById('m');
-c.oninput=()=>{let v=c.value.toUpperCase().replace(/[^0-9A-F]/g,'').slice(0,8);c.value=v.length>4?v.slice(0,4)+'-'+v.slice(4):v;};
+// the code is 8 characters 0-9 A-F. Typed on an Arabic keyboard, A-F come out as ش لا ؤ ي ث ب and digits may be ٠-٩:
+// turn them back. Tidy only after the keyboard has finished a character (phones compose text while typing).
+const AR={'ش':'A','لا':'B','ؤ':'C','ي':'D','ث':'E','ب':'F'};
+const norm=t=>{t=t.replace(/لا/g,'B').replace(/[شؤيثب]/g,x=>AR[x]).replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g,d=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
+ const v=t.toUpperCase().replace(/[^0-9A-F]/g,'').slice(0,8);return v.length>4?v.slice(0,4)+'-'+v.slice(4):v;};
+const tidy=()=>{const v=norm(c.value);if(v!==c.value){c.value=v;try{c.setSelectionRange(v.length,v.length);}catch(e){}}};
+c.addEventListener('input',e=>{if(!e.isComposing)tidy();});c.addEventListener('compositionend',tidy);c.addEventListener('blur',tidy);
 async function go(){m.className='';m.textContent='…';
- try{const r=await fetch('/activate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:c.value})}).then(r=>r.json());
+ try{const r=await fetch('/activate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:norm(c.value)})}).then(r=>r.json());
   if(!r.ok){m.textContent=r.error||'خطأ';return;}
   m.className='ok';m.textContent='✓ '+r.name+' — جارٍ فتح البرنامج…';setTimeout(()=>location.href='/',4000);}
  catch(e){m.textContent='لا يوجد اتصال';}}
-document.getElementById('go').onclick=go;c.onkeydown=e=>e.key==='Enter'&&go();
+document.getElementById('go').onclick=go;c.onkeydown=e=>{if(e.key==='Enter')go();};
 </script></body></html>"""
 
 
