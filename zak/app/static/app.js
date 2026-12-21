@@ -787,13 +787,12 @@ function openVisit(vid) {
     </div>
     <div class="vitals vrow">${VT.map(([k, l, e]) => `<label><span>${e} ${l}</span><input data-k="${k}" inputmode="decimal" value="${x[k] != null ? fnum(x[k], 2) : ''}"></label>`).join('')}</div>
     <div class="chips kchips" id="vchips"></div></div>
-    <div class="vinfo"><div class="vinfoL" id="vinfoL"></div><div class="vinfoR" id="vinfoR"></div></div>
-    <div class="vbody">
+    <div class="vbody vcols"><div class="vcolL"><div class="vinfoL" id="vinfoL"></div>
       <div class="soap2">
         ${SO.map(([k, t, l, e, ph, c]) => `<div class="sf sf-${c}"><div class="sk" title="${l}">${e}<b>${t}</b><small>${l}</small></div><div class="sv"><textarea data-k="${k}" rows="2" data-lang="en" dir="auto" placeholder="${ph}"${k === 'diagnosis' ? ' style="font-weight:600"' : ''}>${esc(x[k] || '')}</textarea></div></div>`).join('')}
         ${x.notes || x.legacy ? `<div class="sf sf-n"><div class="sk">🗒️<b>N</b><small>Notes</small></div><div class="sv">${x.legacy && x.notes ? `<button class="small" type="button" id="togNotes">Show original old note</button>` : ''}<textarea data-k="notes" id="notesTa" rows="3" data-lang="en" dir="auto" style="${x.legacy && x.notes ? 'display:none;margin-top:6px;background:var(--amber-bg)' : ''}">${esc(x.notes || '')}</textarea></div></div>` : ''}
-      </div>
-      <div class="rxcol">
+      </div></div>
+      <div class="vcolR"><div class="vinfoR" id="vinfoR"></div><div class="rxcol">
         <div class="rxhead"><b>💊 ℞ Medications</b><span class="sp"></span>
           <select id="tpl" title="Ready prescriptions"><option value="">📑 Templates…</option>${(L.templates || []).map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select>
           <button class="small" id="copyLast" title="Copy the medications of the previous visit">⏮️ Last visit</button>
@@ -801,7 +800,7 @@ function openVisit(vid) {
         <div id="rxAlerts"></div><div class="meds" id="meds"></div>
         <div class="fu"><label>📆 Follow-up <input type="date" data-k="follow_up" value="${x.follow_up || ''}"></label>
           ${[7, 14, 30, 60, 90].map(n => `<button class="small" data-fu="${n}">${n < 30 ? n + 'd' : n / 30 + 'mo'}</button>`).join('')}</div>
-      </div>
+      </div></div>
     </div>
   </div><div id="aiPlanBox"></div>`;
   $('#vinfoL').append($('#dueCard'), $('#summary')); $('#vinfoR').append($('#labsCard'));

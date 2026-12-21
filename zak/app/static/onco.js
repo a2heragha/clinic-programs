@@ -409,7 +409,6 @@
     const labs = document.getElementById('labsCard'); if (labs) $('#oInvLabs', flow).append(labs);
     const sum = document.getElementById('summary'); if (sum) hist.prepend(sum);
     const due = document.getElementById('dueCard'); if (due) due.classList.add('hidden');      // the internist's care gaps
-    const vi = $('.vinfo', card); if (vi) vi.classList.add('hidden');
     // saving
     $('#oRefTx', flow).addEventListener('input', e => visitChanged('referral', e.target.value));
     $('#oRefBy', flow).addEventListener('change', async e => { await api('PUT', '/api/patient/' + P.patient.id, { referred_by: e.target.value.trim() }); P.patient.referred_by = e.target.value.trim(); });
