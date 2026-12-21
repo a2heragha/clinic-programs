@@ -186,12 +186,7 @@ def init_schema(conn):
     add('patients', 'onc', 'TEXT')                         # oncology: diagnosis, staging, regimens, radiotherapy (JSON)
     add('patients', 'doctor', 'TEXT')                      # shared clinics: whose patient this is (set by the doctor who first sees him)
     add('patients', 'referred_by', 'TEXT')                 # who sent the patient
-    # an Excel import before this column put «Referred by: …» as the first line of the past history: moved to its place
-    for pid, ph in conn.execute("SELECT id, past_history FROM patients WHERE COALESCE(referred_by,'')='' AND past_history LIKE 'Referred by: %'").fetchall():
-        first, _, rest = ph.partition('\n')
-        conn.execute('UPDATE patients SET referred_by=?, past_history=? WHERE id=?', (first[len('Referred by: '):].strip(), rest.strip() or None, pid))
-    for pid, ph in conn.execute("SELECT id, past_history FROM patients WHERE COALESCE(referred_by,'')='' AND past_history LIKE 'Came by himself / herself%'").fetchall():
-        conn.execute('UPDATE patients SET referred_by=?, past_history=? WHERE id=?', ('جاء بنفسه', ph.partition('\n')[2].strip() or None, pid))
+    move_referrals(conn)
     add('files', 'seen', 'INTEGER DEFAULT 1')                # 0 = brought by the secretary, not opened by the doctor yet
     add('rx_templates', 'complaint', 'TEXT')
     add('rx_templates', 'exam', 'TEXT')
@@ -234,3 +229,17 @@ def check_pin(stored, pin):
         return False
     salt = stored.split('$', 1)[0]
     return secrets.compare_digest(hash_pin(pin, salt), stored)
+
+
+def move_referrals(conn, pid=None):
+    """an Excel import before the «Referred by» field wrote it as the first line of the past history: moved to its place
+    (at start, every few minutes for rows that came from another PC, and when a patient is opened)"""
+    w, a = ("AND id=?", (pid,)) if pid else ('', ())
+    n = 0
+    for i, ph in conn.execute("SELECT id, past_history FROM patients WHERE COALESCE(referred_by,'')='' AND "
+                              "(past_history LIKE 'Referred by: %%' OR past_history LIKE 'Came by himself / herself%%') %s" % w, a).fetchall():
+        first, _, rest = ph.partition('\n')
+        ref = first[len('Referred by: '):].strip() if first.startswith('Referred by: ') else 'جاء بنفسه'
+        conn.execute('UPDATE patients SET referred_by=?, past_history=? WHERE id=?', (ref, rest.strip() or None, i))
+        n += 1
+    return n

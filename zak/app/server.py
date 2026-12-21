@@ -152,6 +152,9 @@ def profile_loop():
             c = connect(DB_PATH)
             try:
                 with WRITE_LOCK:
+                    from common import move_referrals
+                    if move_referrals(c):        # rows imported on another PC before the «Referred by» field
+                        c.commit()
                     activate.refresh(c, CFG, CONFIG_PATH)
             finally:
                 c.close()
@@ -487,6 +490,11 @@ def patient_full(conn, pid, user):
     if not p:
         return None
     p = dict(p)
+    ph = p.get('past_history') or ''
+    if not p.get('referred_by') and (ph.startswith('Referred by: ') or ph.startswith('Came by himself / herself')):
+        first, _, rest = ph.partition('\n')      # shown in its place now; saved there by the next tidy-up (move_referrals)
+        p['referred_by'] = first[len('Referred by: '):].strip() if first.startswith('Referred by: ') else 'جاء بنفسه'
+        p['past_history'] = rest.strip() or None
     p['age'] = age_of(p)
     appts = [dict(r) for r in conn.execute("SELECT * FROM appointments WHERE patient_id=? AND date>=? AND COALESCE(deleted,0)=0 ORDER BY date, time", (pid, today()))]
     if user['role'] != 'doctor':
