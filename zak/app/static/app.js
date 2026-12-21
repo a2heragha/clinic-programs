@@ -230,12 +230,12 @@ async function loadLists() {
 function showSetup(me) {
   $('#top').classList.add('hidden');
   $('#view').innerHTML = `<div class="login"><h1>${esc(me.clinic_name || '')}</h1>
-    <p class="muted" style="text-align:center">First run — choose the sign-in PINs (at least 4 digits).</p>
-    <div class="row"><label class="grow">Doctor name<input id="dn" value="${esc(me.doctor_name || '')}" placeholder="Dr. …"></label><label>Doctor PIN<input id="dp" type="password" inputmode="numeric" style="letter-spacing:.2em;font-size:16px;width:110px"></label></div>
+    <p class="muted" style="text-align:center">First run — choose the sign-in PINs (at least 4 digits). Each doctor signs in with his own PIN, and his name goes on the visits he writes.</p>
+    ${((me.doctors || []).length ? me.doctors : [me.doctor_name || '']).map((d, i) => `<div class="row" style="margin-top:8px"><label class="grow">Doctor name<input class="dn" value="${esc(d)}" placeholder="Dr. …"></label><label>Doctor PIN<input class="dp" type="password" inputmode="numeric" style="letter-spacing:.2em;font-size:16px;width:110px"></label></div>`).join('')}
     <div class="row" style="margin-top:8px"><label class="grow">Secretary name<input id="sn" value="Secretary"></label><label>Secretary PIN<input id="sp" type="password" inputmode="numeric" style="letter-spacing:.2em;font-size:16px;width:110px"></label></div>
     <button class="primary" id="go" style="width:100%;margin-top:14px;padding:10px">Save</button><div class="err" id="err"></div></div>`;
   $('#go').onclick = async () => {
-    try { await api('POST', '/api/setup', { doctor_name: $('#dn').value, doctor_pin: $('#dp').value, secretary_name: $('#sn').value, secretary_pin: $('#sp').value }); boot(); }
+    try { await api('POST', '/api/setup', { doctors: $$('.dn').map((x, i) => ({ name: x.value, pin: $$('.dp')[i].value })), secretary_name: $('#sn').value, secretary_pin: $('#sp').value }); boot(); }
     catch (e) { $('#err').textContent = e.message; }
   };
 }

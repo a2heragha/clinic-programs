@@ -1344,7 +1344,8 @@ class Handler(BaseHTTPRequestHandler):
         if p0 == 'me':
             m = meta(conn)
             return {'user': user, 'setup': not conn.execute("SELECT 1 FROM users WHERE pin IS NOT NULL").fetchone(),
-                    'clinic_name': m.get('clinic_name'), 'doctor_name': m.get('doctor_name') or '', 'brand': m.get('brand') or ''}
+                    'clinic_name': m.get('clinic_name'), 'doctor_name': m.get('doctor_name') or '', 'brand': m.get('brand') or '',
+                    'doctors': json.loads(m.get('doctors_list') or '[]')}
         if p0 == 'users':
             return [dict(name=r['name'], role=r['role']) for r in conn.execute('SELECT name, role FROM users WHERE active=1 ORDER BY role, name')]
         if p0 == 'mboot':           # phone page: same data shape as the online (Google) version
@@ -1482,13 +1483,18 @@ class Handler(BaseHTTPRequestHandler):
         if p0 == 'setup' and method == 'POST':
             if conn.execute('SELECT 1 FROM users WHERE pin IS NOT NULL').fetchone():
                 raise ApiError('Already set up')
-            dpin, spin = str(b.get('doctor_pin') or ''), str(b.get('secretary_pin') or '')
-            if len(dpin) < 4 or len(spin) < 4:
+            # one doctor, or each doctor of a shared clinic with his own PIN, and the secretary
+            docs = b.get('doctors') or [{'name': b.get('doctor_name'), 'pin': b.get('doctor_pin')}]
+            people = [((d.get('name') or 'Doctor').strip(), 'doctor', str(d.get('pin') or '')) for d in docs]
+            people.append(((b.get('secretary_name') or 'Secretary').strip(), 'secretary', str(b.get('secretary_pin') or '')))
+            if any(len(x[2]) < 4 for x in people):
                 raise ApiError('PIN must be at least 4 digits')
-            if dpin == spin:
-                raise ApiError('The two PINs must be different — the PIN alone decides who signs in')
-            conn.execute('INSERT OR REPLACE INTO users(name,role,pin) VALUES(?,?,?)', ((b.get('doctor_name') or 'Doctor').strip(), 'doctor', hash_pin(dpin)))
-            conn.execute('INSERT OR REPLACE INTO users(name,role,pin) VALUES(?,?,?)', ((b.get('secretary_name') or 'Secretary').strip(), 'secretary', hash_pin(spin)))
+            if len({x[2] for x in people}) < len(people):
+                raise ApiError('Each person needs a different PIN — the PIN alone decides who signs in')
+            if len({x[0] for x in people}) < len(people):
+                raise ApiError('Two people have the same name')
+            for name, role, pin in people:
+                conn.execute('INSERT OR REPLACE INTO users(name,role,pin) VALUES(?,?,?)', (name, role, hash_pin(pin)))
             return {'ok': True}
         if p0 == 'login' and method == 'POST':
             # The PIN alone identifies the user (PINs are unique); a name is still honoured if sent.

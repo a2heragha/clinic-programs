@@ -130,6 +130,7 @@ def apply_profile(conn, cfg):
             'multi_doctor': '1' if (p.get('shared_doctors') or len(docs) > 1) else '0'}
     if docs:
         want.update(doctor_name=docs[0].get('name') or '', doctor_degree=docs[0].get('title') or '')
+        want['doctors_list'] = json.dumps([d.get('name') or '' for d in docs if d.get('name')], ensure_ascii=False)
     if p.get('address'):
         want['clinic_address'] = p['address']
     if p.get('phone'):
@@ -145,7 +146,7 @@ def apply_profile(conn, cfg):
     for k, v in want.items():
         cur = m.get(k)
         # a value the doctor changed himself in Settings stays: only empty, default or our own last value is replaced
-        if cur != v and (cur is None or cur == '' or cur == DEFAULT_META.get(k) or cur == prev.get(k) or k in ('brand', 'multi_doctor', 'specialty')):
+        if cur != v and (cur is None or cur == '' or cur == DEFAULT_META.get(k) or cur == prev.get(k) or k in ('brand', 'multi_doctor', 'specialty', 'doctors_list')):
             conn.execute('INSERT OR REPLACE INTO meta(k, v) VALUES(?, ?)', (k, v))
             done[k] = v
     if done != prev:
