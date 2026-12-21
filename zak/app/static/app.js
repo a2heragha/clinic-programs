@@ -850,7 +850,11 @@ function renderFiles() {
   $('#filesCard').innerHTML = `<h3>Investigation files<span class="sp"></span><label class="small primary" style="text-transform:none;cursor:pointer;background:var(--accent);color:#fff;border-radius:6px;padding:2px 8px">+ Image / PDF<input type="file" id="fUp" accept="image/*,application/pdf" multiple hidden></label></h3>
     <div id="fDrop" class="drop">${fs.length ? `<div class="thumbs">${fs.map(f => `<div class="th${f.seen === 0 ? ' new' : ''}" data-f="${f.id}" title="${esc((f.title || f.name || '') + ' — ' + dmy(f.date))}">${f.seen === 0 ? '<b class="newb">NEW</b>' : ''}
         ${f.mime === 'application/pdf' ? '<div class="pdf">PDF</div>' : `<img src="/api/file/${f.id}" loading="lazy" alt="">`}<div class="cap">${dmy(f.date).slice(0, 5)} ${esc(f.title || '')}</div></div>`).join('')}</div>`
-      : '<div class="muted small">Drop scans or photos here, press + Image / PDF, or paste a screenshot (Ctrl+V).</div>'}</div>`;
+      : '<div class="muted small">Drop scans or photos here, press + Image / PDF, or paste a screenshot (Ctrl+V).</div>'}</div>
+    ${fs.some(f => f.conclusion || f.findings) ? `<div class="freps"><h4>📋 Reports</h4>${fs.filter(f => f.conclusion || f.findings).map(f => `<div class="ostudy" data-f="${f.id}">
+      <div>${f.kind ? `<span class="kd">${esc(f.kind)}</span>` : ''}<b>${esc(f.title || f.name || '')}</b> <span class="muted small">${dmy(f.date)}</span></div>
+      ${f.conclusion ? `<div class="oc">${esc(f.conclusion)}</div>` : `<div class="small">${esc(f.findings.slice(0, 220))}${f.findings.length > 220 ? '…' : ''}</div>`}</div>`).join('')}</div>` : ''}`;
+  $$('.freps [data-f]').forEach(t => t.onclick = () => fileDialog(fs.find(f => f.id === +t.dataset.f)));
   $('#fUp').onchange = e => { uploadFiles(Array.from(e.target.files)); e.target.value = ''; };
   const d = $('#fDrop');
   d.ondragover = e => { e.preventDefault(); d.classList.add('over'); };

@@ -523,6 +523,12 @@ def plan_context(pdata, visit, family=None):
          'Past history: ' + (p.get('past_history') or '').replace('\n', '; ')]
     if family:
         L.append('Family (linked files): ' + '; '.join('%s: %s' % (f.get('relation'), (f.get('chronic') or '').replace('\n', ', ')) for f in family if f.get('chronic')))
+    reps = [f for f in pdata.get('files') or [] if f.get('conclusion') or f.get('findings')]
+    if reps:      # imaging / pathology reports typed or read into the file
+        L.append('IMAGING & PATHOLOGY REPORTS (newest first):')
+        for f in reps[:10]:
+            L.append('- %s %s %s: %s%s' % (f.get('date') or '', f.get('kind') or '', f.get('title') or '', (f.get('conclusion') or '').replace('\n', ' '),
+                                          (' | Findings: ' + f['findings'].replace('\n', ' ')[:600]) if f.get('findings') else ''))
     labs = {}
     for l in sorted(pdata['labs'], key=lambda x: x['date']):
         if l.get('value') is not None:
