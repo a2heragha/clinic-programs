@@ -1988,8 +1988,8 @@ async function showSetTab(tab) {
     const onSb = /supabase\.co/.test(m.sync_url || '');
     const moveCard = onSb ? '' : card('Move to the shared server «فهو يشفين»', `
       <div class="small muted" style="margin-bottom:6px">With the activation code from Dr. Azher this clinic leaves Google for the shared server.
-        <b>First</b> do it on the PC with the newest data — it uploads everything; then on every other PC and phone — each takes the data from the server.
-        Close the program on the other PCs before you start. Pictures already attached stay on the PCs (and on Google); new ones go to the server.</div>
+        Do it on <b>one</b> PC only: it takes the last changes of every device from Google, moves, and the other PCs and phones of the clinic follow by themselves.
+        Pictures already attached stay on the PCs (and on Google); new ones go to the server.</div>
       <div class="row"><label class="grow">Activation code<input id="mvC" data-lang="en" placeholder="XXXX-XXXX" style="letter-spacing:.15em;text-transform:uppercase" autocomplete="off"></label>
         <button class="primary" id="mvGo">Move this PC</button></div><div class="small" id="mvR" style="margin-top:6px"></div>`, ' style="max-width:820px"');
     pane.innerHTML = moveCard + card('Online version (Google)<span class="sp"></span><span id="syncSt" class="small" style="text-transform:none"></span>', `
@@ -2006,10 +2006,10 @@ async function showSetTab(tab) {
     showSync(); const syT = setInterval(() => { if (!$('#syncSt')) return clearInterval(syT); showSync(); }, 5000);
     if ($('#mvGo')) $('#mvGo').onclick = async () => {
       const code = $('#mvC').value.trim(); if (!code) return $('#mvC').focus();
-      if (!confirm('Move this PC to the shared server now?\n\nA backup is made first. After this, close the program and open it again.')) return;
+      if (!confirm('Move this clinic to the shared server now?\n\nA backup is made first; the program then starts again by itself.')) return;
       $('#mvR').textContent = '…';
       try { const r = await api('POST', '/api/move_server', { code });
-        $('#mvR').innerHTML = `<b style="color:var(--ok)">✓ Moved to «${esc(r.clinic || '')}».</b> Now <b>close the program and open it again</b> — it ${'uploads its data to the server (first PC) or takes the data from it (next PCs)'}. ${r.files_kept} attached files stay on this PC.`;
+        $('#mvR').innerHTML = `<b style="color:var(--ok)">✓ Moved to «${esc(r.clinic || '')}».</b> ${r.restart ? 'The program starts again by itself in a few seconds and uploads its data.' : 'Close the app and open it again.'} The other PCs and phones of this clinic follow by themselves within a minute (when they are on). ${r.files_kept} attached files stay on this PC.`;
         $('#mvGo').disabled = true; }
       catch (e) { $('#mvR').textContent = e.message; }
     };

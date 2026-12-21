@@ -429,6 +429,72 @@ def mirror_files():
     return n
 
 
+def move_local(conn, r):
+    """this device leaves Google for the shared server (r: the clinic's answer to its activation code)"""
+    import activate
+    try:
+        do_backup('before-move')
+    except Exception:
+        pass
+    old_url = cloudsync.meta_get(conn, 'sync_url', '') or CFG.get('sync_url') or ''
+    names = sorted(handoff.local_files(FILES_DIR))      # attached files already here stay here (and on Google)
+    with open(os.path.join(os.path.dirname(DB_PATH), 'files_moved.json'), 'w', encoding='utf-8') as f:
+        json.dump(names, f)
+    try:
+        os.remove(os.path.join(os.path.dirname(DB_PATH), 'handoff.json'))
+    except OSError:
+        pass
+    cloudsync.meta_set(conn, 'sync_url', cloudsync.SB_URL)
+    cloudsync.meta_set(conn, 'sync_token', r['token'])
+    cloudsync.meta_set(conn, 'old_sync_url', old_url)
+    cloudsync.meta_set(conn, 'sync_cursor', 0)
+    conn.execute("DELETE FROM meta WHERE k='ops_cursor'")      # a new change list on the new server
+    conn.execute('UPDATE appointments SET synced_at=NULL')
+    conn.execute('DELETE FROM sync_clinical')
+    for k in ('sync_patients_hash', 'sync_config_hash', 'sync_clinical_t'):
+        cloudsync.meta_set(conn, k, '')
+    conn.commit()
+    activate.save(CONFIG_PATH, r)
+    try:
+        handoff.remember_link(CONFIG_PATH, cloudsync.SB_URL, r['token'])
+    except Exception:
+        pass
+    handoff.STATE['readonly'] = True               # nothing more goes to Google from this run
+    handoff.STATE['enabled'] = False
+    open(os.path.join(os.path.dirname(DB_PATH), '.moved'), 'w').close()      # the next start begins the new change list
+    return len(names)
+
+
+def restart_after_move():
+    if 'ANDROID_ROOT' in os.environ:                # the phone: the app is opened again by hand
+        handoff.STATE['error'] = 'This clinic moved to the new server — close the app and open it again'
+        return
+    threading.Thread(target=lambda: (time.sleep(4), self_restart('moved to the shared server')), daemon=True).start()
+
+
+def move_watch():
+    """another device of this clinic moved it to the shared server (its note came through Google): follow it"""
+    time.sleep(60)
+    while True:
+        try:
+            c = connect(DB_PATH)
+            try:
+                url = (handoff.CTX.get('link') or ('', ''))[0] or cloudsync.meta_get(c, 'sync_url', '') or CFG.get('sync_url') or ''
+                note = cloudsync.meta_get(c, 'moved_to', '') or ''
+                if note and url and not cloudsync.is_sb(url) and not handoff.STATE.get('readonly'):
+                    r = json.loads(note)
+                    print(' This clinic moved to the shared server — this device follows it ...')
+                    with WRITE_LOCK:
+                        move_local(c, r)
+                    restart_after_move()
+                    return
+            finally:
+                c.close()
+        except Exception as e:
+            errlog.log('net', 'Following the move to the shared server: %s' % e)
+        time.sleep(30)
+
+
 def cloud_cleanup():
     """images already read by AI and older than 2 days: kept on this PC, taken off Google (less space there)"""
     if not handoff.STATE.get('multi') or handoff.STATE.get('readonly') or 'ANDROID_ROOT' in os.environ:
@@ -1054,7 +1120,7 @@ def lists(conn, user):
 
 META_KEYS = ['clinic_name', 'doctor_name', 'doctor_degree', 'clinic_address', 'clinic_phone', 'visit_price',
              'work_from', 'work_to', 'review_days', 'review_price', 'labreq_seeded', 'rx_layout_pre', 'rx_layout_plain', 'ai_key', 'ai_model', 'ai_model_ocr', 'ai_model_sum', 'ai_model_plan', 'ai_model_ref', 'ai_model_rep', 'ai_model_echo', 'ai_model_lab', 'ai_prompt_ocr', 'ai_prompt_sum', 'ai_prompt_plan', 'ai_prompt_ref', 'ai_prompt_rep', 'ai_prompt_echo', 'ai_prompt_lab', 'ai_model_chat', 'ai_prompt_chat', 'theme', 'wa_template', 'hdr_title', 'hdr_name', 'hdr_degree_en', 'hdr_lines', 'hdr_reg', 'hdr_phones', 'hdr_address',
-             'rx_header', 'rx_line_mm', 'rx_top_mm', 'rx_bottom_mm', 'rx_side_mm', 'rx_off_x', 'rx_off_y', 'rx_font_pt']
+             'rx_header', 'rx_line_mm', 'rx_top_mm', 'rx_bottom_mm', 'rx_side_mm', 'rx_off_x', 'rx_off_y', 'rx_font_pt', 'moved_to']
 
 
 # ------------------------------------------------------------------ auth
@@ -1270,7 +1336,7 @@ class Handler(BaseHTTPRequestHandler):
                         res = {'ok': True, 'rows': diag.send_once(connect, DB_PATH, WRITE_LOCK)}
                     except Exception as e:
                         raise ApiError('Not sent: %s' % e)
-                elif p0 in ('restore', 'ai_ocr', 'ai_report', 'ai_summary', 'ai_test', 'ai_plan', 'ai_doc', 'ai_chat', 'ai_chat_apply') and method == 'POST':
+                elif p0 in ('restore', 'move_server', 'ai_ocr', 'ai_report', 'ai_summary', 'ai_test', 'ai_plan', 'ai_doc', 'ai_chat', 'ai_chat_apply') and method == 'POST':
                     res = self._special(conn, p0, body, user)
                 elif method == 'GET':
                     res = self._get(conn, parts, qs, user)
@@ -1326,6 +1392,32 @@ class Handler(BaseHTTPRequestHandler):
                 out = features.ai_read_labs(m.get('ai_key'), m.get('ai_model_ocr') or m.get('ai_model'), data, r['mime'], tests, m.get('ai_prompt_ocr'))
                 out['file_date'] = r['date']
                 return out
+            if p0 == 'move_server':        # with the clinic's activation code, from Settings > Online
+                import activate
+                if user['role'] != 'doctor':
+                    raise ApiError('Doctor only', 403)
+                if cloudsync.is_sb(cloudsync.meta_get(conn, 'sync_url', '') or CFG.get('sync_url') or ''):
+                    raise ApiError('هذه الحاسبة على الخادم الجديد أصلاً')
+                try:
+                    r = activate._activate(b.get('code'))
+                except Exception as e:
+                    msg = str(e)
+                    raise ApiError('لا يوجد اتصال بالإنترنت' if ('urlopen' in msg or 'timed out' in msg or 'Errno' in msg) else msg)
+                if handoff.STATE.get('multi'):
+                    # the last changes of every device are taken from Google, then the note "moved" is put there:
+                    # the other devices read it and follow by themselves
+                    try:
+                        handoff.sync_round()
+                        with WRITE_LOCK:
+                            cloudsync.meta_set(conn, 'moved_to', json.dumps(dict(r), ensure_ascii=False))
+                            conn.commit()
+                        handoff.sync_round()
+                    except Exception as e:
+                        raise ApiError('Google could not be reached to tell the other devices — try again (%s)' % e)
+                with WRITE_LOCK:
+                    n = move_local(conn, r)
+                restart_after_move()
+                return {'ok': True, 'clinic': r.get('name'), 'files_kept': n, 'restart': 'ANDROID_ROOT' not in os.environ}
             if p0 == 'ai_report':          # an imaging / pathology report read into its fields
                 r = conn.execute('SELECT * FROM files WHERE id=?', (int(b.get('file_id') or 0),)).fetchone()
                 if not r:
@@ -1827,47 +1919,6 @@ class Handler(BaseHTTPRequestHandler):
             if method == 'DELETE':
                 conn.execute('DELETE FROM vocab WHERE kind=? AND name=?', (kind, b.get('name')))
                 return {'ok': True}
-        if p0 == 'move_server' and method == 'POST':
-            # from Google to the shared «فهو يشفين» server with the clinic's activation code: this PC uploads its data there
-            # (the first PC) or takes the data already there (the next PCs); old attached files stay on the PCs and on Google
-            import activate
-            if user['role'] != 'doctor':
-                raise ApiError('Doctor only', 403)
-            if cloudsync.is_sb(cloudsync.meta_get(conn, 'sync_url', '') or CFG.get('sync_url') or ''):
-                raise ApiError('هذه الحاسبة على الخادم الجديد أصلاً')
-            try:
-                r = activate._activate(b.get('code'))
-            except Exception as e:
-                msg = str(e)
-                raise ApiError('لا يوجد اتصال بالإنترنت' if ('urlopen' in msg or 'timed out' in msg or 'Errno' in msg) else msg)
-            try:
-                do_backup()
-            except Exception:
-                pass
-            old_url = cloudsync.meta_get(conn, 'sync_url', '') or CFG.get('sync_url') or ''
-            names = sorted(handoff.local_files(FILES_DIR))
-            with open(os.path.join(os.path.dirname(DB_PATH), 'files_moved.json'), 'w', encoding='utf-8') as f:
-                json.dump(names, f)
-            try:
-                os.remove(os.path.join(os.path.dirname(DB_PATH), 'handoff.json'))
-            except OSError:
-                pass
-            cloudsync.meta_set(conn, 'sync_url', cloudsync.SB_URL)
-            cloudsync.meta_set(conn, 'sync_token', r['token'])
-            cloudsync.meta_set(conn, 'old_sync_url', old_url)
-            cloudsync.meta_set(conn, 'sync_cursor', 0)
-            conn.execute("DELETE FROM meta WHERE k='ops_cursor'")      # a new change list on the new server
-            conn.execute('UPDATE appointments SET synced_at=NULL')
-            conn.execute('DELETE FROM sync_clinical')
-            for k in ('sync_patients_hash', 'sync_config_hash', 'sync_clinical_t'):
-                cloudsync.meta_set(conn, k, '')
-            activate.save(CONFIG_PATH, r)
-            try:
-                handoff.remember_link(CONFIG_PATH, cloudsync.SB_URL, r['token'])
-            except Exception:
-                pass
-            handoff.STATE['readonly'] = True       # nothing more goes to Google from this run
-            return {'ok': True, 'clinic': r.get('name'), 'files_kept': len(names)}
         if p0 == 'sync_config' and method == 'PUT':
             if (b.get('url') or '').strip() != (cloudsync.meta_get(conn, 'sync_url', '') or ''):
                 try:        # another Google script: its hand-over count starts again, so this device uploads its data there
@@ -2059,6 +2110,18 @@ def main():
         activate.run(CONFIG_PATH, int(CFG['port']), (lambda u: None) if '--no-browser' in sys.argv else open_browser)
         CFG.update(load_config())
     handoff.TITLE = 'فهو يشفين' + (' — ' + CFG['clinic_name'] if CFG.get('clinic_name') else '')
+    moved = os.path.join(os.path.dirname(DB_PATH), '.moved')
+    if os.path.exists(moved) and os.path.exists(DB_PATH):       # just moved to the shared server: its change list starts here
+        try:
+            c0 = sqlite3.connect(DB_PATH)
+            c0.execute("DELETE FROM meta WHERE k='ops_cursor'")
+            c0.commit()
+            c0.close()
+            for f in (moved, os.path.join(os.path.dirname(DB_PATH), 'handoff.json')):
+                if os.path.exists(f):
+                    os.remove(f)
+        except Exception as e:
+            print(' After the move: %s' % e)
     handoff.startup(CFG, DB_PATH, FILES_DIR, WRITE_LOCK)     # several PCs: fetch the newest data before opening it
     conn = db()
     init_schema(conn)
@@ -2105,6 +2168,7 @@ def main():
     threading.Thread(target=backup_loop, daemon=True).start()
     threading.Thread(target=cleanup_loop, daemon=True).start()
     threading.Thread(target=profile_loop, daemon=True).start()
+    threading.Thread(target=move_watch, daemon=True).start()
     threading.Thread(target=desktop_shortcut, daemon=True).start()
     handoff.CTX['on_gone'] = keep_local          # an image another PC took off Google: this PC keeps its copy too
     threading.Thread(target=watchdog, args=(port,), daemon=True, name='watchdog').start()
