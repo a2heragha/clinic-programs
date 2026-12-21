@@ -513,7 +513,7 @@ def patient_full(conn, pid, user):
 
 
 # ------------------------------------------------------------------ visits
-VISIT_TEXT = ['complaint', 'exam', 'diagnosis', 'plan', 'imaging', 'notes', 'onc']
+VISIT_TEXT = ['complaint', 'exam', 'diagnosis', 'plan', 'imaging', 'notes', 'onc', 'referral']
 VISIT_INT = ['bp_sys', 'bp_dia', 'hr', 'rr', 'spo2']
 VISIT_REAL = ['temp', 'weight', 'height', 'rbs', 'price', 'waist']
 

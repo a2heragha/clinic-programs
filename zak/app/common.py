@@ -186,6 +186,7 @@ def init_schema(conn):
     add('patients', 'onc', 'TEXT')                         # oncology: diagnosis, staging, regimens, radiotherapy (JSON)
     add('patients', 'doctor', 'TEXT')                      # shared clinics: whose patient this is (set by the doctor who first sees him)
     add('patients', 'referred_by', 'TEXT')                 # who sent the patient
+    add('visits', 'referral', 'TEXT')                      # oncology: what the referral letter says (step 1 of the visit)
     move_referrals(conn)
     add('files', 'seen', 'INTEGER DEFAULT 1')                # 0 = brought by the secretary, not opened by the doctor yet
     add('rx_templates', 'complaint', 'TEXT')

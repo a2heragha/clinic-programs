@@ -75,7 +75,8 @@
         ${dx.ecog !== undefined && dx.ecog !== '' ? `<span>ECOG ${esc(dx.ecog)}</span>` : ''}${dx.intent ? `<span>${esc(dx.intent)}</span>` : ''}${dx.plan ? `<span>Treatment: ${esc(dx.plan)}</span>` : ''}${dx.note ? `<span class="st">${esc(dx.note)}</span>` : ''}
         ${Object.entries(dx.bio || {}).filter(e => e[1]).map(([k, v]) => `<span class="bio">${esc(k)}: ${esc(v)}</span>`).join('')}</div>`
         : '<div class="muted">No oncology diagnosis yet — press Edit.</div>'}
-      <div class="olinks"><a href="https://www.nccn.org/guidelines/category_1" target="_blank">NCCN guidelines ↗</a><a href="https://www.esmo.org/guidelines" target="_blank">ESMO guidelines ↗</a></div></div>
+      <div class="olinks"><button class="primary" id="oGuide">📘 Guidelines for this patient</button><span class="muted small">NCCN / ESMO summary · ${esc(ONC.GUIDE_VER || '')}</span></div></div>
+    <div class="card onc" id="oFuCard"></div>
     <div class="card onc"><h3>🏥 Hospital &amp; blood<span class="sp"></span>${dx.abo ? `<span class="ochips"><span class="st">🩸 ${esc(dx.abo)}</span></span>` : ''}</h3>
       <div class="orow"><button id="oAdm">🏥 Admission request</button><button id="oTx">🩸 Blood transfusion request</button></div></div>
     <div class="card onc"><h3>💉 Regimens<span class="sp"></span><button class="small primary" id="oReg">+ Start a regimen</button></h3>
@@ -100,6 +101,8 @@
     <div class="card onc"><h3>📈 Tumour markers</h3><div class="ochips">${['CEA', 'CA153', 'CA125', 'CA199', 'AFP', 'BHCG', 'LDH', 'PSA'].map(c => { const l = lastLab(c);
       const t = (L.lab_tests || []).find(x => x.code === c); return t ? `<button class="small" data-mk="${c}">${esc(t.name)}${l ? ` <b>${esc(l.value)}</b> <span class="muted">${dmy(l.date)}</span>` : ''}</button>` : ''; }).join('')}</div></div>`;
     $('#oDx').onclick = editDx;
+    $('#oGuide').onclick = () => ONC.showGuide(dx.site, ONC.treatments());
+    fuCard();
     $('#oAdm').onclick = admissionDialog;
     $('#oTx').onclick = transfusionDialog;
     $('#oReg').onclick = () => editReg(null);
@@ -333,6 +336,91 @@
       ${(c.doses || []).map(d => `<tr><td>${esc(d.drug)}</td><td>${d.dose} ${d.unit}</td><td>${d.red ? d.red + '%' : '—'}</td><td><b>${d.final || ''} mg</b></td></tr>`).join('')}</table>
       ${c.ok === false ? '<p><b>Cycle held.</b></p>' : ''}<p style="margin-top:4mm">${esc(c.by || '')}</p>`);
   }
+
+
+  // ------------------------------------------------------------------ what the patient received, and the follow-up after it
+  ONC.treatments = function () {
+    const o = onc(), dx = o.dx || {}, plan = String(dx.plan || '').toLowerCase(), out = [];
+    if ((o.regimens || []).length || /chemo|كيمي|biolog|بايولوج|immuno|hormon|هرمون/.test(plan)) out.push('chemo');
+    if ((o.rt || []).length || /radio|اشعاع|إشعاع|iodine|اليود/.test(plan)) out.push('radio');
+    return out;
+  };
+  function treatmentEnd() {      // the last cycle or the end of the last radiotherapy course
+    const o = onc(); let d = '';
+    for (const v of P.visits || []) if (vonc(v).reg && v.date > d) d = v.date;
+    for (const x of o.rt || []) if ((x.end || x.start || '') > d) d = x.end || x.start;
+    return d;
+  }
+  function fuCard() {
+    const box = document.getElementById('oFuCard'); if (!box) return;
+    const o = onc(), g = ONC.guideFor((o.dx || {}).site), end = o.fu_end || treatmentEnd();
+    const today = typeof todayISO === 'function' ? todayISO() : new Date().toISOString().slice(0, 10);
+    const sch = g && end ? ONC.schedule(g, end, 5) : [];
+    const booked = new Set((P.appointments || []).map(a => a.date));
+    const next = sch.filter(x => x.date >= today).slice(0, 6);
+    box.innerHTML = `<h3>🗓️ Follow-up after treatment<span class="sp"></span>${g ? `<span class="muted small">${esc(g.title)}</span>` : ''}</h3>
+      <div class="row" style="align-items:flex-end"><label>End of treatment<input type="date" id="fuEnd" value="${esc(end)}"></label>
+        <span class="muted small">${o.fu_end ? 'entered by hand' : end ? 'from the last cycle / radiotherapy' : 'enter the date the last treatment ended'}</span></div>
+      ${!g ? '<div class="muted">Record the primary site in Diagnosis &amp; staging to get the schedule.</div>' : !end ? '' :
+        `<table class="t otab"><tr><th>Date</th><th>After</th><th>Visit</th><th></th></tr>${next.map(x => `<tr><td>${dmy(x.date)}</td><td>${x.month < 24 ? Math.round(x.month) + ' months' : (Math.round(x.month / 6) / 2) + ' years'}</td><td>${esc(x.what)}</td>
+          <td>${booked.has(x.date) ? '✓ booked' : `<button class="small" data-book="${x.date}" data-what="${esc(x.what)}">📅 Book</button>`}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">No visit left in the first 5 years.</td></tr>'}</table>
+        <div class="small muted">${sch.length} visits planned over 5 years · extra tests: open 📘 Guidelines.</div>`}`;
+    $('#fuEnd').onchange = async () => { const o2 = onc(); o2.fu_end = $('#fuEnd').value; await saveOnc(o2); fuCard(); };
+    $$('[data-book]', box).forEach(b => b.onclick = async () => {
+      try { await api('POST', '/api/appt', { date: b.dataset.book, patient_id: P.patient.id, name: P.patient.name, phone: P.patient.phone || '', note: 'Oncology follow-up: ' + b.dataset.what });
+        P = await api('GET', '/api/patient/' + P.patient.id); fuCard(); toast('Booked ' + dmy(b.dataset.book)); } catch (e) { toast(e.message, true); }
+    });
+  }
+
+  // ------------------------------------------------------------------ the oncology visit: referral → investigations → history → plan
+  // the same fields and saving as every visit, set out in the order the oncologist works
+  function oncVisit() {
+    const card = document.querySelector('#vedit .vcard');
+    if (!card || card.dataset.onc === '1' || !P || !P.patient) return;
+    card.dataset.onc = '1';
+    const x = (P.visits || []).find(v => v.id === (typeof VIS !== 'undefined' && VIS.id)) || {};
+    const soap = $('.soap2', card), sf = c => $('.sf-' + c, card);
+    const refs = (P.files || []).filter(f => /^referral/i.test(f.title || ''));
+    const docs = (P.files || []).filter(f => !/^referral/i.test(f.title || ''));
+    const step = (n, icon, title, body, tools) => `<section class="ostep" data-step="${n}"><div class="osh"><span class="onum">${n}</span>${icon} ${title}<span class="sp"></span>${tools || ''}</div><div class="osb">${body}</div></section>`;
+    const flow = document.createElement('div'); flow.className = 'oflow';
+    flow.innerHTML =
+      step(1, '📨', 'Referral', `<div class="row" style="align-items:center"><label class="grow">Referred by<input id="oRefBy" data-lang="ar" dir="rtl" list="refList2" value="${esc(P.patient.referred_by || '')}" placeholder="الطبيب أو الجهة المرسلة"><datalist id="refList2">${(L.referrers || []).map(r => `<option>${esc(r)}</option>`).join('')}</datalist></label></div>
+        ${(() => { const d = onc().dx || {}; const bits = [d.site, d.histology, d.stage && 'Stage ' + d.stage, d.note, d.plan && 'Treatment: ' + d.plan].filter(Boolean);
+          return bits.length ? `<div class="ochips"><span class="muted small">In the file:</span>${bits.map(b => `<span>${esc(b)}</span>`).join('')}</div>` : ''; })()}
+        <textarea id="oRefTx" rows="3" dir="auto" placeholder="What the referral letter says — diagnosis, pathology, treatment so far, the question asked">${esc(x.referral || '')}</textarea>
+        <div class="ofiles">${refs.map(f => `<button class="small" data-of="${f.id}">📄 ${esc(f.title)} <span class="muted">${dmy(f.date)}</span></button>`).join('')}</div>`,
+        `<label class="small filebtn">📎 Attach the letter<input type="file" id="oRefF" accept="image/*,application/pdf" multiple hidden></label>`) +
+      step(2, '🔬', 'Investigations', `<div id="oInvLabs"></div><div class="ofiles">${docs.map(f => `<button class="small" data-of="${f.id}">${/pdf/.test(f.mime || '') ? '📄' : '🖼️'} ${esc(f.title || f.name || 'file')} <span class="muted">${dmy(f.date)}</span></button>`).join('') || '<span class="muted small">No pathology or imaging files yet.</span>'}</div><div id="oInvImg"></div>`,
+        `<label class="small filebtn">📎 Add pathology / imaging<input type="file" id="oInvF" accept="image/*,application/pdf" multiple hidden></label>`) +
+      step(3, '📝', 'History & examination', `<div id="oHist"></div>`) +
+      step(4, '🎯', 'Treatment plan', `<div id="oPlan"></div><div class="orow"><button class="small primary" id="oVGuide">📘 Guidelines for this patient</button><button class="small" id="oVTab">🎗️ Staging · regimens · follow-up</button></div>`);
+    soap.prepend(flow);
+    // the visit's own fields move into their steps (their typing and saving stay as they are)
+    const inv = $('#oInvImg', flow), hist = $('#oHist', flow), plan = $('#oPlan', flow);
+    if (sf('i')) inv.append(sf('i'));
+    const vit = $('.vitals', card); if (vit) hist.append(vit);
+    if (sf('s')) hist.append(sf('s')); if (sf('o')) hist.append(sf('o'));
+    if (sf('a')) plan.append(sf('a')); if (sf('p')) plan.append(sf('p'));
+    const labs = document.getElementById('labsCard'); if (labs) $('#oInvLabs', flow).append(labs);
+    const sum = document.getElementById('summary'); if (sum) hist.prepend(sum);
+    const due = document.getElementById('dueCard'); if (due) due.classList.add('hidden');      // the internist's care gaps
+    const vi = $('.vinfo', card); if (vi) vi.classList.add('hidden');
+    // saving
+    $('#oRefTx', flow).addEventListener('input', e => visitChanged('referral', e.target.value));
+    $('#oRefBy', flow).addEventListener('change', async e => { await api('PUT', '/api/patient/' + P.patient.id, { referred_by: e.target.value.trim() }); P.patient.referred_by = e.target.value.trim(); });
+    const up = async (inp, title) => {
+      for (const f of inp.files) { try { const pl = await fileToPayload(f);
+        await api('POST', '/api/file', Object.assign(pl, { patient_id: P.patient.id, visit_id: VIS.id, date: x.date || todayISO(), name: f.name, title: title || f.name.replace(/\.[^.]+$/, '').slice(0, 40) })); } catch (e) { toast(e.message, true); } }
+      inp.value = ''; await reloadPatient(); toast('Attached');
+    };
+    $('#oRefF', flow).onchange = e => up(e.target, 'Referral letter');
+    $('#oInvF', flow).onchange = e => up(e.target);
+    $$('[data-of]', flow).forEach(b => b.onclick = () => { const f = P.files.find(y => y.id === +b.dataset.of); if (f) fileDialog(f); });
+    $('#oVGuide', flow).onclick = () => ONC.showGuide((onc().dx || {}).site, ONC.treatments());
+    $('#oVTab', flow).onclick = () => { ptShow('onc'); ONC.render(); };
+  }
+  new MutationObserver(() => { if (isOnc()) oncVisit(); }).observe(document.body, { childList: true, subtree: true });
 
   // ------------------------------------------------------------------ joining the patient screen (oncology clinics only)
   const _ll = window.loadLists;

@@ -617,3 +617,15 @@ html.dark .lsug{background:#0e1a2a}
 .warn{color:#b91c1c}
 .vdoc.other{background:#fff4e5;color:#9a4b00;border:1px dashed #f59e0b}
 .flag.pdoc{background:#eef2ff;color:#3730a3;cursor:pointer}
+/* oncology visit: referral → investigations → history → plan */
+.oflow{display:flex;flex-direction:column;gap:10px;margin-bottom:10px}
+.ostep{border:1px solid #dbe4f0;border-radius:12px;background:#fff;overflow:hidden}
+.osh{display:flex;align-items:center;gap:8px;padding:8px 12px;background:#f1f5fb;font-weight:700;color:#1e3a5f}
+.onum{width:24px;height:24px;border-radius:50%;background:#1e3a8a;color:#fff;display:grid;place-items:center;font-size:13px}
+.osb{padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.osb textarea{width:100%;box-sizing:border-box}
+.ofiles{display:flex;flex-wrap:wrap;gap:6px}
+.filebtn{cursor:pointer;border:1px solid #cbd5e1;border-radius:8px;padding:3px 10px;background:#fff;font-weight:600}
+.osb .vitals{margin:0}
+.ostep .sf{margin:0}
+ul.gl{margin:4px 0 8px;padding-inline-start:20px}ul.gl li{margin:3px 0}
