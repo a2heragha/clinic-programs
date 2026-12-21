@@ -1827,6 +1827,47 @@ class Handler(BaseHTTPRequestHandler):
             if method == 'DELETE':
                 conn.execute('DELETE FROM vocab WHERE kind=? AND name=?', (kind, b.get('name')))
                 return {'ok': True}
+        if p0 == 'move_server' and method == 'POST':
+            # from Google to the shared «فهو يشفين» server with the clinic's activation code: this PC uploads its data there
+            # (the first PC) or takes the data already there (the next PCs); old attached files stay on the PCs and on Google
+            import activate
+            if user['role'] != 'doctor':
+                raise ApiError('Doctor only', 403)
+            if cloudsync.is_sb(cloudsync.meta_get(conn, 'sync_url', '') or CFG.get('sync_url') or ''):
+                raise ApiError('هذه الحاسبة على الخادم الجديد أصلاً')
+            try:
+                r = activate._activate(b.get('code'))
+            except Exception as e:
+                msg = str(e)
+                raise ApiError('لا يوجد اتصال بالإنترنت' if ('urlopen' in msg or 'timed out' in msg or 'Errno' in msg) else msg)
+            try:
+                do_backup()
+            except Exception:
+                pass
+            old_url = cloudsync.meta_get(conn, 'sync_url', '') or CFG.get('sync_url') or ''
+            names = sorted(handoff.local_files(FILES_DIR))
+            with open(os.path.join(os.path.dirname(DB_PATH), 'files_moved.json'), 'w', encoding='utf-8') as f:
+                json.dump(names, f)
+            try:
+                os.remove(os.path.join(os.path.dirname(DB_PATH), 'handoff.json'))
+            except OSError:
+                pass
+            cloudsync.meta_set(conn, 'sync_url', cloudsync.SB_URL)
+            cloudsync.meta_set(conn, 'sync_token', r['token'])
+            cloudsync.meta_set(conn, 'old_sync_url', old_url)
+            cloudsync.meta_set(conn, 'sync_cursor', 0)
+            conn.execute("DELETE FROM meta WHERE k='ops_cursor'")      # a new change list on the new server
+            conn.execute('UPDATE appointments SET synced_at=NULL')
+            conn.execute('DELETE FROM sync_clinical')
+            for k in ('sync_patients_hash', 'sync_config_hash', 'sync_clinical_t'):
+                cloudsync.meta_set(conn, k, '')
+            activate.save(CONFIG_PATH, r)
+            try:
+                handoff.remember_link(CONFIG_PATH, cloudsync.SB_URL, r['token'])
+            except Exception:
+                pass
+            handoff.STATE['readonly'] = True       # nothing more goes to Google from this run
+            return {'ok': True, 'clinic': r.get('name'), 'files_kept': len(names)}
         if p0 == 'sync_config' and method == 'PUT':
             if (b.get('url') or '').strip() != (cloudsync.meta_get(conn, 'sync_url', '') or ''):
                 try:        # another Google script: its hand-over count starts again, so this device uploads its data there

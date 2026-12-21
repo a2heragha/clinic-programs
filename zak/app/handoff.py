@@ -363,6 +363,17 @@ def local_files(files_dir):
     return local
 
 
+def skip_up(files_dir):
+    """files this PC had before it moved to the shared server: they stay on the PCs (and on Google), not sent again"""
+    if 'skip_up' not in CTX:
+        try:
+            with open(os.path.join(os.path.dirname(files_dir), 'files_moved.json'), encoding='utf-8') as f:
+                CTX['skip_up'] = set(json.load(f))
+        except Exception:
+            CTX['skip_up'] = set()
+    return CTX['skip_up']
+
+
 def sync_files(files_dir, up=True, down=True, limit=None):
     r0 = _call('files_list')
     names = set(r0.get('names') or [])
@@ -380,8 +391,9 @@ def sync_files(files_dir, up=True, down=True, limit=None):
                     _log('files', 'keeping %s: %s' % (name, e))
     n = 0
     if up:
+        skip = skip_up(files_dir)
         for name, full in local.items():
-            if name not in names and name not in gone:
+            if name not in names and name not in gone and name not in skip:
                 with open(full, 'rb') as f:
                     _call('file_put', timeout=300, fname=name, data=base64.b64encode(f.read()).decode('ascii'))
                 names.add(name)
@@ -406,7 +418,7 @@ def sync_files(files_dir, up=True, down=True, limit=None):
 
 def upload_new_files(limit=3):
     """while running: upload attached files Google does not have yet — no Drive listing when nothing is new"""
-    if 'remote' in CTX and not (set(local_files(CTX['files'])) - CTX['remote']):
+    if 'remote' in CTX and not (set(local_files(CTX['files'])) - CTX['remote'] - skip_up(CTX['files'])):
         return
     sync_files(CTX['files'], up=True, down=False, limit=limit)
 

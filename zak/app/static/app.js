@@ -1985,7 +1985,14 @@ async function showSetTab(tab) {
         ${dups.map(n => `<div><a href="#" data-dq="${esc(n)}" class="ar">${esc(n)}</a></div>`).join('')}` : '<div class="muted small">None.</div>', ' style="max-width:820px"');
     $$('[data-dq]').forEach(a => a.onclick = e => { e.preventDefault(); const q = $('#q'); q.value = a.dataset.dq; q.dispatchEvent(new Event('input')); q.focus(); });
   } else if (tab === 'online') {
-    pane.innerHTML = card('Online version (Google)<span class="sp"></span><span id="syncSt" class="small" style="text-transform:none"></span>', `
+    const onSb = /supabase\.co/.test(m.sync_url || '');
+    const moveCard = onSb ? '' : card('Move to the shared server «فهو يشفين»', `
+      <div class="small muted" style="margin-bottom:6px">With the activation code from Dr. Azher this clinic leaves Google for the shared server.
+        <b>First</b> do it on the PC with the newest data — it uploads everything; then on every other PC and phone — each takes the data from the server.
+        Close the program on the other PCs before you start. Pictures already attached stay on the PCs (and on Google); new ones go to the server.</div>
+      <div class="row"><label class="grow">Activation code<input id="mvC" data-lang="en" placeholder="XXXX-XXXX" style="letter-spacing:.15em;text-transform:uppercase" autocomplete="off"></label>
+        <button class="primary" id="mvGo">Move this PC</button></div><div class="small" id="mvR" style="margin-top:6px"></div>`, ' style="max-width:820px"');
+    pane.innerHTML = moveCard + card('Online version (Google)<span class="sp"></span><span id="syncSt" class="small" style="text-transform:none"></span>', `
       <div class="small muted" style="margin-bottom:6px">Phone page for the secretary (Arabic) and the doctor (English, view only), working from anywhere. Follow the guide in the <b>google</b> folder (دليل الإعداد) once, then paste the link and the token here.</div>
       <div class="row"><label class="grow">Web app link (ends with /exec)<input id="syUrl" data-lang="en" value="${esc(m.sync_url || '')}" placeholder="https://script.google.com/macros/s/…/exec"></label></div>
       <div class="row" style="margin-top:6px"><label class="grow">Sync token<input id="syTok" data-lang="en" type="password" placeholder="${m.sync_url ? 'saved — type only to change it' : 'from the setup step in Google'}"></label></div>
@@ -1997,6 +2004,15 @@ async function showSetTab(tab) {
       $('#syInfo').innerHTML = z.url ? `Last sync: ${esc(z.last_ok || '—')} · waiting to upload: ${z.pending} · from phone: ${z.pulled} appointments, ${z.new_patients} new patients · doctor summaries: ${esc(z.clinical_last || '—')} · Drive backup: ${esc(z.backup_last || '—')}` : '';
     };
     showSync(); const syT = setInterval(() => { if (!$('#syncSt')) return clearInterval(syT); showSync(); }, 5000);
+    if ($('#mvGo')) $('#mvGo').onclick = async () => {
+      const code = $('#mvC').value.trim(); if (!code) return $('#mvC').focus();
+      if (!confirm('Move this PC to the shared server now?\n\nA backup is made first. After this, close the program and open it again.')) return;
+      $('#mvR').textContent = '…';
+      try { const r = await api('POST', '/api/move_server', { code });
+        $('#mvR').innerHTML = `<b style="color:var(--ok)">✓ Moved to «${esc(r.clinic || '')}».</b> Now <b>close the program and open it again</b> — it ${'uploads its data to the server (first PC) or takes the data from it (next PCs)'}. ${r.files_kept} attached files stay on this PC.`;
+        $('#mvGo').disabled = true; }
+      catch (e) { $('#mvR').textContent = e.message; }
+    };
     $('#sySave').onclick = async () => { try { await api('PUT', '/api/sync_config', { url: $('#syUrl').value, token: $('#syTok').value }); await api('POST', '/api/sync_now', {}); $('#syTok').value = ''; toast('Saved — first upload of all patients may take a few minutes'); } catch (e) { toast(e.message, true); } };
     $('#syNow').onclick = async () => { await api('POST', '/api/sync_now', {}); toast('Syncing…'); };
     $('#syBk').onclick = async () => { await api('POST', '/api/sync_now', { backup: 1 }); toast('Syncing + uploading a full backup…'); };
