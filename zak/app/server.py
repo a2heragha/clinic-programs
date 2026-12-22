@@ -1232,29 +1232,18 @@ def thread_stacks():
     return '\n'.join('--- %s\n%s' % (names.get(i, i), ''.join(tb.format_stack(f))) for i, f in sys._current_frames().items())
 
 
-LIVE = {'write_t': 0.0}
-
-
-def live_update():
-    """a new version was downloaded: use it without Close/Open — once nothing was saved for 2 minutes and every change
-    is on the server; the program restarts by itself in a few seconds and the open pages reload when they are idle"""
-    if os.environ.get('ANDROID_ROOT') or os.environ.get('CLINIC_PHONE'):
-        return                                       # the phone app takes the new version when it is opened again
-    time.sleep(90)
-    while True:
-        time.sleep(30)
-        try:
-            if not updater.STATE.get('staged') or not os.path.isdir(updater.CTX.get('app', '') + '.staged'):
-                continue
-            if time.time() - LIVE['write_t'] < 120 or WRITE_LOCK.since:
-                continue
-            if handoff.STATE.get('multi') and (handoff.STATE.get('offline') or handoff.pending_now()):
-                continue                             # something not on the server yet: wait
-            if handoff.STATE.get('closing'):
-                continue
-            self_restart('new version ' + str(updater.STATE.get('staged')))
-        except Exception as e:
-            errlog.log('update', 'live update: %s' % e)
+def phone_restart():
+    """the phone app: the program runs inside it — start the app again (Android opens it after a moment)"""
+    from java import jclass, cast
+    Bridge = jclass('iq.zak.clinic.Bridge')
+    act = Bridge.INSTANCE.getActivity().get()
+    Intent, PI, Sys = jclass('android.content.Intent'), jclass('android.app.PendingIntent'), jclass('java.lang.System')
+    i = act.getPackageManager().getLaunchIntentForPackage(act.getPackageName())
+    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK)
+    pi = PI.getActivity(act, 7, i, PI.FLAG_IMMUTABLE | PI.FLAG_CANCEL_CURRENT)
+    am = cast(jclass('android.app.AlarmManager'), act.getSystemService('alarm'))
+    am.set(1, Sys.currentTimeMillis() + 900, pi)       # RTC
+    Bridge.quit()
 
 
 def self_restart(why):
@@ -1415,18 +1404,31 @@ class Handler(BaseHTTPRequestHandler):
                         threading.Thread(target=_close_later, args=(0.3 if ok else 10,), daemon=True).start()   # uploaded: closes at once
                         res = {'ok': True, 'uploaded': ok, 'handoff': handoff.STATE['enabled']}
                 elif p0 == 'update_now' and method == 'POST':      # the blinking «update» button: use the new version now
-                    if os.environ.get('ANDROID_ROOT') or os.environ.get('CLINIC_PHONE'):
-                        raise ApiError('أغلق التطبيق وافتحه لاستعمال النسخة الجديدة')
                     if not updater.STATE.get('staged'):
                         raise ApiError('No update is waiting')
+                    phone = 'ANDROID_ROOT' in os.environ
+                    if phone:
+                        try:
+                            from java import jclass  # noqa: F401  (only inside the phone app)
+                        except Exception:
+                            raise ApiError('أغلق التطبيق وافتحه لاستعمال النسخة الجديدة')
+
                     def _upd():
                         if handoff.STATE.get('multi'):
                             try:
-                                handoff.sync_round()           # the last changes to the server first (kept on this PC anyway)
+                                handoff.sync_round()           # the last changes to the server first (kept on this device anyway)
                             except Exception as e:
                                 errlog.log('update', 'before update: %s' % e)
                         time.sleep(0.5)
-                        self_restart('update button')
+                        errlog.log('update', 'Update button: restarting')
+                        if phone:
+                            try:
+                                handoff.final_push()
+                            except Exception:
+                                pass
+                            phone_restart()
+                        else:
+                            self_restart('update button')
                     threading.Thread(target=_upd, daemon=True).start()
                     res = {'ok': True}
                 elif p0 == 'diag_now' and method == 'POST':
@@ -1448,7 +1450,6 @@ class Handler(BaseHTTPRequestHandler):
                         except Exception:
                             conn.rollback()
                             raise
-                    LIVE['write_t'] = time.time()
                     handoff.wake()                 # to the other devices now, not at the next round
             finally:
                 conn.close()
@@ -2321,7 +2322,6 @@ def main():
             pass
     try:
         updater.loop()
-        threading.Thread(target=live_update, name='live-update', daemon=True).start()
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
