@@ -27,6 +27,8 @@ def connect(path):
     conn.execute('PRAGMA journal_mode=WAL')
     conn.execute('PRAGMA foreign_keys=ON')
     conn.execute('PRAGMA synchronous=NORMAL')
+    conn.execute('PRAGMA cache_size=-16000')        # 16 MB of the database kept in memory
+    conn.execute('PRAGMA temp_store=MEMORY')
     return conn
 
 
@@ -197,6 +199,7 @@ def init_schema(conn):
     add('rx_templates', 'exam', 'TEXT')
     add('rx_templates', 'follow_days', 'INTEGER')
     conn.execute('CREATE INDEX IF NOT EXISTS ix_appt_visit ON appointments(visit_id)')
+    conn.execute('CREATE INDEX IF NOT EXISTS ix_appt_pat ON appointments(patient_id, date)')
     conn.execute('CREATE TABLE IF NOT EXISTS file_archive (path TEXT PRIMARY KEY, local TEXT, at TEXT)')   # attached file → its place in «صور المرضى»
     conn.execute('CREATE TABLE IF NOT EXISTS ai_summaries (patient_id INTEGER PRIMARY KEY, h TEXT, text TEXT, at TEXT)')
     if not conn.execute("SELECT 1 FROM meta WHERE k='visit_tpl_seeded'").fetchone():

@@ -189,13 +189,24 @@ def _post(url, data, timeout):
             if 'UnknownHost' in name or 'NoRouteToHost' in name or 'ENETUNREACH' in name:
                 raise urllib.error.URLError('No internet connection (%s)' % e)
             raise ConnectionError(str(e))
-    req = urllib.request.Request(url, data=data, headers=_headers(url), method='POST')
+    h = _headers(url)
+    if is_sb(url):
+        h['Accept-Encoding'] = 'gzip'           # the server's answers come compressed (the Android connection does this itself)
+    req = urllib.request.Request(url, data=data, headers=h, method='POST')
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:    # Apps Script answers with a redirect; urllib follows it
-            return r.read().decode('utf-8')
+            raw = r.read()
+            if r.headers.get('Content-Encoding') == 'gzip':
+                import gzip
+                raw = gzip.decompress(raw)
+            return raw.decode('utf-8')
     except urllib.error.HTTPError as e:                            # Supabase: the error comes as JSON with a 4xx/5xx code
         if is_sb(url):
-            return e.read().decode('utf-8', 'replace')
+            raw = e.read()
+            if e.headers.get('Content-Encoding') == 'gzip':
+                import gzip
+                raw = gzip.decompress(raw)
+            return raw.decode('utf-8', 'replace')
         raise
 
 

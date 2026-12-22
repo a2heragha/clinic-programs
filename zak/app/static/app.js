@@ -278,10 +278,10 @@ async function cloudDot() {
 }
 function startApp() {
   $('#top').classList.remove('hidden');
-  if (ME.role === 'doctor') { cloudDot(); setInterval(cloudDot, 30000); healthCheck(); setInterval(healthCheck, 10 * 60000); }
+  if (ME.role === 'doctor') { cloudDot(); setInterval(() => { if (!document.hidden) cloudDot(); }, 30000); healthCheck(); setInterval(healthCheck, 10 * 60000); }
   decorateNav();
   document.body.classList.toggle('sec', ME.role !== 'doctor');
-  if (window.pcCheck) { pcCheck(); setInterval(pcCheck, 10000); }
+  if (window.pcCheck) { pcCheck(); setInterval(() => { if (!document.hidden) pcCheck(); }, 15000); }      // not while the window is hidden
   $('#who').textContent = ME.name + ' ⏻';
   $('#who').onclick = async () => { await flushed(); await api('POST', '/api/logout'); ME = null; location.hash = ''; showLogin(); };
   $$('#nav [data-go]').forEach(b => b.onclick = () => { location.hash = b.dataset.go; });
@@ -331,7 +331,7 @@ async function route() {
   };
   const hide = () => { box.classList.add('hidden'); };
   const open = p => { hide(); q.value = ''; location.hash = '#/p/' + p.id; };
-  q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(async () => { if (!q.value.trim()) return hide(); items = await api('GET', '/api/search?q=' + encodeURIComponent(q.value)); sel = 0; render(); }, 150); });
+  q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(async () => { if (!q.value.trim()) return hide(); const asked = q.value, r = await api('GET', '/api/search?q=' + encodeURIComponent(asked)); if (asked !== q.value) return; items = r; sel = 0; render(); }, 150); });   // an older answer arriving late is ignored
   q.addEventListener('keydown', e => {
     if (e.key === 'ArrowDown') { sel = Math.min(items.length - 1, sel + 1); render(); e.preventDefault(); }
     else if (e.key === 'ArrowUp') { sel = Math.max(0, sel - 1); render(); e.preventDefault(); }
@@ -447,7 +447,7 @@ async function viewToday(v, date) {
   if (TODAY_TIMER) clearInterval(TODAY_TIMER);
   TODAY_TIMER = setInterval(() => {
     const cur = new URLSearchParams(location.hash.split('?')[1] || '').get('date') || todayISO();
-    if (location.hash.startsWith('#/today') && cur === date && !document.activeElement.closest('#view input')) viewToday(v, date);
+    if (!document.hidden && location.hash.startsWith('#/today') && cur === date && !document.activeElement.closest('#view input')) viewToday(v, date);
   }, 30000);
   ROUTE_CLEANUP = () => { if (TODAY_TIMER) { clearInterval(TODAY_TIMER); TODAY_TIMER = null; } };
 }

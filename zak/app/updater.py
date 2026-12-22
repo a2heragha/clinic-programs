@@ -284,10 +284,12 @@ def boot(app_dir, config_path, online=True):
                 return rollback(pending)
             _write(_p('.update_pending'), pending)
             return False
-        if online:
+        # no look on GitHub before the start (it made every start wait for the internet): the background check
+        # downloads a new version and the «update» button uses it; one already downloaded is used at a new start
+        if online and not local_version():              # a copy that never had a version (first run of a new install)
             try:
                 check()
-            except Exception as e:                      # no internet / GitHub down: start the current version
+            except Exception as e:
                 STATE['error'] = str(e)
         if os.path.isdir(CTX['app'] + '.staged'):
             return apply_staged()

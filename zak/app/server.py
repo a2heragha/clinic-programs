@@ -1195,6 +1195,7 @@ def user_from_token(conn, token):
 
 # ------------------------------------------------------------------ HTTP
 STATIC = os.path.join(HERE, 'static')
+STATIC_CACHE = {}
 MIME = {'.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8',
         '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.png': 'image/png', '.woff2': 'font/woff2', '.jpg': 'image/jpeg'}
 class TimedLock:
@@ -1244,6 +1245,27 @@ def phone_restart():
     am = cast(jclass('android.app.AlarmManager'), act.getSystemService('alarm'))
     am.set(1, Sys.currentTimeMillis() + 900, pi)       # RTC
     Bridge.quit()
+
+
+PERF = {}
+
+
+def perf_note(method, path, dt):
+    """slow answers (over 0.3 s) counted per address in data/logs/slow.json: count, average, worst"""
+    import re as _re
+    key = method + ' ' + _re.sub(r'/\d+', '/N', path)
+    p = PERF.setdefault(key, [0, 0.0, 0.0])
+    p[0] += 1
+    p[1] += dt
+    p[2] = max(p[2], dt)
+    if time.time() - PERF.get('_t', [0])[0] > 300:      # written every 5 minutes at most
+        PERF['_t'] = [time.time()]
+        try:
+            rows = sorted(((k, v[0], round(v[1] / v[0], 2), round(v[2], 2)) for k, v in PERF.items() if k != '_t'), key=lambda r: -r[1] * r[2])
+            with open(os.path.join(ROOT, 'data', 'logs', 'slow.json'), 'w', encoding='utf-8') as f:
+                json.dump([{'url': r[0], 'times': r[1], 'avg_s': r[2], 'worst_s': r[3]} for r in rows], f, ensure_ascii=False, indent=1)
+        except Exception:
+            pass
 
 
 def self_restart(why):
@@ -1318,10 +1340,16 @@ class Handler(BaseHTTPRequestHandler):
     def _send(self, code, body, ctype='application/json; charset=utf-8', cookie=None):
         if not isinstance(body, bytes):
             body = json.dumps(body, ensure_ascii=False, default=str).encode('utf-8')
+        enc = None
+        if len(body) > 4096 and ctype.startswith('application/json') and self._gzip_ok():
+            import gzip as _gz
+            body, enc = _gz.compress(body, 5), 'gzip'
         self.send_response(code)
         self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(body)))
         self.send_header('Cache-Control', 'no-store')
+        if enc:
+            self.send_header('Content-Encoding', enc)
         if cookie is not None:
             self.send_header('Set-Cookie', 'zk=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=%d' % (cookie, SESS_DAYS * 86400 if cookie else 0))
         self.end_headers()
@@ -1358,6 +1386,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._route2(method)
         finally:
             dt = time.time() - t0
+            if dt > 0.3 and '/api/ai_' not in self.path:        # every slow answer, for finding what to speed up next
+                perf_note(method, self.path.split('?')[0], dt)
             if dt > 4 and '/api/ai_' not in self.path and '/api/restore' not in self.path:     # slow answers: what makes the program "freeze"
                 errlog.log('slow', '%s %s took %.1f s' % (method, self.path.split('?')[0], dt), 'write lock held by: %s' % (WRITE_LOCK.owner or 'nobody'))
 
@@ -2089,8 +2119,39 @@ class Handler(BaseHTTPRequestHandler):
         full = os.path.normpath(os.path.join(STATIC, path.lstrip('/')))
         if not full.startswith(STATIC) or not os.path.isfile(full):
             return self._send(404, b'not found', 'text/plain')
-        with open(full, 'rb') as f:
-            self._send(200, f.read(), MIME.get(os.path.splitext(full)[1], 'application/octet-stream'))
+        st = os.stat(full)
+        tag = '"%x-%x"' % (int(st.st_mtime), st.st_size)
+        if self.headers.get('If-None-Match') == tag:         # the browser has this file already: nothing to send
+            self.send_response(304)
+            self.send_header('ETag', tag)
+            self.end_headers()
+            return
+        ctype = MIME.get(os.path.splitext(full)[1], 'application/octet-stream')
+        body = STATIC_CACHE.get(full)
+        if not body or body[0] != tag:
+            with open(full, 'rb') as f:
+                raw = f.read()
+            gz = None
+            if ctype.startswith(('text/', 'application/javascript', 'image/svg')) and len(raw) > 2048:
+                import gzip as _gz
+                gz = _gz.compress(raw, 6)
+            body = STATIC_CACHE[full] = (tag, raw, gz)
+        data, enc = body[1], None
+        if body[2] and self._gzip_ok():
+            data, enc = body[2], 'gzip'
+        self.send_response(200)
+        self.send_header('Content-Type', ctype)
+        self.send_header('Content-Length', str(len(data)))
+        self.send_header('Cache-Control', 'no-cache')        # always asks, gets «not changed» in a moment
+        self.send_header('ETag', tag)
+        if enc:
+            self.send_header('Content-Encoding', enc)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _gzip_ok(self):
+        """compress for the other devices on the clinic's Wi-Fi; this PC / this phone itself reads it faster as it is"""
+        return 'gzip' in (self.headers.get('Accept-Encoding') or '') and self.client_address[0] not in ('127.0.0.1', '::1')
 
 
 BROWSER = {}

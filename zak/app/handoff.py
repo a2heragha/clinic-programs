@@ -592,10 +592,10 @@ def _startup_once(db_path, files_dir):
             _pull(L, unsent)
         else:
             STATE['seq'] = int(st.get('seq') or 0)
-        try:
-            sync_files(files_dir, up=False, down=True)
+        try:       # only the list of pictures on the server: the pictures themselves come in the background after the start
+            sync_files(files_dir, up=False, down=False)
         except Exception as e:
-            print(' Attached files: download failed (%s) - will retry later' % e)
+            print(' Attached files: list not read (%s) - will retry later' % e)
     except SystemExit:
         raise
     except (urllib.error.URLError, OSError) as e:
@@ -978,27 +978,40 @@ def start_multi(L, db_path, files_dir):
         with CTX['write_lock']:
             opsync.install(c, META_KEYS)          # new columns since the last start are included
             c.commit()
-            gone = opsync.dedupe(c)               # copies left by a batch sent twice
-            c.commit()
-            if gone:
-                _log_fn('sync', 'removed %d repeated medicine / lab lines' % gone)
     finally:
         c.close()
     STATE['opseq'] = get_cursor() or 0
-    sync_round()
-    try:
-        download_missing(limit=50)
-    except Exception as e:
-        print(' Attached files: download failed (%s) - will retry later' % e)
+    if cur is None:
+        sync_round()      # first start of this device: everything before it opens
+    # otherwise the program opens at once on this device's data; the first round (a moment later, in the background)
+    # brings the other devices' changes. Pictures: in the background (PCs) or when opened (phone) — never before the start
 
 
 def _log_fn(kind, text):
     _log(kind, text)
 
 
+def dedupe_once():
+    """copies left by a batch sent twice: looked for once after each start, in the background (not before it opens)"""
+    if CTX.get('deduped'):
+        return
+    CTX['deduped'] = True
+    import opsync
+    c = _conn()
+    try:
+        with CTX['write_lock']:
+            gone = opsync.dedupe(c)
+            c.commit()
+        if gone:
+            _log_fn('sync', 'removed %d repeated medicine / lab lines' % gone)
+    finally:
+        c.close()
+
+
 def sync_round():
     """send this device's changes, then apply the others'"""
     import opsync
+    dedupe_once()
     c = _conn()
     try:
         sent = opsync.push(c, lambda a, **kw: _call(a, **kw), CTX['write_lock'], pc_id())
@@ -1053,7 +1066,13 @@ def fetch_file(rel):
     dst = os.path.normpath(os.path.join(CTX['files'], rel))
     if not dst.startswith(os.path.normpath(CTX['files'])):
         return
-    r = _call('file_get', timeout=300, fname=_remote_name(rel))
+    name = _remote_name(rel)
+    # a picture attached before the pictures storage started (22/12/2026, the date is in its name): straight from
+    # the database, no useless try in the storage first
+    import re
+    m = re.search(r'(20\d{6})_\d{6}_', name)
+    old = cloudsync.is_sb(CTX['link'][0]) and bool(m) and m.group(1) < '20261222'
+    r = _call('file_get', timeout=300, fname=name, **({'_db': True} if old else {}))
     _write(dst, base64.b64decode(r['data']))
 
 
@@ -1103,6 +1122,34 @@ def find_file(rel, ask=True):
     return 'none'
 
 
+def prefetch_today(limit=3):
+    """the phone: the pictures of today's and tomorrow's booked patients, a few each round, so they open at once"""
+    if time.time() - CTX.get('pre_t', 0) < 60:
+        return 0
+    CTX['pre_t'] = time.time()
+    import datetime
+    d0 = datetime.date.today()
+    c = _conn()
+    try:
+        rows = c.execute('''SELECT f.path FROM files f JOIN appointments a ON a.patient_id = f.patient_id
+                            WHERE a.date IN (?, ?) ORDER BY f.date DESC LIMIT 60''',
+                         (d0.isoformat(), (d0 + datetime.timedelta(days=1)).isoformat())).fetchall()
+    finally:
+        c.close()
+    n, miss = 0, CTX.setdefault('pre_miss', {})
+    for (rel,) in rows:
+        dst = os.path.normpath(os.path.join(CTX['files'], rel))
+        if os.path.exists(dst) or time.time() - miss.get(rel, 0) < 3600:
+            continue
+        if find_file(rel, ask=False) != 'ok':
+            miss[rel] = time.time()
+            continue
+        n += 1
+        if n >= limit:
+            break
+    return n
+
+
 def serve_requests():
     """a phone (or a PC that was off) asked for a file the server no longer has: this PC brings it back for a day"""
     if 'ANDROID_ROOT' in os.environ or not CTX.get('locate'):
@@ -1133,7 +1180,7 @@ def download_missing(limit=10):
         miss = CTX.setdefault('miss', {})
         gone = _remote_name(rel) in CTX.get('gone', ())
         tries = CTX.setdefault('miss_n', {})
-        wait = 1800 if gone else min(15 * 2 ** tries.get(rel, 0), 300)   # not uploaded yet: 15, 30, 60 s … then every 5 min
+        wait = 1800 if gone else min(5 * 2 ** tries.get(rel, 0), 300)    # not uploaded yet: 10, 20, 40 s … then every 5 min
         if time.time() - miss.get(rel, 0) < wait:
             continue
         if gone:          # no longer on the server (7 days): from a PC on the clinic's network, or asked for
@@ -1178,7 +1225,7 @@ def tick_multi():
         STATE['error'] = str(e)
         return
     phone = 'ANDROID_ROOT' in os.environ                 # the phone fetches a picture only when it is opened
-    for job in (lambda: upload_new_files(limit=3), (lambda: 0) if phone else (lambda: download_missing(limit=10)), push_snapshot, serve_tick):
+    for job in (lambda: upload_new_files(limit=3), (lambda: prefetch_today(limit=3)) if phone else (lambda: download_missing(limit=10)), push_snapshot, serve_tick):
         try:
             job()
         except (urllib.error.URLError, OSError) as e:
