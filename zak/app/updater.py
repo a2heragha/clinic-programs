@@ -65,9 +65,39 @@ def local_version():
 
 
 # ------------------------------------------------------------------ download + stage
+def _head_sha():
+    """the branch's last change without GitHub's API (git's own address — not limited per internet line)"""
+    c = CTX['cfg']
+    h = {'User-Agent': 'git/2.40'}
+    if c.get('token'):
+        import base64 as _b
+        h['Authorization'] = 'Basic ' + _b.b64encode(('x:' + c['token']).encode()).decode()
+    req = urllib.request.Request('https://github.com/%s.git/info/refs?service=git-upload-pack' % c['repo'], headers=h)
+    with urllib.request.urlopen(req, timeout=30) as r:
+        txt = r.read().decode('utf-8', 'replace')
+    want = 'refs/heads/' + c.get('branch', 'main')
+    for line in txt.split('\n'):
+        parts = line[4:].split(' ') if len(line) > 44 else []
+        if len(parts) >= 2 and parts[1].split('\x00')[0] == want:
+            return parts[0][-40:]
+    return None
+
+
 def latest():
     c = CTX['cfg']
-    res = _get('%s/repos/%s/commits?path=%s&sha=%s&per_page=1' % (API, c['repo'], c['path'], c.get('branch', 'main')))
+    try:
+        res = _get('%s/repos/%s/commits?path=%s&sha=%s&per_page=1' % (API, c['repo'], c['path'], c.get('branch', 'main')))
+    except Exception as e:
+        # GitHub's API allows 60 questions an hour per internet line — a line shared by many (common in Iraq) runs out:
+        # ask git's own address instead (any change in the repo; one that leaves the program the same is noticed later)
+        CTX['via_git'] = True
+        sha = _head_sha()
+        if not sha:
+            raise e
+        CTX['latest_when'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+        CTX['latest_date'] = CTX['latest_when'][:10]
+        return sha
+    CTX['via_git'] = False
     if not res:
         return None
     try:
@@ -82,7 +112,10 @@ def stage(sha):
     """download the repo at <sha>, keep only <path>/, check every .py compiles → <app>.staged/"""
     print(' Downloading the new version of the program ...')
     c = CTX['cfg']
-    blob = _get('%s/repos/%s/tarball/%s' % (API, c['repo'], sha), raw=True, timeout=300)
+    try:
+        blob = _get('%s/repos/%s/tarball/%s' % (API, c['repo'], sha), raw=True, timeout=300)
+    except Exception:          # the API's hourly limit: the same archive from GitHub's download address
+        blob = _get('https://codeload.github.com/%s/tar.gz/%s' % (c['repo'], sha), raw=True, timeout=300)
     dst = CTX['app'] + '.staged'
     shutil.rmtree(dst, ignore_errors=True)
     os.makedirs(dst)
@@ -128,6 +161,31 @@ def check(stage_only=True):
         except Exception:
             shutil.rmtree(CTX['app'] + '.staged', ignore_errors=True)
             raise
+        if CTX.get('via_git') and _same_program(CTX['app'] + '.staged', CTX['app']):
+            # a change elsewhere in the repo: the program is the same — remember the mark, no «update» button
+            cur = _read(_p('.version'), {}) or {}
+            cur['sha'] = sha
+            _write(_p('.version'), cur)
+            shutil.rmtree(CTX['app'] + '.staged', ignore_errors=True)
+            STATE['staged'] = None
+            return False
+    return True
+
+
+def _same_program(staged, app):
+    """True when every file of the downloaded version is already here, byte for byte"""
+    import hashlib
+    for dp, dns, fns in os.walk(staged):
+        for fn in fns:
+            if fn == '.version':
+                continue
+            rel = os.path.relpath(os.path.join(dp, fn), staged)
+            here = os.path.join(app, rel)
+            if not os.path.isfile(here):
+                return False
+            with open(os.path.join(dp, fn), 'rb') as f1, open(here, 'rb') as f2:
+                if hashlib.sha1(f1.read()).digest() != hashlib.sha1(f2.read()).digest():
+                    return False
     return True
 
 
