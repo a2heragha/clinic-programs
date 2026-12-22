@@ -1232,6 +1232,31 @@ def thread_stacks():
     return '\n'.join('--- %s\n%s' % (names.get(i, i), ''.join(tb.format_stack(f))) for i, f in sys._current_frames().items())
 
 
+LIVE = {'write_t': 0.0}
+
+
+def live_update():
+    """a new version was downloaded: use it without Close/Open — once nothing was saved for 2 minutes and every change
+    is on the server; the program restarts by itself in a few seconds and the open pages reload when they are idle"""
+    if os.environ.get('ANDROID_ROOT') or os.environ.get('CLINIC_PHONE'):
+        return                                       # the phone app takes the new version when it is opened again
+    time.sleep(90)
+    while True:
+        time.sleep(30)
+        try:
+            if not updater.STATE.get('staged') or not os.path.isdir(updater.CTX.get('app', '') + '.staged'):
+                continue
+            if time.time() - LIVE['write_t'] < 120 or WRITE_LOCK.since:
+                continue
+            if handoff.STATE.get('multi') and (handoff.STATE.get('offline') or handoff.pending_now()):
+                continue                             # something not on the server yet: wait
+            if handoff.STATE.get('closing'):
+                continue
+            self_restart('new version ' + str(updater.STATE.get('staged')))
+        except Exception as e:
+            errlog.log('update', 'live update: %s' % e)
+
+
 def self_restart(why):
     """start the program again (a new window on Windows) and end this one — the browser page reconnects by itself"""
     errlog.log('freeze', 'Restarting by itself: ' + why)
@@ -1408,6 +1433,8 @@ class Handler(BaseHTTPRequestHandler):
                         except Exception:
                             conn.rollback()
                             raise
+                    LIVE['write_t'] = time.time()
+                    handoff.wake()                 # to the other devices now, not at the next round
             finally:
                 conn.close()
             if res is None:
@@ -2278,6 +2305,7 @@ def main():
             pass
     try:
         updater.loop()
+        threading.Thread(target=live_update, name='live-update', daemon=True).start()
         srv.serve_forever()
     except KeyboardInterrupt:
         pass

@@ -64,6 +64,18 @@
     el.style.cssText = 'position:fixed;top:0;left:0;z-index:9999;font:10px/1.35 Tahoma,Arial,sans-serif;direction:ltr;' +
       'background:rgba(0,0,0,.55);color:#fff;padding:0 8px;border-radius:0 0 6px 0;pointer-events:none;opacity:.8';
     document.body.appendChild(el);
+    // the program took a new version by itself: reload this page once nobody is typing and no window is open
+    const mine = v.sha; let busyT = Date.now();
+    ['keydown', 'input', 'mousedown', 'touchstart'].forEach(ev => document.addEventListener(ev, () => busyT = Date.now(), true));
+    setInterval(() => {
+      fetch('/api/version').then(r => r.json()).then(n => {
+        if (!n || !n.sha || n.sha === mine) return;
+        const idle = Date.now() - busyT > 60000, open = !document.getElementById('modal').classList.contains('hidden'),
+          typing = document.activeElement && document.activeElement.matches('input,textarea,select,[contenteditable]'),
+          saving = typeof Q !== 'undefined' && (Q.running || Q.items.length);
+        if (idle && !open && !typing && !saving) location.reload();
+      }).catch(() => { });
+    }, 20000);
   }).catch(() => { });
 })();
 </script>

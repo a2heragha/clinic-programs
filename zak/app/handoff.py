@@ -696,11 +696,23 @@ def tick():
         STATE['error'] = str(e)
 
 
+WAKE = threading.Event()
+
+
+def wake():
+    """something was saved or attached on this device: send it now, not at the next round"""
+    WAKE.set()
+
+
 def loop(every=20):
     while True:
         tick()
+        if STATE.get('multi') and cloudsync.is_sb((CTX.get('link') or ('',))[0]):
+            every = 10                         # the shared server: other devices' changes and pictures within ~10 s
         f = NET['fails']                       # no line: try less often (40, 80, 120 s), at once again when it answers
-        time.sleep(every if not f else min(every * 2 ** min(f, 3), 120))
+        if WAKE.wait(every if not f else min(every * 2 ** min(f, 3), 120)) and not f:
+            time.sleep(1.5)                    # a few saves together in one round
+        WAKE.clear()
 
 
 def online(timeout=4):
@@ -1120,7 +1132,9 @@ def download_missing(limit=10):
             continue
         miss = CTX.setdefault('miss', {})
         gone = _remote_name(rel) in CTX.get('gone', ())
-        if time.time() - miss.get(rel, 0) < (1800 if gone else 300):
+        tries = CTX.setdefault('miss_n', {})
+        wait = 1800 if gone else min(15 * 2 ** tries.get(rel, 0), 300)   # not uploaded yet: 15, 30, 60 s … then every 5 min
+        if time.time() - miss.get(rel, 0) < wait:
             continue
         if gone:          # no longer on the server (7 days): from a PC on the clinic's network, or asked for
             if find_file(rel) != 'ok':
@@ -1131,6 +1145,7 @@ def download_missing(limit=10):
                 fetch_file(rel)
             except RuntimeError:
                 miss[rel] = time.time()                   # not on the server yet (the other device uploads it soon)
+                tries[rel] = tries.get(rel, 0) + 1
                 continue
         n += 1
         if n >= limit:
@@ -1139,6 +1154,10 @@ def download_missing(limit=10):
 
 
 def tick_multi():
+    try:
+        upload_new_files(limit=5)          # pictures first: the other devices then find the file as soon as its row arrives
+    except Exception as e:
+        _log('sync', 'files: %s' % e)
     try:
         sync_round()
         NET['fails'] = 0
@@ -1159,7 +1178,7 @@ def tick_multi():
         STATE['error'] = str(e)
         return
     phone = 'ANDROID_ROOT' in os.environ                 # the phone fetches a picture only when it is opened
-    for job in (lambda: upload_new_files(limit=3), (lambda: 0) if phone else (lambda: download_missing(limit=3)), push_snapshot, serve_tick):
+    for job in (lambda: upload_new_files(limit=3), (lambda: 0) if phone else (lambda: download_missing(limit=10)), push_snapshot, serve_tick):
         try:
             job()
         except (urllib.error.URLError, OSError) as e:
