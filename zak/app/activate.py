@@ -129,7 +129,18 @@ def run(config_path, port, open_browser, keep=False):
                     msg = 'لا يوجد اتصال بالإنترنت'
                 self._send(200, json.dumps({'ok': False, 'error': msg}, ensure_ascii=False), 'application/json')
 
-    srv = ThreadingHTTPServer((os.environ.get('CLINIC_BIND') or '0.0.0.0', port), H)
+    stop()                        # an activation page left from an earlier try in this same app (phone: «Restart»)
+    srv = None
+    for _ in range(20):           # the port can take a moment to be free again
+        try:
+            srv = ThreadingHTTPServer((os.environ.get('CLINIC_BIND') or '0.0.0.0', port), H)
+            break
+        except OSError:
+            time.sleep(0.5)
+    if srv is None:
+        raise RuntimeError('المنفذ %d مشغول ببرنامج آخر أو بنسخة سابقة لم تُغلق — أغلق التطبيق إغلاقاً كاملاً '
+                           '(الإعدادات ← التطبيقات ← فهو يشفين ← إيقاف إجباري) ثم افتحه' % port)
+    ACT['srv'] = srv              # so a later try in this app can free the port
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     print(' First start: waiting for the activation code (in the browser) ...')
     try:
@@ -140,10 +151,8 @@ def run(config_path, port, open_browser, keep=False):
         time.sleep(0.3)
     time.sleep(0.5)
     if keep:
-        ACT['srv'] = srv
         return done
-    srv.shutdown()
-    srv.server_close()
+    stop()
     return done
 
 
