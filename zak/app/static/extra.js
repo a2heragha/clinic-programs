@@ -430,30 +430,47 @@ const EXTRA_TABS = {
     $('#thSave').onclick = async () => { await api('PUT', '/api/meta', { theme: JSON.stringify(cur()) }); await loadLists(); toast('Saved'); };
     $('#thReset').onclick = async () => { await api('PUT', '/api/meta', { theme: '' }); await loadLists(); showSetTab('look'); };
   },
-  ai(pane, card) {
+  async ai(pane, card) {
     const m = L.meta;
+    let U = { tasks: {} }; try { U = await api('POST', '/api/ai_usage', {}); } catch (e) { }
+    const cur = k => m['ai_model_' + k] || (k === 'ocr' || k === 'sum' ? m.ai_model : '') || (AI_SVC.find(x => x[0] === k) || [])[2];
+    const keyRow = (id, name, has, ph, note) => `<div class="row aikey"><b style="width:80px">${name}</b><label class="grow"><input id="${id}" type="password" data-lang="en" autocomplete="off" placeholder="${has ? 'Saved — type only to replace it' : ph}"></label>
+        <span class="small" id="${id}St">${has ? '<span style="color:var(--ok)">● saved</span>' : '<span class="muted">none</span>'}</span><button class="small" data-test="${id}">Test</button>${has ? `<button class="small danger" data-del="${id}">Remove</button>` : ''}<span class="small muted">${note}</span></div>`;
     pane.innerHTML = card('AI features', `
-      <div class="small muted" style="margin-bottom:8px">These helpers use an Anthropic (Claude) API key: <b>reading lab sheets</b>, the <b>summary</b> before the visit, <b>AI suggestions</b> for today, and <b>✨ Fill with AI</b> in the referral, medical report, echo request and lab request. Without a key everything else works normally.<br>
-        When used, the sheet image or the file of that patient is sent to Anthropic over the internet; nothing is sent otherwise.</div>
-      <div class="row"><label class="grow">API key<input id="aiK" type="password" data-lang="en" autocomplete="off" placeholder="${m.ai_has_key ? 'Saved — type only to replace it' : 'sk-ant-…  (get it from console.anthropic.com)'}"></label></div>
-      <div class="lbl" style="margin-top:12px">Each AI service: the model, and your own instructions (prompt)</div>
-      <div class="small muted" style="margin-bottom:6px">Your instructions are added after the program's own instructions and <b>win over them</b>: what to focus on, what to leave out, length, order, headings, style, language… The patient data is always sent with them.</div>
-      <table class="tbl aisvc">${AI_SVC.map(([k, t, def, hint]) => `<tr><td style="width:190px;vertical-align:top"><b>${t}</b>
-          <select data-aim="${k}" style="width:100%;margin-top:4px">${AI_MODELS.map(([id, n]) => `<option value="${id}"${id === (m['ai_model_' + k] || (k === 'ocr' || k === 'sum' ? m.ai_model : '') || def) ? ' selected' : ''}>${n}</option>`).join('')}</select></td>
-        <td><textarea data-aip="${k}" rows="3" dir="auto" style="width:100%" placeholder="${esc(hint)}">${esc(m['ai_prompt_' + k] || '')}</textarea></td></tr>`).join('')}</table>
-      <div class="small muted" style="margin-top:6px">Models: ${AI_MODELS.map(([, n, note]) => `<b>${n}</b> — ${note}`).join(' · ')}. Haiku costs about 1/20 of Sonnet; Opus about twice Sonnet.</div>
-      <div class="actions"><button class="primary" id="aiSave">Save</button><button id="aiTest">Test the key</button>${m.ai_has_key ? '<button class="danger" id="aiDel">Remove key</button>' : ''}<span id="aiSt" class="small" style="margin-left:8px">${m.ai_has_key ? '<span style="color:var(--ok)">● key saved</span>' : '<span class="muted">no key yet</span>'}</span></div>`, ' style="max-width:980px"');
+      <div class="small muted" style="margin-bottom:8px">Each task below can use <b>Claude</b> (Anthropic) or <b>OpenAI</b>: choose its model — the program uses the key of that company. You can keep both keys and mix them. Without a key everything else works normally. When used, that patient's data (or the sound of the visit, turned into text and dropped) is sent to the company over the internet.</div>
+      <div class="lbl">🔑 Keys</div>
+      ${keyRow('aiK', 'Claude', m.ai_has_claude, 'sk-ant-…  (console.anthropic.com)', 'Haiku · Sonnet · Opus')}
+      ${keyRow('aiKo', 'OpenAI', m.ai_has_openai, 'sk-…  (platform.openai.com — API, not the ChatGPT subscription)', 'GPT-6 Luna · Sol · speech → text')}
+      <div class="lbl" style="margin-top:14px">🎙️ Listening to the visit</div>
+      <div class="row"><label>Findings<select id="scrMode"><option value="live"${(m.scribe_mode || 'live') === 'live' ? ' selected' : ''}>Live — every ~20 seconds while talking</option><option value="button"${m.scribe_mode === 'button' ? ' selected' : ''}>Only when I press «💡 Analyse now»</option></select></label>
+        <label class="grow">Words the speech model should know (empty = the clinic's commonest medicines and diagnoses)<input id="scrVoc" data-lang="en" value="${esc(m.scribe_vocab || '')}" placeholder="e.g. Glucophage, Concor, Lasix, HbA1c, eGFR, NT-proBNP"></label></div>
+      <div class="lbl" style="margin-top:14px">🧩 Which AI does each task — model, cost, and your own instructions</div>
+      <div class="small muted" style="margin-bottom:6px">Your instructions are added after the program's own and <b>win over them</b>. «Last 30 days» is this computer's use; «per use» is the usual cost of one use with the chosen model.</div>
+      <table class="tbl aisvc"><tr><th>Task</th><th>Model</th><th>Per use</th><th>Last 30 days</th><th>Your instructions</th></tr>${AI_SVC.map(([k, t, def, hint]) => { const u = U.tasks[k] || {}, c = cur(k);
+        return `<tr><td style="width:190px"><b>${t}</b></td>
+        <td style="width:210px"><select data-aim="${k}" style="width:100%">${AI_MODELS.filter(x => (k === 'stt') === !!x[4]).map(([id, n, , pv]) => `<option value="${id}"${id === c ? ' selected' : ''}>${pv === 'openai' ? '🟢' : '🟠'} ${n}</option>`).join('')}</select></td>
+        <td class="small" data-pu="${k}" style="white-space:nowrap">${perUse(k, c)}</td>
+        <td class="small" style="white-space:nowrap">${u.calls ? `${k === 'stt' ? Math.round(u.minutes) + ' min' : u.calls + ' uses'}<br><b>$${u.cost.toFixed(2)}</b>` : '<span class="muted">—</span>'}</td>
+        <td>${k === 'stt' ? '<span class="small muted">—</span>' : `<textarea data-aip="${k}" rows="2" dir="auto" style="width:100%" placeholder="${esc(hint)}">${esc(m['ai_prompt_' + k] || '')}</textarea>`}</td></tr>`; }).join('')}</table>
+      <div class="tot aitot">${(() => { const t = Object.values(U.tasks).reduce((a, x) => a + (x.cost || 0), 0); return `Last 30 days on this computer: <b>$${t.toFixed(2)}</b>`; })()}</div>
+      <div class="small muted" style="margin-top:6px">🟠 Claude · 🟢 OpenAI. ${AI_MODELS.map(([, n, note]) => `<b>${n}</b> — ${note}`).join(' · ')}.</div>
+      <div class="actions"><button class="primary" id="aiSave">Save</button></div>`, ' style="max-width:1100px"');
+    $$('[data-aim]', pane).forEach(sl => sl.onchange = () => { $(`[data-pu="${sl.dataset.aim}"]`, pane).innerHTML = perUse(sl.dataset.aim, sl.value); });
+    const keysBody = () => { const b = {}; const a = $('#aiK').value.replace(/\s+/g, ''), o = $('#aiKo').value.replace(/\s+/g, ''); if (a) b.ai_key = a; if (o) b.ai_key_openai = o; return b; };
     $('#aiSave').onclick = async () => {
-      const b = { ai_model: '' };
+      const b = Object.assign({ ai_model: '', scribe_mode: $('#scrMode').value, scribe_vocab: $('#scrVoc').value.trim() }, keysBody());
+      if (b.ai_key && !/^sk-ant-/.test(b.ai_key)) { toast('The Claude key must start with sk-ant-', true); return; }
       $$('[data-aim]', pane).forEach(x => b['ai_model_' + x.dataset.aim] = x.value);
       $$('[data-aip]', pane).forEach(x => b['ai_prompt_' + x.dataset.aip] = x.value.trim());
-      if ($('#aiK').value.trim()) b.ai_key = $('#aiK').value.replace(/\s+/g, '');
-      await api('PUT', '/api/meta', b); await loadLists(); toast('Saved'); showSetTab('ai'); };
-    $('#aiTest').onclick = async () => { $('#aiSt').innerHTML = '<span class="muted">testing…</span>';
-      const k = $('#aiK').value.replace(/\s+/g, '');     // a key typed/pasted but not saved yet is saved first, then tested
-      if (k) { if (!/^sk-ant-/.test(k)) { $('#aiSt').innerHTML = '<span style="color:var(--warn)">● the key must start with sk-ant-</span>'; return; } await api('PUT', '/api/meta', { ai_key: k }); await loadLists(); }
-      try { await api('POST', '/api/ai_test', {}); $('#aiSt').innerHTML = '<span style="color:var(--ok)">● the key works</span>'; } catch (e) { $('#aiSt').innerHTML = `<span style="color:var(--warn)">● ${esc(e.message)}</span>`; } };
-    const d = $('#aiDel'); if (d) d.onclick = async () => { if (!confirm('Remove the AI key?')) return; await api('PUT', '/api/meta', { ai_key: '' }); await loadLists(); showSetTab('ai'); };
+      const need = new Set($$('[data-aim]', pane).map(x => /^(gpt-|o\d)/.test(x.value) ? 'openai' : 'claude'));
+      await api('PUT', '/api/meta', b); await loadLists();
+      const miss = [...need].filter(p => !(p === 'openai' ? L.meta.ai_has_openai : L.meta.ai_has_claude));
+      toast(miss.length ? 'Saved — some tasks use ' + miss.map(p => p === 'openai' ? 'OpenAI' : 'Claude').join(' and ') + ' but that key is missing' : 'Saved', !!miss.length); showSetTab('ai'); };
+    $$('[data-test]', pane).forEach(bt => bt.onclick = async () => { const id = bt.dataset.test, st = $('#' + id + 'St'), b = keysBody();
+      st.innerHTML = '<span class="muted">testing…</span>';
+      if (Object.keys(b).length) { await api('PUT', '/api/meta', b); await loadLists(); }
+      try { await api('POST', '/api/ai_test', { provider: id === 'aiKo' ? 'openai' : 'claude' }); st.innerHTML = '<span style="color:var(--ok)">● works</span>'; } catch (e) { st.innerHTML = `<span style="color:var(--warn)">● ${esc(e.message)}</span>`; } });
+    $$('[data-del]', pane).forEach(bt => bt.onclick = async () => { if (!confirm('Remove this key?')) return; await api('PUT', '/api/meta', bt.dataset.del === 'aiKo' ? { ai_key_openai: '' } : { ai_key: '' }); await loadLists(); showSetTab('ai'); });
   },
 };
 
@@ -647,20 +664,35 @@ CALCS.forEach(c => c.ic = c.ic || CALC_ICON[c.id] || 'calc');
 /* ============================================================ AI model choice with prices */
 const AI_DEF = 'claude-haiku-5-5';
 const AI_SVC = [   // [key, service, default model, example instructions]
-  ['ocr', 'Reading lab sheets (photo / PDF)', 'claude-haiku-5-5', 'e.g. The lab "Al-Hayat" writes HbA1c in mmol/mol — convert to %. Ignore the reference ranges.'],
+  ['stt', '🎙️ Speech → text (listening)', 'gpt-4o-mini-transcribe', ''],
+  ['scribe', '💡 Findings while listening', 'claude-haiku-5-5', 'e.g. Write the findings in my style: short lines, no full sentences. Never suggest medicines I did not say.'],
+  ['ocr', '🧪 Reading lab sheets and reports', 'claude-haiku-5-5', 'e.g. The lab "Al-Hayat" writes HbA1c in mmol/mol — convert to %. Ignore the reference ranges.'],
   ['sum', 'Summary before this visit', 'claude-haiku-5-5', 'e.g. Max 80 words. Bullet points. Start with active problems and their control; then medicines changed in the last 3 visits; skip normal results.'],
-  ['plan', 'AI suggestions for today', 'claude-sonnet-5-5', 'e.g. Focus on diabetes and kidney protection; give at most 3 tests; prefer drugs available in Mosul pharmacies; no lifestyle advice.'],
-  ['chat', 'Chat about the patient', 'claude-sonnet-5-5', 'e.g. Short answers, bullet points; cite the guideline (ADA, KDIGO, ESC) when you recommend a drug.'],
+  ['plan', '✨ AI suggestions for today', 'claude-sonnet-5-5', 'e.g. Focus on diabetes and kidney protection; give at most 3 tests; prefer drugs available in Mosul pharmacies; no lifestyle advice.'],
+  ['chat', '💬 Chat about the patient', 'claude-sonnet-5-5', 'e.g. Short answers, bullet points; cite the guideline (ADA, KDIGO, ESC) when you recommend a drug.'],
   ['ref', 'Referral letter', 'claude-sonnet-5-5', 'e.g. Short and formal. Always state the eGFR and the last HbA1c. End with my phone number for contact.'],
   ['rep', 'Medical report (case report)', 'claude-sonnet-5-5', 'e.g. For employer / court: diagnoses and dates only, no lab values, no prognosis.'],
   ['echo', 'Echo request', 'claude-sonnet-5-5', 'e.g. One line indication, then the questions for the echo doctor as a numbered list.'],
   ['lab', 'Lab request (suggested tests)', 'claude-haiku-5-5', 'e.g. Use the names of our lab sheet; no tests done in the last 3 months unless abnormal.'],
 ];
-const AI_MODELS = [   // [id, name, note, per lab sheet, per summary, month of 300 sheets, month of 300 summaries, per suggestion, month of 300 suggestions]
-  ['claude-haiku-5-5', 'Claude Haiku 5.5', 'Fast and cheapest — reads printed lab sheets well', '≈ $0.0005', '≈ $0.001', '≈ $0.15', '≈ $0.30', '≈ $0.002', '≈ $0.6'],
-  ['claude-sonnet-5-5', 'Claude Sonnet 5.5', 'More accurate; better clinical reasoning (recommended for suggestions)', '≈ $0.01', '≈ $0.025', '≈ $3', '≈ $7.5', '≈ $0.03', '≈ $9'],
-  ['claude-opus-5-5', 'Claude Opus 5.5', 'Most capable — for complex patients', '≈ $0.02', '≈ $0.05', '≈ $6', '≈ $15', '≈ $0.06', '≈ $18'],
+const AI_MODELS = [   // [id, name, note, company, speech] — prices of December 2026, $ per million tokens in / out
+  ['claude-haiku-5-5', 'Claude Haiku 5.5', 'fast and cheapest ($0.10 / $0.50)', 'claude'],
+  ['claude-sonnet-5-5', 'Claude Sonnet 5.5', 'better clinical reasoning ($2 / $10)', 'claude'],
+  ['claude-opus-5-5', 'Claude Opus 5.5', 'most capable ($4 / $20)', 'claude'],
+  ['gpt-6-luna', 'GPT-6 Luna', 'fast and cheapest ($0.10 / $0.50)', 'openai'],
+  ['gpt-6-sol', 'GPT-6 Sol', 'stronger reasoning ($2 / $10)', 'openai'],
+  ['gpt-4o-mini-transcribe', 'GPT-4o mini Transcribe', 'speech → text, $0.003 a minute', 'openai', 1],
+  ['gpt-4o-transcribe', 'GPT-4o Transcribe', 'speech → text, more accurate, $0.006 a minute', 'openai', 1],
 ];
+const AI_PRICE = { 'claude-haiku-5-5': [0.10, 0.50], 'claude-sonnet-5-5': [2, 10], 'claude-opus-5-5': [4, 20], 'gpt-6-luna': [0.10, 0.50], 'gpt-6-sol': [2, 10], 'gpt-4o-mini-transcribe': 0.003, 'gpt-4o-transcribe': 0.006 };
+const AI_TOK = { scribe: [60000, 15000, 'a visit'], ocr: [3000, 600, 'a sheet'], sum: [3500, 400, 'a summary'], plan: [7000, 1500, 'a suggestion'], chat: [6000, 600, 'a question'], ref: [6000, 900, 'a letter'], rep: [6000, 1200, 'a report'], echo: [5000, 600, 'a request'], lab: [5000, 400, 'a request'] };
+function perUse(k, model) {
+  const p = AI_PRICE[model]; if (p == null) return '—';
+  if (k === 'stt') return typeof p === 'number' ? `$${p.toFixed(3)} / min<br><small class="muted">≈ $${(p * 3).toFixed(3)} a 3-min visit</small>` : '—';
+  const t = AI_TOK[k] || [5000, 800, 'a use']; if (typeof p === 'number') return '—';
+  const c = (t[0] * p[0] + t[1] * p[1]) / 1e6;
+  return `≈ $${c < 0.01 ? c.toFixed(4) : c.toFixed(3)}<br><small class="muted">${t[2]}</small>`;
+}
 function aiModelPick(k, title, cur) {
   const known = AI_MODELS.some(x => x[0] === cur);
   return `<div class="aim"><div class="aim-t">${title}</div>

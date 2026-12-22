@@ -1,5 +1,6 @@
 """Clinic add-ons: chronic-disease registries, clinic statistics, backup list/restore,
 and the optional AI helpers (lab-sheet reading, visit summary) that need an Anthropic API key."""
+import threading
 import os, re, json, base64, datetime, sqlite3, urllib.request, urllib.error
 
 # ------------------------------------------------------------------ conditions recognised from chronic list + diagnoses
@@ -242,19 +243,148 @@ def restore_backup(cfg, root, name, db_path, connect, do_backup):
     return True
 
 
-# ------------------------------------------------------------------ AI (Anthropic API) — optional, needs a key in Settings
+# ------------------------------------------------------------------ AI — Claude (Anthropic) or OpenAI, chosen per task by its model
 API_URL = os.environ.get('CLINIC_AI_URL') or 'https://api.anthropic.com/v1/messages'
+OPENAI_URL = os.environ.get('CLINIC_OPENAI_URL') or 'https://api.openai.com/v1'
 DEFAULT_MODEL = 'claude-haiku-5-5'   # lab sheets are printed: the light model reads them well at ~1/20 of the price
+KEYS = {}                            # {'anthropic': …, 'openai': …} — set from Settings before each AI job
+USAGE_SINK = None                    # fn(task, model, tokens_in, tokens_out, seconds) — the per-task use shown in Settings
+CTX = threading.local()              # .task: which service is asking (for the use count)
+
+# $ per million tokens (in, out); speech: $ per minute. Prices of December 2026 — only for the estimates in Settings
+PRICES = {'claude-haiku-5-5': (0.10, 0.50), 'claude-sonnet-5-5': (2, 10), 'claude-opus-5-5': (4, 20),
+          'gpt-6-luna': (0.10, 0.50), 'gpt-6-sol': (2, 10), 'gpt-6-astra': (10, 50),
+          'gpt-4o-mini-transcribe': 0.003, 'gpt-4o-transcribe': 0.006}
+
+
+def is_openai(model):
+    return str(model or '').startswith(('gpt-', 'o1', 'o3', 'o4', 'chatgpt'))
+
+
+def set_keys(m):
+    KEYS['anthropic'] = (m.get('ai_key') or '').strip()
+    KEYS['openai'] = (m.get('ai_key_openai') or '').strip()
+
+
+def has_key(m, model):
+    return bool((m.get('ai_key_openai') if is_openai(model) else m.get('ai_key')) or '')
+
+
+def _need(key, model):
+    if is_openai(model):
+        if not KEYS.get('openai'):
+            raise RuntimeError('No OpenAI key — add it in Settings → AI features (this task uses %s)' % model)
+    elif not (key or KEYS.get('anthropic')):
+        raise RuntimeError('No AI key — add it in Settings → AI features')
+
+
+def _usage(model, tin, tout, secs=0):
+    if USAGE_SINK:
+        try:
+            USAGE_SINK(getattr(CTX, 'task', '') or 'other', model, int(tin or 0), int(tout or 0), float(secs or 0))
+        except Exception:
+            pass
 
 
 def ai_call(key, model, content, max_tokens=2000, system=None):
-    if not key:
-        raise RuntimeError('No AI key — add it in Settings → AI features')
-    body = {'model': model or DEFAULT_MODEL, 'max_tokens': max_tokens, 'messages': [{'role': 'user', 'content': content}]}
+    model = model or DEFAULT_MODEL
+    _need(key, model)
+    body = {'model': model, 'max_tokens': max_tokens, 'messages': [{'role': 'user', 'content': content}]}
     if system:
         body['system'] = system
-    req = urllib.request.Request(API_URL, data=json.dumps(body).encode('utf-8'), method='POST',
-                                 headers={'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json'})
+    res = _post(body, key)
+    return ''.join(b.get('text', '') for b in res.get('content', []) if b.get('type') == 'text')
+
+
+def _http_json(url, body, headers, timeout):
+    req = urllib.request.Request(url, data=json.dumps(body).encode('utf-8'), method='POST', headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode('utf-8'))
+    except urllib.error.HTTPError as e:
+        try:
+            err = json.loads(e.read().decode('utf-8')).get('error', {})
+            msg = err.get('message') if isinstance(err, dict) else str(err)
+        except Exception:
+            msg = None
+        raise RuntimeError('AI service error %s: %s' % (e.code, msg or e.reason))
+    except urllib.error.URLError as e:
+        raise RuntimeError('No internet connection to the AI service (%s)' % e.reason)
+
+
+def _post(body, key):
+    """one request in Claude's form; a GPT model is asked through OpenAI and its answer given back in Claude's form"""
+    if is_openai(body.get('model')):
+        return _openai(body)
+    res = _http_json(API_URL, body, {'x-api-key': key or KEYS.get('anthropic', ''), 'anthropic-version': '2023-06-01',
+                                     'content-type': 'application/json'}, 180)
+    u = res.get('usage') or {}
+    _usage(body.get('model'), u.get('input_tokens'), u.get('output_tokens'))
+    return res
+
+
+def _oa_part(b):
+    if isinstance(b, str):
+        return {'type': 'text', 'text': b}
+    t = b.get('type')
+    if t == 'text':
+        return {'type': 'text', 'text': b.get('text', '')}
+    src = b.get('source') or {}
+    if t == 'image':
+        return {'type': 'image_url', 'image_url': {'url': 'data:%s;base64,%s' % (src.get('media_type', 'image/jpeg'), src.get('data', ''))}}
+    if t == 'document':
+        return {'type': 'file', 'file': {'filename': 'document.pdf', 'file_data': 'data:application/pdf;base64,' + src.get('data', '')}}
+    return {'type': 'text', 'text': str(b.get('text', ''))}
+
+
+def _openai(body):
+    msgs = []
+    if body.get('system'):
+        msgs.append({'role': 'system', 'content': body['system']})
+    for m in body.get('messages', []):
+        c = m.get('content')
+        if isinstance(c, list):
+            c = [_oa_part(x) for x in c] if m.get('role') == 'user' else ''.join(x.get('text', '') for x in c if isinstance(x, dict))
+        msgs.append({'role': m.get('role', 'user'), 'content': c})
+    ob = {'model': body['model'], 'messages': msgs, 'max_completion_tokens': body.get('max_tokens', 2000)}
+    if body.get('tools'):
+        ob['tools'] = [{'type': 'function', 'function': {'name': t['name'], 'description': t.get('description', ''),
+                                                         'parameters': t.get('input_schema', {})}} for t in body['tools']]
+        tc = body.get('tool_choice') or {}
+        ob['tool_choice'] = {'type': 'function', 'function': {'name': tc['name']}} if tc.get('type') == 'tool' else 'auto'
+    res = _http_json(OPENAI_URL + '/chat/completions', ob, {'Authorization': 'Bearer ' + KEYS.get('openai', ''),
+                                                           'content-type': 'application/json'}, 180)
+    ch = (res.get('choices') or [{}])[0]
+    msg = ch.get('message') or {}
+    content = []
+    if msg.get('content'):
+        content.append({'type': 'text', 'text': msg['content']})
+    for tcall in msg.get('tool_calls') or []:
+        try:
+            content.append({'type': 'tool_use', 'name': tcall['function']['name'], 'input': json.loads(tcall['function']['arguments'] or '{}')})
+        except Exception:
+            content.append({'type': 'text', 'text': tcall.get('function', {}).get('arguments', '')})
+    u = res.get('usage') or {}
+    _usage(body['model'], u.get('prompt_tokens'), u.get('completion_tokens'))
+    return {'content': content, 'stop_reason': 'max_tokens' if ch.get('finish_reason') == 'length' else ch.get('finish_reason')}
+
+
+def ai_stt(model, audio, mime, secs=0, prompt=''):
+    """speech → text (OpenAI). audio: bytes of one piece of the recording (webm/ogg/mp4/wav)"""
+    if not KEYS.get('openai'):
+        raise RuntimeError('No OpenAI key — add it in Settings → AI features (needed for listening to the visit)')
+    import uuid
+    ext = {'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mp4': 'mp4', 'audio/mpeg': 'mp3', 'audio/wav': 'wav'}.get((mime or '').split(';')[0], 'webm')
+    bd = 'fy' + uuid.uuid4().hex
+    parts = []
+    for k, v in (('model', model or 'gpt-4o-mini-transcribe'), ('prompt', prompt[:800]), ('response_format', 'json')):
+        if v:
+            parts.append(('--%s\r\nContent-Disposition: form-data; name="%s"\r\n\r\n%s\r\n' % (bd, k, v)).encode('utf-8'))
+    parts.append(('--%s\r\nContent-Disposition: form-data; name="file"; filename="piece.%s"\r\nContent-Type: %s\r\n\r\n'
+                  % (bd, ext, (mime or 'audio/webm').split(';')[0])).encode('utf-8') + audio + b'\r\n')
+    parts.append(('--%s--\r\n' % bd).encode('utf-8'))
+    req = urllib.request.Request(OPENAI_URL + '/audio/transcriptions', data=b''.join(parts), method='POST',
+                                 headers={'Authorization': 'Bearer ' + KEYS['openai'], 'Content-Type': 'multipart/form-data; boundary=' + bd})
     try:
         with urllib.request.urlopen(req, timeout=120) as r:
             res = json.loads(r.read().decode('utf-8'))
@@ -263,26 +393,11 @@ def ai_call(key, model, content, max_tokens=2000, system=None):
             msg = json.loads(e.read().decode('utf-8')).get('error', {}).get('message')
         except Exception:
             msg = None
-        raise RuntimeError('AI service error %s: %s' % (e.code, msg or e.reason))
+        raise RuntimeError('Speech service error %s: %s' % (e.code, msg or e.reason))
     except urllib.error.URLError as e:
-        raise RuntimeError('No internet connection to the AI service (%s)' % e.reason)
-    return ''.join(b.get('text', '') for b in res.get('content', []) if b.get('type') == 'text')
-
-
-def _post(body, key):
-    req = urllib.request.Request(API_URL, data=json.dumps(body).encode('utf-8'), method='POST',
-                                 headers={'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json'})
-    try:
-        with urllib.request.urlopen(req, timeout=180) as r:
-            return json.loads(r.read().decode('utf-8'))
-    except urllib.error.HTTPError as e:
-        try:
-            msg = json.loads(e.read().decode('utf-8')).get('error', {}).get('message')
-        except Exception:
-            msg = None
-        raise RuntimeError('AI service error %s: %s' % (e.code, msg or e.reason))
-    except urllib.error.URLError as e:
-        raise RuntimeError('No internet connection to the AI service (%s)' % e.reason)
+        raise RuntimeError('No internet connection to the speech service (%s)' % e.reason)
+    _usage(model or 'gpt-4o-mini-transcribe', 0, 0, secs)
+    return (res.get('text') or '').strip()
 
 
 NO_FORCED_TOOL = set()     # models that refused tool_choice "tool" (asked with "auto" from then on)
@@ -291,8 +406,7 @@ NO_FORCED_TOOL = set()     # models that refused tool_choice "tool" (asked with 
 def ai_tool(key, model, content, schema, max_tokens=4000, system=None):
     """ask for an answer in a fixed structure (tool use): it comes back already parsed, so no JSON text can be malformed.
     Models that cannot be forced to use a tool get tool_choice "auto" + an instruction; a text answer is still read as JSON."""
-    if not key:
-        raise RuntimeError('No AI key — add it in Settings → AI features')
+    _need(key, model or DEFAULT_MODEL)
     body = {'model': model or DEFAULT_MODEL, 'max_tokens': max_tokens, 'messages': [{'role': 'user', 'content': content}],
             'tools': [{'name': 'answer', 'description': 'Give the complete answer in this structure. Always use this tool to answer.', 'input_schema': schema}],
             'tool_choice': {'type': 'tool', 'name': 'answer'}}
@@ -681,8 +795,7 @@ def _chat_system(pdata, visit, family, plan, extra):
 
 
 def ai_chat(key, model, pdata, visit, family, messages, plan=None, extra=''):
-    if not key:
-        raise RuntimeError('No AI key — add it in Settings → AI features')
+    _need(key, model or CHAT_MODEL)
     msgs = _clean_msgs(messages)
     if not msgs or msgs[-1]['role'] != 'user':
         raise RuntimeError('Write a message first')
@@ -703,6 +816,50 @@ def ai_chat_apply(key, model, pdata, visit, family, messages, plan=None, extra='
               'as they are (if there is no current box, build it from the conversation and the file). In English. Max 6 items per list.')
     out = ai_tool(key, model or CHAT_MODEL, prompt, PLAN_SCHEMA, 4000, system=_chat_system(pdata, visit, family, plan, extra))
     for k in ('red_flags', 'questions', 'exam', 'ddx', 'tests', 'meds', 'plan'):
+        if not isinstance(out.get(k), list):
+            out[k] = []
+    return out
+
+
+# ------------------------------------------------------------------ listening to the visit: who said what + instant findings
+SCRIBE_MODEL = 'claude-haiku-5-5'
+STT_MODEL = 'gpt-4o-mini-transcribe'
+SCRIBE_SCHEMA = {'type': 'object', 'properties': {
+    'turns': {'type': 'array', 'description': 'the whole conversation so far, split into turns, in order',
+              'items': {'type': 'object', 'properties': {
+                  'who': {'type': 'string', 'enum': ['doctor', 'patient', 'other']},
+                  'text': {'type': 'string', 'description': 'exactly what was said (cleaned of repeated words), in its own language'}},
+                  'required': ['who', 'text']}},
+    'findings': {'type': 'array', 'description': 'what belongs in the visit record, each once; keep the ids of findings already given',
+                 'items': {'type': 'object', 'properties': {
+                     'id': {'type': 'string', 'description': 'short stable id, e.g. f1, f2 … (reuse the id of a finding you already gave)'},
+                     'kind': {'type': 'string', 'enum': ['complaint', 'history', 'drug_history', 'vitals', 'exam', 'assessment',
+                                                         'diagnosis', 'medicine', 'tests', 'imaging', 'advice', 'followup']},
+                     'text': {'type': 'string', 'description': 'concise clinical English, as a doctor writes it in the record'},
+                     'vitals': {'type': 'object', 'description': 'only for kind vitals: the numbers said',
+                                'properties': {k: {'type': 'number'} for k in ('bp_sys', 'bp_dia', 'hr', 'spo2', 'rr', 'temp', 'rbs', 'weight', 'height')}},
+                     'medicine': {'type': 'string', 'description': 'only for kind medicine: one prescription line, e.g. "Furosemide 40 mg tab — 1×1 morning — 1 week"'},
+                     'days': {'type': 'integer', 'description': 'only for kind followup: after how many days'}},
+                     'required': ['id', 'kind', 'text']}},
+    'alerts': {'type': 'array', 'items': {'type': 'string'},
+               'description': 'safety points the doctor should see now (interaction, dose for the kidney, allergy, red flag) — only real ones, max 3'}},
+    'required': ['turns', 'findings', 'alerts']}
+
+
+def ai_scribe(key, model, text, context='', given=None, prompt=None):
+    """text: the raw words heard so far (no speakers). Returns turns with speakers, findings for the record, alerts"""
+    model = model or SCRIBE_MODEL
+    sysm = ('You listen to a consultation in an internal-medicine clinic in Mosul, Iraq (Iraqi Arabic mixed with English medical words). '
+            'The transcript has no speaker labels: tell the DOCTOR (asks, examines, explains, prescribes) from the PATIENT (or a companion = other) '
+            'by what is said. Then list what belongs in the visit record: complaint and its duration, history of the present illness, '
+            'drug history, vitals said aloud, examination findings, the doctor\'s assessment/diagnosis, medicines he prescribes, tests and '
+            'imaging he orders, advice, and follow-up. Only what was actually said — never invent. Findings in concise clinical English. '
+            'Keep the ids of findings already given (listed below) and do not repeat one with a new id; correct its text if later words change it. '
+            'Alerts only for real safety issues given the patient file. ' + (('The doctor\'s instructions (they win): ' + prompt) if prompt else ''))
+    body = ('PATIENT FILE (short):\n' + (context or '—') + '\n\nFINDINGS ALREADY GIVEN:\n' +
+            (json.dumps(given or [], ensure_ascii=False)[:4000]) + '\n\nTRANSCRIPT SO FAR:\n' + text[-24000:])
+    out = ai_tool(key, model, body, SCRIBE_SCHEMA, 6000, system=sysm)
+    for k in ('turns', 'findings', 'alerts'):
         if not isinstance(out.get(k), list):
             out[k] = []
     return out

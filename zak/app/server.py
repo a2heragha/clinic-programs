@@ -3,7 +3,7 @@
 Internal-medicine clinic server — Python standard library only (3.8+).
 Runs on the clinic PC; other devices open it in the browser over the local network.
 """
-import hashlib, os, sys, json, re, threading, time, datetime, socket, sqlite3, traceback, secrets, shutil
+import base64, hashlib, os, sys, json, re, threading, time, datetime, socket, sqlite3, traceback, secrets, shutil
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
@@ -599,6 +599,49 @@ def save_file(conn, b, user):
                          rel.replace('\\', '/'), len(data), user['name'], 1 if user['role'] == 'doctor' else 0)).lastrowid
 
 
+def ai_usage_note(task, model, tin, tout, secs):
+    """every AI use counted per day, task and model (this computer) — the estimates in Settings → AI"""
+    try:
+        c = connect(DB_PATH)
+        try:
+            c.execute('''INSERT INTO ai_usage(day, task, model, calls, tin, tout, secs) VALUES(date('now','localtime'),?,?,1,?,?,?)
+                         ON CONFLICT(day, task, model) DO UPDATE SET calls=calls+1, tin=tin+excluded.tin, tout=tout+excluded.tout,
+                         secs=secs+excluded.secs''', (task, model, tin, tout, secs))
+            c.commit()
+        finally:
+            c.close()
+    except Exception:
+        pass
+
+
+def ai_usage_report(conn):
+    rows = conn.execute('''SELECT task, model, SUM(calls) n, SUM(tin) i, SUM(tout) o, SUM(secs) s FROM ai_usage
+                           WHERE day >= date('now','localtime','-30 days') GROUP BY task, model''').fetchall()
+    out = {}
+    for r in rows:
+        p = features.PRICES.get(r['model'])
+        cost = (r['s'] / 60.0 * p) if isinstance(p, (int, float)) else ((r['i'] * p[0] + r['o'] * p[1]) / 1e6 if p else None)
+        t = out.setdefault(r['task'], {'calls': 0, 'minutes': 0.0, 'cost': 0.0, 'models': []})
+        t['calls'] += r['n']
+        t['minutes'] += round((r['s'] or 0) / 60.0, 1)
+        t['cost'] += cost or 0
+        t['models'].append(r['model'])
+    return {'tasks': out, 'prices': features.PRICES}
+
+
+def scribe_vocab(conn):
+    """the clinic's own words for the speech model: its commonest diagnoses and medicines"""
+    try:
+        dx = [r[0] for r in conn.execute("SELECT name FROM diagnoses ORDER BY COALESCE(uses,0) DESC LIMIT 40")]
+    except Exception:
+        dx = []
+    try:
+        md = sorted({(r[0] or '').split(' ')[0] for r in conn.execute("SELECT line FROM drugs ORDER BY COALESCE(uses,0) DESC LIMIT 80")} - {''})
+    except Exception:
+        md = []
+    return ', '.join(dx + md)[:700]
+
+
 def auto_read(fid):
     """a result sheet brought by the secretary: its values go into the file at once (AI reading), without the doctor.
     Runs in the background; values already saved for that date are not added again. Marked 'ocr' (please verify)."""
@@ -607,8 +650,10 @@ def auto_read(fid):
             c = connect(DB_PATH)
             try:
                 m = {r['k']: r['v'] for r in c.execute('SELECT k, v FROM meta')}
-                if not m.get('ai_key') or m.get('auto_ocr') == '0':
+                if not features.has_key(m, m.get('ai_model_ocr') or m.get('ai_model') or features.DEFAULT_MODEL) or m.get('auto_ocr') == '0':
                     return
+                features.set_keys(m)
+                features.CTX.task = 'ocr'
                 r = c.execute('SELECT * FROM files WHERE id=?', (fid,)).fetchone()
                 if not r or r['ocr'] or not ((r['mime'] or '').startswith('image/') or r['mime'] == 'application/pdf'):
                     return
@@ -1161,8 +1206,10 @@ def day_list(conn, date_from, date_to):
 # ------------------------------------------------------------------ lists / settings
 def lists(conn, user):
     out = {'meta': meta(conn), 'user': user}
-    out['meta']['ai_has_key'] = '1' if out['meta'].get('ai_key') else ''
-    for k in ('ai_key', 'sync_token'):
+    out['meta']['ai_has_claude'] = '1' if out['meta'].get('ai_key') else ''
+    out['meta']['ai_has_openai'] = '1' if out['meta'].get('ai_key_openai') else ''
+    out['meta']['ai_has_key'] = '1' if (out['meta']['ai_has_claude'] or out['meta']['ai_has_openai']) else ''
+    for k in ('ai_key', 'ai_key_openai', 'sync_token'):
         out['meta'].pop(k, None)
     out['occupations'] = vocab(conn, 'occupation')
     out['referrers'] = [r[0] for r in conn.execute("SELECT referred_by FROM patients WHERE COALESCE(referred_by,'')<>'' GROUP BY referred_by ORDER BY COUNT(*) DESC LIMIT 300")]
@@ -1178,7 +1225,7 @@ def lists(conn, user):
 
 
 META_KEYS = ['clinic_name', 'doctor_name', 'doctor_degree', 'clinic_address', 'clinic_phone', 'visit_price',
-             'work_from', 'work_to', 'review_days', 'review_price', 'labreq_seeded', 'rx_layout_pre', 'rx_layout_plain', 'ai_key', 'ai_model', 'ai_model_ocr', 'ai_model_sum', 'ai_model_plan', 'ai_model_ref', 'ai_model_rep', 'ai_model_echo', 'ai_model_lab', 'ai_prompt_ocr', 'ai_prompt_sum', 'ai_prompt_plan', 'ai_prompt_ref', 'ai_prompt_rep', 'ai_prompt_echo', 'ai_prompt_lab', 'ai_model_chat', 'ai_prompt_chat', 'theme', 'wa_template', 'hdr_title', 'hdr_name', 'hdr_degree_en', 'hdr_lines', 'hdr_reg', 'hdr_phones', 'hdr_address',
+             'work_from', 'work_to', 'review_days', 'review_price', 'labreq_seeded', 'rx_layout_pre', 'rx_layout_plain', 'ai_key', 'ai_model', 'ai_model_ocr', 'ai_model_sum', 'ai_model_plan', 'ai_model_ref', 'ai_model_rep', 'ai_model_echo', 'ai_model_lab', 'ai_prompt_ocr', 'ai_prompt_sum', 'ai_prompt_plan', 'ai_prompt_ref', 'ai_prompt_rep', 'ai_prompt_echo', 'ai_prompt_lab', 'ai_model_chat', 'ai_prompt_chat', 'ai_key_openai', 'ai_model_stt', 'ai_model_scribe', 'ai_prompt_scribe', 'scribe_mode', 'scribe_vocab', 'theme', 'wa_template', 'hdr_title', 'hdr_name', 'hdr_degree_en', 'hdr_lines', 'hdr_reg', 'hdr_phones', 'hdr_address',
              'rx_header', 'rx_line_mm', 'rx_top_mm', 'rx_bottom_mm', 'rx_side_mm', 'rx_off_x', 'rx_off_y', 'rx_font_pt', 'moved_to', 'img_max_kb', 'img_max_px']
 
 
@@ -1420,7 +1467,7 @@ class Handler(BaseHTTPRequestHandler):
                 if p0 == 'errors' and method == 'GET':
                     return self._send(200, {'pc': errlog.PC, 'ver': errlog.VER, 'rows': errlog.recent(int(qs.get('n') or 300)),
                                             'state': {k: (v or {}).get('error') for k, v in (('sync', cloudsync.STATE), ('handoff', handoff.STATE), ('update', updater.STATE), ('backup', BACKUP_STATE))}})
-                if handoff.STATE['readonly'] and method != 'GET' and p0 not in ('login', 'logout', 'shutdown') and p0 not in ('ai_ocr', 'ai_report', 'ai_summary', 'ai_test', 'ai_plan', 'ai_doc', 'ai_chat', 'ai_chat_apply'):
+                if handoff.STATE['readonly'] and method != 'GET' and p0 not in ('login', 'logout', 'shutdown') and p0 not in ('ai_ocr', 'ai_report', 'ai_summary', 'ai_test', 'ai_plan', 'ai_doc', 'ai_chat', 'ai_chat_apply', 'ai_stt', 'ai_scribe', 'ai_usage'):
                     raise ApiError('البرنامج انتقل إلى الحاسبة %s — هذه الحاسبة للقراءة فقط. أعد تشغيل البرنامج هنا لاستلامه. '
                                    '(The program moved to another PC — read-only here.)' % (handoff.STATE.get('other') or 'الأخرى'), 423)
                 if p0 == 'shutdown' and method == 'POST':
@@ -1467,7 +1514,7 @@ class Handler(BaseHTTPRequestHandler):
                         res = {'ok': True, 'rows': diag.send_once(connect, DB_PATH, WRITE_LOCK)}
                     except Exception as e:
                         raise ApiError('Not sent: %s' % e)
-                elif p0 in ('restore', 'move_server', 'ai_ocr', 'ai_report', 'ai_summary', 'ai_test', 'ai_plan', 'ai_doc', 'ai_chat', 'ai_chat_apply') and method == 'POST':
+                elif p0 in ('restore', 'move_server', 'ai_ocr', 'ai_report', 'ai_summary', 'ai_test', 'ai_plan', 'ai_doc', 'ai_chat', 'ai_chat_apply', 'ai_stt', 'ai_scribe', 'ai_usage') and method == 'POST':
                     res = self._special(conn, p0, body, user)
                 elif method == 'GET':
                     res = self._get(conn, parts, qs, user)
@@ -1500,6 +1547,10 @@ class Handler(BaseHTTPRequestHandler):
     # ---------------------------------------------------------------- long jobs (no write lock held)
     def _special(self, conn, p0, b, user):
         m = meta(conn)
+        features.set_keys(m)                     # Claude and / or OpenAI: each task goes to the key of its model
+        features.CTX.task = {'ai_ocr': 'ocr', 'ai_report': 'ocr', 'ai_summary': 'sum', 'ai_plan': 'plan', 'ai_chat': 'chat',
+                             'ai_chat_apply': 'chat', 'ai_stt': 'stt', 'ai_scribe': 'scribe', 'ai_test': 'test'}.get(p0) or \
+            ((b or {}).get('kind') if p0 == 'ai_doc' else p0)
         if p0 == 'restore':
             conn.close()
             with WRITE_LOCK:
@@ -1562,7 +1613,33 @@ class Handler(BaseHTTPRequestHandler):
                 with open(full, 'rb') as fh:
                     return features.ai_read_report(m.get('ai_key'), m.get('ai_model_ocr') or m.get('ai_model'), fh.read(), r['mime'], m.get('ai_prompt_ocr'))
             if p0 == 'ai_test':
-                return {'text': features.ai_call(m.get('ai_key'), m.get('ai_model'), 'Reply with the single word OK.', 10)}
+                if b.get('provider') == 'openai':
+                    return {'text': features.ai_call('', 'gpt-6-luna', 'Reply with the single word OK.', 20)}
+                return {'text': features.ai_call(m.get('ai_key'), 'claude-haiku-5-5', 'Reply with the single word OK.', 10)}
+            if p0 == 'ai_usage':                  # per task: uses and cost in the last 30 days (this computer)
+                return ai_usage_report(conn)
+            if p0 == 'ai_stt':                    # one piece of the visit's sound → text (the sound is not kept)
+                if user['role'] != 'doctor':
+                    raise ApiError('Doctor only', 403)
+                audio = base64.b64decode(b.get('data') or '')
+                if len(audio) < 800:
+                    return {'text': ''}
+                vocab = m.get('scribe_vocab') or scribe_vocab(conn)
+                return {'text': features.ai_stt(m.get('ai_model_stt') or features.STT_MODEL, audio, b.get('mime'), float(b.get('secs') or 0),
+                                                'Iraqi Arabic medical consultation with English medical terms. ' + vocab)}
+            if p0 == 'ai_scribe':                 # who said what + the findings for the record
+                if user['role'] != 'doctor':
+                    raise ApiError('Doctor only', 403)
+                d = patient_full(conn, int(b.get('patient_id') or 0), user)
+                ctx = ''
+                if d:
+                    d['_specialty'] = (conn.execute("SELECT v FROM meta WHERE k='specialty'").fetchone() or [''])[0]
+                    try:
+                        ctx = features.plan_context(d, {}, None)[:6000]
+                    except Exception:
+                        ctx = ''
+                return features.ai_scribe(m.get('ai_key'), m.get('ai_model_scribe') or features.SCRIBE_MODEL, str(b.get('text') or ''),
+                                          ctx, b.get('given') or [], m.get('ai_prompt_scribe'))
             if p0 == 'ai_plan':
                 if user['role'] != 'doctor':
                     raise ApiError('Doctor only', 403)
@@ -2382,6 +2459,7 @@ def main():
         except Exception:
             pass
     try:
+        features.USAGE_SINK = ai_usage_note
         updater.loop()
         srv.serve_forever()
     except KeyboardInterrupt:
