@@ -323,7 +323,7 @@ def _post(body, key):
     return res
 
 
-def _oa_part(b):
+def _oa_part(b):      # (Chat Completions form — kept for reference)
     if isinstance(b, str):
         return {'type': 'text', 'text': b}
     t = b.get('type')
@@ -337,49 +337,67 @@ def _oa_part(b):
     return {'type': 'text', 'text': str(b.get('text', ''))}
 
 
+def _rs_part(b):
+    """a Claude content block → the Responses API's input part"""
+    if isinstance(b, str):
+        return {'type': 'input_text', 'text': b}
+    t = b.get('type')
+    src = b.get('source') or {}
+    if t == 'image':
+        return {'type': 'input_image', 'image_url': 'data:%s;base64,%s' % (src.get('media_type', 'image/jpeg'), src.get('data', ''))}
+    if t == 'document':
+        return {'type': 'input_file', 'filename': 'document.pdf', 'file_data': 'data:application/pdf;base64,' + src.get('data', '')}
+    return {'type': 'input_text', 'text': str(b.get('text', ''))}
+
+
 def _openai(body):
-    msgs = []
-    if body.get('system'):
-        msgs.append({'role': 'system', 'content': body['system']})
+    """OpenAI through its Responses API (the one its newer models support fully, tools included); Claude's form in and out"""
+    inp = []
     for m in body.get('messages', []):
         c = m.get('content')
-        if isinstance(c, list):
-            c = [_oa_part(x) for x in c] if m.get('role') == 'user' else ''.join(x.get('text', '') for x in c if isinstance(x, dict))
-        msgs.append({'role': m.get('role', 'user'), 'content': c})
-    ob = {'model': body['model'], 'messages': msgs, 'max_completion_tokens': body.get('max_tokens', 2000)}
-    if body.get('tools'):
-        ob['tools'] = [{'type': 'function', 'function': {'name': t['name'], 'description': t.get('description', ''),
-                                                         'parameters': t.get('input_schema', {})}} for t in body['tools']]
-        tc = body.get('tool_choice') or {}
-        ob['tool_choice'] = {'type': 'function', 'function': {'name': tc['name']}} if tc.get('type') == 'tool' else 'auto'
-    hdr = {'Authorization': 'Bearer ' + KEYS.get('openai', ''), 'content-type': 'application/json'}
-    if body.get('tools') and str(body['model']).startswith(('gpt-5', 'gpt-6', 'gpt-7', 'o')):
-        ob['reasoning_effort'] = 'none'    # these models refuse tools in Chat Completions with their default reasoning
-    try:
-        res = _http_json(OPENAI_URL + '/chat/completions', ob, hdr, 180)
-    except RuntimeError as e:
-        m = str(e)
-        if 'reasoning_effort' not in m:
-            raise
-        # the model answered about reasoning_effort: try once with the other choice (without it / with 'none')
-        if 'reasoning_effort' in ob:
-            ob.pop('reasoning_effort')
+        role = m.get('role', 'user')
+        if role == 'assistant':
+            txt = c if isinstance(c, str) else ''.join(x.get('text', '') for x in c if isinstance(x, dict))
+            inp.append({'role': 'assistant', 'content': [{'type': 'output_text', 'text': txt}]})
         else:
-            ob['reasoning_effort'] = 'none'
-        res = _http_json(OPENAI_URL + '/chat/completions', ob, hdr, 180)
-    ch = (res.get('choices') or [{}])[0]
-    msg = ch.get('message') or {}
+            parts = [_rs_part(x) for x in c] if isinstance(c, list) else [{'type': 'input_text', 'text': str(c)}]
+            inp.append({'role': 'user', 'content': parts})
+    # reasoning models spend part of the answer's room on thinking: give them more, and ask for little thinking
+    ob = {'model': body['model'], 'input': inp, 'max_output_tokens': max(int(body.get('max_tokens', 2000)) * 2, 4000), 'store': False}
+    if body.get('system'):
+        ob['instructions'] = body['system']
+    if str(body['model']).startswith(('gpt-5', 'gpt-6', 'gpt-7', 'o')):
+        ob['reasoning'] = {'effort': 'low'}
+    if body.get('tools'):
+        ob['tools'] = [{'type': 'function', 'name': t['name'], 'description': t.get('description', ''),
+                        'parameters': t.get('input_schema', {})} for t in body['tools']]
+        tc = body.get('tool_choice') or {}
+        ob['tool_choice'] = {'type': 'function', 'name': tc['name']} if tc.get('type') == 'tool' else 'auto'
+    hdr = {'Authorization': 'Bearer ' + KEYS.get('openai', ''), 'content-type': 'application/json'}
+    try:
+        res = _http_json(OPENAI_URL + '/responses', ob, hdr, 240)
+    except RuntimeError as e:
+        if 'reasoning' not in str(e):
+            raise
+        ob.pop('reasoning', None)                # a model that takes no reasoning setting: once more without it
+        res = _http_json(OPENAI_URL + '/responses', ob, hdr, 240)
     content = []
-    if msg.get('content'):
-        content.append({'type': 'text', 'text': msg['content']})
-    for tcall in msg.get('tool_calls') or []:
-        try:
-            content.append({'type': 'tool_use', 'name': tcall['function']['name'], 'input': json.loads(tcall['function']['arguments'] or '{}')})
-        except Exception:
-            content.append({'type': 'text', 'text': tcall.get('function', {}).get('arguments', '')})
+    for it in res.get('output') or []:
+        if it.get('type') == 'message':
+            txt = ''.join(x.get('text', '') for x in it.get('content') or [] if x.get('type') in ('output_text', 'text'))
+            if txt:
+                content.append({'type': 'text', 'text': txt})
+        elif it.get('type') == 'function_call':
+            try:
+                content.append({'type': 'tool_use', 'name': it.get('name'), 'input': json.loads(it.get('arguments') or '{}')})
+            except Exception:
+                content.append({'type': 'text', 'text': it.get('arguments', '')})
     u = res.get('usage') or {}
-    _usage(body['model'], u.get('prompt_tokens'), u.get('completion_tokens'))
-    return {'content': content, 'stop_reason': 'max_tokens' if ch.get('finish_reason') == 'length' else ch.get('finish_reason')}
+    _usage(body['model'], u.get('input_tokens'), u.get('output_tokens'))
+    inc = (res.get('incomplete_details') or {}).get('reason')
+    if not content and inc:
+        raise RuntimeError('OpenAI stopped before answering (%s) — try again, or choose a Claude model for this task' % inc)
+    return {'content': content, 'stop_reason': 'max_tokens' if inc == 'max_output_tokens' else res.get('status')}
 
 
 def ai_stt(model, audio, mime, secs=0, prompt=''):
