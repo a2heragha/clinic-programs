@@ -16,6 +16,46 @@ Never touched by an update: data/, backups/, files/, incoming/*.json, *.db, conf
 import io, json, os, py_compile, shutil, sys, tarfile, tempfile, threading, time, urllib.request
 
 API = 'https://api.github.com'
+
+
+# ------------------------------------------------------------------ secure connections on every computer
+# A Windows that never opened a site signed by some root lacks that root, so Python refuses the site
+# («CERTIFICATE_VERIFY_FAILED») though the browser opens it. Then the same request is tried once more trusting the
+# Windows roots AND the list kept with the program (cacert.pem, Mozilla's list via certifi): still fully checked.
+def _install_ssl_fallback():
+    import ssl
+    if getattr(urllib.request.urlopen, '_fy', False):
+        return
+    plain = urllib.request.urlopen
+    box = {}
+
+    def ctx():
+        if 'c' not in box:
+            c = ssl.create_default_context()
+            pem = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cacert.pem')
+            if os.path.exists(pem):
+                c.load_verify_locations(cafile=pem)
+            box['c'] = c
+        return box['c']
+
+    def urlopen(url, data=None, timeout=60, *a, **kw):
+        if kw.get('context') is None and not a:
+            try:
+                return plain(url, data, timeout)
+            except urllib.error.URLError as e:
+                if 'CERTIFICATE_VERIFY_FAILED' not in str(getattr(e, 'reason', e)):
+                    raise
+            return plain(url, data, timeout, context=ctx())
+        return plain(url, data, timeout, *a, **kw)
+    urlopen._fy = True
+    urllib.request.urlopen = urlopen
+
+
+try:
+    import urllib.error
+    _install_ssl_fallback()
+except Exception:
+    pass
 CHECK_EVERY = 10 * 60        # a new version is downloaded within 10 minutes; it is used by itself once the clinic is idle
 KEEP = ('data', 'backups', 'files', 'before-download', '__pycache__')
 KEEP_FILES = ('config.json', 'handoff.json', 'prayer_times.json', '.version', '.update_pending', '.update_bad')
