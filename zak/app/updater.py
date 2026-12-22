@@ -331,7 +331,7 @@ def healthy():
 
 def loop():
     def run():
-        time.sleep(20)
+        time.sleep(5)                 # a new version is looked for a few seconds after every start, then every 10 minutes
         healthy()
         while True:
             try:

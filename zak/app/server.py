@@ -1375,7 +1375,7 @@ def pin_taken(conn, pin, except_id=None):
 
 PUBLIC = {('POST', 'clienterror'), ('GET', 'me'), ('GET', 'users'), ('POST', 'login'), ('POST', 'setup'), ('POST', 'logout'), ('GET', 'hello'), ('GET', 'peer_file')}
 SECRETARY = {('POST', 'weight'), ('GET', 'daycounts'), ('GET', 'recall'), ('GET', 'mboot'), ('GET', 'mday'), ('GET', 'search'), ('GET', 'patient'), ('GET', 'similar'), ('GET', 'appts'), ('GET', 'lists'),
-             ('POST', 'patient'), ('PUT', 'patient'), ('GET', 'family_suggest'), ('POST', 'link'), ('DELETE', 'link'), ('POST', 'appt'), ('PUT', 'appt'), ('DELETE', 'appt'), ('PUT', 'my_pin'), ('POST', 'file'), ('GET', 'pc'), ('POST', 'update_now'), ('POST', 'shutdown')}
+             ('POST', 'patient'), ('PUT', 'patient'), ('GET', 'family_suggest'), ('POST', 'link'), ('DELETE', 'link'), ('POST', 'appt'), ('PUT', 'appt'), ('DELETE', 'appt'), ('PUT', 'my_pin'), ('POST', 'file'), ('GET', 'pc'), ('POST', 'update_now'), ('POST', 'update_check'), ('POST', 'shutdown')}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1480,6 +1480,13 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         threading.Thread(target=_close_later, args=(0.3 if ok else 10,), daemon=True).start()   # uploaded: closes at once
                         res = {'ok': True, 'uploaded': ok, 'handoff': handoff.STATE['enabled']}
+                elif p0 == 'update_check' and method == 'POST':    # click on the version (top left): look on GitHub now
+                    try:
+                        updater.check()
+                        updater.STATE['error'] = None
+                    except Exception as e:
+                        updater.STATE['error'] = str(e)
+                    res = {'ok': True, 'ready': bool(updater.STATE.get('staged')), 'error': updater.STATE.get('error')}
                 elif p0 == 'update_now' and method == 'POST':      # the blinking «update» button: use the new version now
                     if not updater.STATE.get('staged'):
                         raise ApiError('No update is waiting')
