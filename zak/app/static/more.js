@@ -494,14 +494,37 @@ async function pcCheck() {
     if ($('#who')) $('#who').before(b);
   }
   if (h.readonly && $('#pcOff')) $('#pcOff').remove();
-  // a new version was downloaded: it is used from the next start — say so, and offer the restart
-  if (h.update_ready && $('#pcOff') && !$('#updBtn')) {
+  // a new version was downloaded: a clear blinking button — the program takes it in a few seconds, no Close/Open
+  if (h.update_ready && !$('#updBtn') && !h.readonly) {
     const u = document.createElement('button'); u.id = 'updBtn'; u.className = 'who upd';
-    u.textContent = en ? '🔄 Update ready' : '🔄 تحديث جاهز';
-    u.title = en ? 'Close the program and open it again to use the new version' : 'أغلق البرنامج وافتحه مرة أخرى لاستعمال النسخة الجديدة';
-    u.onclick = () => $('#pcOff').click();     // the usual Close: upload, close — then open it again
-    $('#pcOff').before(u);
+    u.textContent = en ? '🔄 Update available' : '🔄 يوجد تحديث';
+    u.title = en ? 'A new version of the program is ready — click to use it now' : 'نسخة جديدة من البرنامج جاهزة — اضغط لاستعمالها الآن';
+    u.onclick = () => {
+      const close = modal(`<div dir="${en ? 'ltr' : 'rtl'}" style="text-align:center;line-height:1.8;font-size:16px">
+        <div style="font-size:42px">🔄</div>
+        <b>${en ? 'Update the program now?' : 'تحديث البرنامج الآن؟'}</b><br>
+        ${en ? 'Please <b>save what you are working on</b> first.<br>The program restarts in a few seconds and this page reloads by itself.'
+             : 'رجاءً <b>احفظ ما تعمل عليه</b> أولاً.<br>يُعاد تشغيل البرنامج خلال ثوانٍ وتتحدّث هذه الصفحة وحدها.'}
+        <div style="margin-top:16px;display:flex;gap:10px;justify-content:center">
+          <button class="primary" id="updOk">${en ? 'OK' : 'موافق'}</button>
+          <button data-close>${en ? 'Back' : 'رجوع'}</button></div></div>`);
+      $('#updOk').onclick = async () => {
+        close(); await flushed();
+        const was = (await fetch('/api/version').then(r => r.json()).catch(() => ({}))).sha;
+        const scr = t => { document.body.innerHTML = `<div class="card" style="max-width:520px;margin:15vh auto;text-align:center;font-size:18px;line-height:1.7" dir="${en ? 'ltr' : 'rtl'}">${t}</div>`; };
+        let r; try { r = await api('POST', '/api/update_now', {}); } catch (e) { r = { ok: false, error: e.message }; }
+        if (!r.ok) { toast(r.error || 'Error', true); return; }
+        scr(en ? '🔄 Updating the program…<br><small>A few seconds — do not close this page.</small>' : '🔄 جارٍ تحديث البرنامج…<br><small>ثوانٍ قليلة — لا تغلق هذه الصفحة.</small>');
+        const t0 = Date.now();
+        const wait = setInterval(async () => {
+          const v = await fetch('/api/version', { cache: 'no-store' }).then(x => x.json()).catch(() => null);
+          if ((v && v.sha && v.sha !== was) || Date.now() - t0 > 90000) { clearInterval(wait); location.reload(); }
+        }, 1500);
+      };
+    };
+    ($('#pcOff') || $('#who')).before(u);
   }
+  if (!h.update_ready && $('#updBtn')) $('#updBtn').remove();
   let up = $('#upState');
   if (!h.enabled || h.readonly) { if (up) up.remove(); return; }
   if (!up) { up = document.createElement('div'); up.id = 'upState'; up.className = 'net'; $('#net').before(up); }

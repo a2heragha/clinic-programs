@@ -1317,7 +1317,7 @@ def pin_taken(conn, pin, except_id=None):
 
 PUBLIC = {('POST', 'clienterror'), ('GET', 'me'), ('GET', 'users'), ('POST', 'login'), ('POST', 'setup'), ('POST', 'logout'), ('GET', 'hello'), ('GET', 'peer_file')}
 SECRETARY = {('POST', 'weight'), ('GET', 'daycounts'), ('GET', 'recall'), ('GET', 'mboot'), ('GET', 'mday'), ('GET', 'search'), ('GET', 'patient'), ('GET', 'similar'), ('GET', 'appts'), ('GET', 'lists'),
-             ('POST', 'patient'), ('PUT', 'patient'), ('GET', 'family_suggest'), ('POST', 'link'), ('DELETE', 'link'), ('POST', 'appt'), ('PUT', 'appt'), ('DELETE', 'appt'), ('PUT', 'my_pin'), ('POST', 'file'), ('GET', 'pc'), ('POST', 'shutdown')}
+             ('POST', 'patient'), ('PUT', 'patient'), ('GET', 'family_suggest'), ('POST', 'link'), ('DELETE', 'link'), ('POST', 'appt'), ('PUT', 'appt'), ('DELETE', 'appt'), ('PUT', 'my_pin'), ('POST', 'file'), ('GET', 'pc'), ('POST', 'update_now'), ('POST', 'shutdown')}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1414,6 +1414,21 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         threading.Thread(target=_close_later, args=(0.3 if ok else 10,), daemon=True).start()   # uploaded: closes at once
                         res = {'ok': True, 'uploaded': ok, 'handoff': handoff.STATE['enabled']}
+                elif p0 == 'update_now' and method == 'POST':      # the blinking «update» button: use the new version now
+                    if os.environ.get('ANDROID_ROOT') or os.environ.get('CLINIC_PHONE'):
+                        raise ApiError('أغلق التطبيق وافتحه لاستعمال النسخة الجديدة')
+                    if not updater.STATE.get('staged'):
+                        raise ApiError('No update is waiting')
+                    def _upd():
+                        if handoff.STATE.get('multi'):
+                            try:
+                                handoff.sync_round()           # the last changes to the server first (kept on this PC anyway)
+                            except Exception as e:
+                                errlog.log('update', 'before update: %s' % e)
+                        time.sleep(0.5)
+                        self_restart('update button')
+                    threading.Thread(target=_upd, daemon=True).start()
+                    res = {'ok': True}
                 elif p0 == 'diag_now' and method == 'POST':
                     import diag
                     try:
