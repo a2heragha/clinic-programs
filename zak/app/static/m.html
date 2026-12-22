@@ -743,9 +743,19 @@ async function payload(f) {   // photos are shrunk before upload
     return { mime: f.type || 'application/pdf', data: btoa(bin) };
   }
   const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(f); });
-  const k = Math.min(1, 2200 / Math.max(img.width, img.height)), c = document.createElement('canvas');
-  c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-  return { mime: 'image/jpeg', data: c.toDataURL('image/jpeg', 0.85).split(',')[1] };
+  const maxKB = 200;          // as the programs: 2200 px, then the quality down to 200 KB
+  let side = Math.min(2200, Math.max(img.width, img.height)), out = null;
+  for (let round = 0; round < 6 && !out; round++) {
+    const k = side / Math.max(img.width, img.height), c = document.createElement('canvas');
+    c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+    for (let q = 0.85; q >= 0.45; q -= 0.08) {
+      const d = c.toDataURL('image/jpeg', q).split(',')[1];
+      if (d.length * 3 / 4 <= maxKB * 1024 || (q - 0.08 < 0.45 && round === 5)) { out = d; break; }
+    }
+    side = Math.round(side * 0.85);
+  }
+  return { mime: 'image/jpeg', data: out };
 }
 /* every date box shows and accepts day/month/year (dd/mm/yyyy) whatever the language of Windows / the phone;
    the real <input type=date> stays hidden underneath, so .value is still yyyy-mm-dd for the program */

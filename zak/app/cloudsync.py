@@ -200,10 +200,32 @@ def _post(url, data, timeout):
 
 
 FAST = {'on': False}     # set while the Close button waits for the last upload
-READ_ONLY = ('db_pull', 'ops_pull', 'pull', 'file_get', 'files_list', 'ping', 'lease_get')
+READ_ONLY = ('db_pull', 'ops_pull', 'pull', 'file_get', 'files_list', 'ping', 'lease_get', 'file_reqs')
+FILE_ACTIONS = ('files_list', 'file_put', 'file_get', 'file_del', 'file_req', 'file_reqs')
+
+
+STORE = {'broken_t': 0}
 
 
 def call(url, token, action, timeout=60, **payload):
+    """pictures on the shared server go to Storage; if that part of the server fails (not the internet), the
+    database there takes them as before, for 10 minutes, so no picture is lost"""
+    use_db = payload.pop('_db', False)
+    if is_sb(MOVED.get(url, url)) and action in FILE_ACTIONS and not use_db and time.time() - STORE['broken_t'] > 600:
+        try:
+            return _call(url, token, action, timeout, True, **payload)
+        except RuntimeError as e:
+            msg = str(e)
+            if 'missing file' in msg and action == 'file_get':
+                return _call(url, token, action, timeout, False, **payload)     # sent from the phone page: in the database
+            if 'missing file' in msg or 'رمز' in msg or action in ('file_req', 'file_reqs'):
+                raise
+            STORE['broken_t'] = time.time()
+            print(' Pictures storage not answering (%s) - using the database for now' % msg)
+    return _call(url, token, action, timeout, False, **payload)
+
+
+def _call(url, token, action, timeout, store, **payload):
     url = MOVED.get(url, url)
     if action in ('push', 'pull') and 'multi' not in payload:     # several devices: each one is told apart on the sheet
         m, pc = _multi()
@@ -219,7 +241,10 @@ def call(url, token, action, timeout=60, **payload):
             payload.setdefault('ver', (json.load(open(vf)).get('when') or '')[:16] if os.path.exists(vf) else '')
         except Exception:
             pass
-    data = json.dumps({'req': payload} if is_sb(url) else payload, ensure_ascii=False).encode('utf-8')
+    wrap = is_sb(url)
+    if store:                                      # pictures and PDFs: Supabase Storage through the «files» function
+        url, wrap = url.replace('/rest/v1/rpc/api2', '/functions/v1/files'), False
+    data = json.dumps({'req': payload} if wrap else payload, ensure_ascii=False).encode('utf-8')
     # answers cut half way (mobile data) are asked again — only for questions that change nothing on Google
     tries = 6 if action in READ_ONLY else 3 if action == 'ops_push' else 1     # ops_push: same batch number = answered once
     if FAST['on']:                             # closing the program: a short wait, the user is waiting
@@ -246,7 +271,7 @@ def call(url, token, action, timeout=60, **payload):
     if isinstance(mv, str) and mv.startswith(_SCRIPT) and mv != url and url not in MOVED.values():
         MOVED[url] = mv
         moved_to(url, mv)
-        return call(mv, token, action, timeout, **extra)
+        return _call(mv, token, action, timeout, store, **extra)
     if not res.get('ok'):
         raise RuntimeError(res.get('error') or 'Error from Google')
     return res

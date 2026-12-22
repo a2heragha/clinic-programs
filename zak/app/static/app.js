@@ -867,11 +867,22 @@ async function fileToPayload(f) {
     const buf = new Uint8Array(await f.arrayBuffer()); let bin = ''; for (let i = 0; i < buf.length; i += 32768) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 32768));
     return { mime: f.type || 'application/octet-stream', data: btoa(bin) };
   }
-  // photos are reduced to max 2200 px (enough to read a lab report) to keep the database folder small
+  // photos: the longest side to the clinic's limit (Settings > Clinic, 2200 px), then the quality down until the file is
+  // no larger than the size limit (200 KB) — the side is reduced further only if the lowest quality is still too big
+  const maxKB = +(L.meta && L.meta.img_max_kb) || 200, maxPx = +(L.meta && L.meta.img_max_px) || 2200;
   const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(f); });
-  const k = Math.min(1, 2200 / Math.max(img.width, img.height)), c = document.createElement('canvas');
-  c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-  return { mime: 'image/jpeg', data: c.toDataURL('image/jpeg', 0.85).split(',')[1] };
+  let side = Math.min(maxPx, Math.max(img.width, img.height)), out = null;
+  for (let round = 0; round < 6 && !out; round++) {
+    const k = side / Math.max(img.width, img.height), c = document.createElement('canvas');
+    c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+    for (let q = 0.85; q >= 0.45; q -= 0.08) {
+      const d = c.toDataURL('image/jpeg', q).split(',')[1];
+      if (d.length * 3 / 4 <= maxKB * 1024 || (q - 0.08 < 0.45 && round === 5)) { out = d; break; }
+    }
+    side = Math.round(side * 0.85);
+  }
+  return { mime: 'image/jpeg', data: out };
 }
 async function uploadFiles(list) {
   list = list.filter(f => f.type.startsWith('image/') || f.type === 'application/pdf');
@@ -1836,6 +1847,9 @@ async function showSetTab(tab) {
       <div class="row" style="margin-top:6px">${metaF('clinic_address', 'Address', 0, 'data-lang="ar" dir="rtl"')}${metaF('clinic_phone', 'Phone', 200, 'data-lang="en"')}</div>
       <div class="row" style="margin-top:6px">${metaF('visit_price', 'Visit price in thousands (15 = 15,000)', 160, 'data-lang="en" inputmode="numeric"')}${metaF('review_days', 'Review (مراجعة) if within … days of the last visit', 160, 'data-lang="en" inputmode="numeric"')}${metaF('review_price', 'Review price in thousands', 160, 'data-lang="en" inputmode="numeric"')}</div>
       <div class="small muted" style="margin-top:4px">Leave "Review … days" empty to switch it off. Each visit can still be set to Paid / Review / Free by hand (visit header).</div>
+      <h3 style="margin-top:14px">🖼️ Pictures when attached</h3>
+      <div class="row">${metaF('img_max_kb', 'Largest size of a picture (KB)', 200, 'data-lang="en" inputmode="numeric"', '200')}${metaF('img_max_px', 'Longest side (pixels)', 200, 'data-lang="en" inputmode="numeric"', '2200')}</div>
+      <div class="small muted" style="margin-top:4px">Every photo is reduced on the device before it is saved and sent: first the longest side, then the quality, until it is no larger than the size above (A4 sheets stay readable at 200 KB / 2200 px). PDF files are kept as they are. For every PC and phone of the clinic.</div>
       <div class="actions"><button class="primary" id="sv">Save</button></div>`, ' style="max-width:820px"');
     $('#sv').onclick = () => saveMeta(pane);
   } else if (tab === 'print') {

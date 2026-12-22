@@ -168,6 +168,10 @@ def cleanup_loop():
     time.sleep(300)                     # after the start-up sync
     while True:
         try:
+            phone_cache()
+        except Exception as e:
+            errlog.log('files', 'Phone picture cache: %s' % e)
+        try:
             if 'ANDROID_ROOT' not in os.environ:
                 mirror_files()
         except Exception as e:
@@ -496,6 +500,58 @@ def move_watch():
         except Exception as e:
             errlog.log('net', 'Following the move to the shared server: %s' % e)
         time.sleep(30)
+
+
+def locate_file(rel):
+    """the file of this path on this PC: the program's own copy, or the one under the patient's name"""
+    full = os.path.normpath(os.path.join(FILES_DIR, rel))
+    if full.startswith(FILES_DIR) and os.path.isfile(full):
+        return full
+    c = connect(DB_PATH)
+    try:
+        for t in ('file_archive', 'file_mirror'):
+            r = c.execute('SELECT local FROM %s WHERE path=?' % t, (rel.replace('\\', '/'),)).fetchone()
+            if r:
+                loc = os.path.normpath(os.path.join(ARCHIVE_DIR, r[0]))
+                if loc.startswith(ARCHIVE_DIR) and os.path.isfile(loc):
+                    return loc
+    finally:
+        c.close()
+    return None
+
+
+PHONE_CACHE_MB = 500
+
+
+def phone_cache():
+    """the phone keeps the pictures it opened up to 500 MB; beyond that the least recently opened go
+    (only ones the server or the clinic's PCs still have — a picture taken on the phone and not uploaded yet stays)"""
+    if 'ANDROID_ROOT' not in os.environ or not os.path.isdir(FILES_DIR):
+        return 0
+    known = handoff.CTX.get('remote') or set()
+    files = []
+    for dp, _, fns in os.walk(FILES_DIR):
+        for fn in fns:
+            full = os.path.join(dp, fn)
+            try:
+                st = os.stat(full)
+            except OSError:
+                continue
+            files.append((max(st.st_atime, st.st_mtime), st.st_size, full))
+    total, limit = sum(f[1] for f in files), PHONE_CACHE_MB * 1024 * 1024
+    n = 0
+    for t, size, full in sorted(files):
+        if total <= limit:
+            break
+        if handoff._remote_name(os.path.relpath(full, FILES_DIR)) not in known:
+            continue
+        try:
+            os.remove(full)
+            total -= size
+            n += 1
+        except OSError:
+            pass
+    return n
 
 
 def cloud_cleanup():
@@ -1123,7 +1179,7 @@ def lists(conn, user):
 
 META_KEYS = ['clinic_name', 'doctor_name', 'doctor_degree', 'clinic_address', 'clinic_phone', 'visit_price',
              'work_from', 'work_to', 'review_days', 'review_price', 'labreq_seeded', 'rx_layout_pre', 'rx_layout_plain', 'ai_key', 'ai_model', 'ai_model_ocr', 'ai_model_sum', 'ai_model_plan', 'ai_model_ref', 'ai_model_rep', 'ai_model_echo', 'ai_model_lab', 'ai_prompt_ocr', 'ai_prompt_sum', 'ai_prompt_plan', 'ai_prompt_ref', 'ai_prompt_rep', 'ai_prompt_echo', 'ai_prompt_lab', 'ai_model_chat', 'ai_prompt_chat', 'theme', 'wa_template', 'hdr_title', 'hdr_name', 'hdr_degree_en', 'hdr_lines', 'hdr_reg', 'hdr_phones', 'hdr_address',
-             'rx_header', 'rx_line_mm', 'rx_top_mm', 'rx_bottom_mm', 'rx_side_mm', 'rx_off_x', 'rx_off_y', 'rx_font_pt', 'moved_to']
+             'rx_header', 'rx_line_mm', 'rx_top_mm', 'rx_bottom_mm', 'rx_side_mm', 'rx_off_x', 'rx_off_y', 'rx_font_pt', 'moved_to', 'img_max_kb', 'img_max_px']
 
 
 # ------------------------------------------------------------------ auth
@@ -1234,7 +1290,7 @@ def pin_taken(conn, pin, except_id=None):
     return False
 
 
-PUBLIC = {('POST', 'clienterror'), ('GET', 'me'), ('GET', 'users'), ('POST', 'login'), ('POST', 'setup'), ('POST', 'logout'), ('GET', 'hello')}
+PUBLIC = {('POST', 'clienterror'), ('GET', 'me'), ('GET', 'users'), ('POST', 'login'), ('POST', 'setup'), ('POST', 'logout'), ('GET', 'hello'), ('GET', 'peer_file')}
 SECRETARY = {('POST', 'weight'), ('GET', 'daycounts'), ('GET', 'recall'), ('GET', 'mboot'), ('GET', 'mday'), ('GET', 'search'), ('GET', 'patient'), ('GET', 'similar'), ('GET', 'appts'), ('GET', 'lists'),
              ('POST', 'patient'), ('PUT', 'patient'), ('GET', 'family_suggest'), ('POST', 'link'), ('DELETE', 'link'), ('POST', 'appt'), ('PUT', 'appt'), ('DELETE', 'appt'), ('PUT', 'my_pin'), ('POST', 'file'), ('GET', 'pc'), ('POST', 'shutdown')}
 
@@ -1556,20 +1612,32 @@ class Handler(BaseHTTPRequestHandler):
             return appts(conn, qs.get('date') or today())
         if p0 == 'family_suggest' and arg:
             return family_suggest(conn, arg)
+        if p0 == 'peer_file':          # another PC of this clinic on the same network asks for a file the server let go
+            if not handoff.CTX.get('link') or not secrets.compare_digest(str(qs.get('k') or ''), handoff.peer_key()):
+                raise ApiError('Not allowed', 403)
+            full = locate_file(str(qs.get('name') or '').replace('__', '/'))
+            if not full:
+                raise ApiError('Not here', 404)
+            with open(full, 'rb') as fh:
+                return Raw(fh.read(), 'application/octet-stream')
         if p0 == 'file' and arg:
             r = conn.execute('SELECT * FROM files WHERE id=?', (arg,)).fetchone()
             if not r:
                 return None
             full = file_full(conn, r)
+            got = None
             if not os.path.isfile(full) and handoff.STATE.get('multi'):
-                try:                                    # added on another device: fetched now
-                    handoff.fetch_file(r['path'])
-                except Exception:
-                    pass
+                # added on another device: from the server, a PC on the clinic's network, or asked for from the clinic's PCs
+                got = handoff.find_file(r['path'])
+                full = file_full(conn, r)
             if not os.path.isfile(full):
-                if handoff._remote_name(r['path']) in handoff.CTX.get('gone', ()):
-                    raise ApiError('This image was read by AI and taken off Google after 2 days — it is kept only on the PC that had it (folder «صور المرضى»). Its values are in the file.', 404)
+                if got == 'asked':
+                    raise ApiError('This picture is older than 7 days: it is being brought from the clinic\'s PCs — open it again in a minute (a PC of the clinic must be on).', 404)
                 raise ApiError('File is missing on disk (it is still on the other device — try again in a minute)', 404)
+            try:
+                os.utime(full)            # the phone keeps the pictures opened most recently
+            except OSError:
+                pass
             with open(full, 'rb') as fh:
                 return Raw(fh.read(), r['mime'] or 'application/octet-stream')
         if p0 == 'visits':
@@ -2131,6 +2199,9 @@ def main():
             os.remove(moved)
         except Exception as e:
             print(' After the move: %s' % e)
+    ips = local_ips()             # where the other PCs of the clinic can fetch a file that left the server
+    handoff.CTX['lan'] = ('http://%s:%d' % (ips[0], int(CFG['port']))) if ips and 'ANDROID_ROOT' not in os.environ else ''
+    handoff.CTX['locate'] = locate_file
     handoff.startup(CFG, DB_PATH, FILES_DIR, WRITE_LOCK)     # several PCs: fetch the newest data before opening it
     conn = db()
     init_schema(conn)

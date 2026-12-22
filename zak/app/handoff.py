@@ -375,8 +375,9 @@ def skip_up(files_dir):
 
 
 def sync_files(files_dir, up=True, down=True, limit=None):
-    r0 = _call('files_list')
-    names = set(r0.get('names') or [])
+    r0 = _call('files_list', lan=CTX.get('lan') or '')
+    CTX['peers'] = [x for x in (r0.get('peers') or []) if x and x != CTX.get('lan')]
+    names = set(r0.get('names') or []) | set(r0.get('temp') or [])
     gone = set(r0.get('gone') or [])            # images taken off Google on purpose (read by AI, 2 days old)
     CTX['remote'] = names | gone                # what Google holds — so the 20-second tick can skip the listing
     CTX['gone'] = gone
@@ -1028,16 +1029,81 @@ def push_snapshot(force=False):
     return True
 
 
+def _write(dst, raw):
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    with open(dst + '.part', 'wb') as f:
+        f.write(raw)
+    os.replace(dst + '.part', dst)
+    STATE['files_down'] += 1
+
+
 def fetch_file(rel):
     dst = os.path.normpath(os.path.join(CTX['files'], rel))
     if not dst.startswith(os.path.normpath(CTX['files'])):
         return
     r = _call('file_get', timeout=300, fname=_remote_name(rel))
-    os.makedirs(os.path.dirname(dst), exist_ok=True)
-    with open(dst + '.part', 'wb') as f:
-        f.write(base64.b64decode(r['data']))
-    os.replace(dst + '.part', dst)
-    STATE['files_down'] += 1
+    _write(dst, base64.b64decode(r['data']))
+
+
+def peer_key():
+    """what a PC of the same clinic shows to get a file from another PC on the clinic's network"""
+    return hashlib.sha256(('peer:' + (CTX.get('link') or ('', ''))[1]).encode()).hexdigest()
+
+
+def fetch_from_peers(rel):
+    import urllib.request
+    """the file is no longer on the server: from another PC of the clinic on the same network (Wi-Fi / cable)"""
+    import urllib.parse
+    dst = os.path.normpath(os.path.join(CTX['files'], rel))
+    if not dst.startswith(os.path.normpath(CTX['files'])):
+        return False
+    for lan in CTX.get('peers') or []:
+        try:
+            u = '%s/api/peer_file?name=%s&k=%s' % (lan.rstrip('/'), urllib.parse.quote(_remote_name(rel)), peer_key())
+            with urllib.request.urlopen(urllib.request.Request(u), timeout=6) as resp:
+                raw = resp.read()
+            if raw:
+                _write(dst, raw)
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def find_file(rel, ask=True):
+    """server → a PC on the clinic's network → ask the clinic's PCs to bring it back to the server (once an hour)"""
+    try:
+        fetch_file(rel)
+        return 'ok'
+    except Exception:
+        pass
+    if fetch_from_peers(rel):
+        return 'ok'
+    if ask:
+        asked = CTX.setdefault('asked', {})
+        if time.time() - asked.get(rel, 0) > 3600:
+            try:
+                _call('file_req', timeout=30, fname=_remote_name(rel))
+                asked[rel] = time.time()
+            except Exception:
+                return 'none'
+        return 'asked'
+    return 'none'
+
+
+def serve_requests():
+    """a phone (or a PC that was off) asked for a file the server no longer has: this PC brings it back for a day"""
+    if 'ANDROID_ROOT' in os.environ or not CTX.get('locate'):
+        return 0
+    r = _call('file_reqs', timeout=30)
+    n = 0
+    for name in r.get('names') or []:
+        full = CTX['locate'](name.replace('__', '/'))
+        if full and os.path.isfile(full):
+            with open(full, 'rb') as f:
+                _call('file_put', timeout=300, fname=name, data=base64.b64encode(f.read()).decode('ascii'), temp=1)
+            n += 1
+    return n
 
 
 def download_missing(limit=10):
@@ -1052,16 +1118,20 @@ def download_missing(limit=10):
         dst = os.path.normpath(os.path.join(CTX['files'], rel))
         if not dst.startswith(os.path.normpath(CTX['files'])) or os.path.exists(dst):
             continue
-        if _remote_name(rel) in CTX.get('gone', ()):      # off Google: it stays only on the device that had it
-            continue
         miss = CTX.setdefault('miss', {})
-        if time.time() - miss.get(rel, 0) < 300:
+        gone = _remote_name(rel) in CTX.get('gone', ())
+        if time.time() - miss.get(rel, 0) < (1800 if gone else 300):
             continue
-        try:
-            fetch_file(rel)
-        except RuntimeError:
-            miss[rel] = time.time()                   # not on Google yet (the other device uploads it soon)
-            continue
+        if gone:          # no longer on the server (7 days): from a PC on the clinic's network, or asked for
+            if find_file(rel) != 'ok':
+                miss[rel] = time.time()
+                continue
+        else:
+            try:
+                fetch_file(rel)
+            except RuntimeError:
+                miss[rel] = time.time()                   # not on the server yet (the other device uploads it soon)
+                continue
         n += 1
         if n >= limit:
             break
@@ -1088,7 +1158,8 @@ def tick_multi():
             _log('sync', str(e))
         STATE['error'] = str(e)
         return
-    for job in (lambda: upload_new_files(limit=3), lambda: download_missing(limit=3), push_snapshot):
+    phone = 'ANDROID_ROOT' in os.environ                 # the phone fetches a picture only when it is opened
+    for job in (lambda: upload_new_files(limit=3), (lambda: 0) if phone else (lambda: download_missing(limit=3)), push_snapshot, serve_tick):
         try:
             job()
         except (urllib.error.URLError, OSError) as e:
@@ -1121,6 +1192,12 @@ def final_multi():
         return False, str(e)
     finally:
         cloudsync.FAST['on'] = False
+
+
+def serve_tick():
+    if time.time() - CTX.get('served_t', 0) > 60:          # once a minute is enough
+        CTX['served_t'] = time.time()
+        serve_requests()
 
 
 def drop_remote(rels):
