@@ -9,6 +9,8 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
+// the sync code is checked the same way the programs call api2 (public key: api2 is granted to anon, not to the service role)
+const pub = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, { auth: { persistSession: false } });
 const BUCKET = "clinic-files", KEEP_DAYS = 7, TEMP_DAYS = 1;
 const DAY = 86400000;
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*", "Access-Control-Allow-Methods": "POST, OPTIONS" };
@@ -28,8 +30,9 @@ const clinics = new Map<string, { code: string; t: number }>();
 async function clinicOf(token: string): Promise<string> {
   const c = clinics.get(token);
   if (c && Date.now() - c.t < 600000) return c.code;
-  const { data, error } = await sb.rpc("api2", { req: { action: "ping", token } });
-  if (error || !data || !(data as any).ok || !(data as any).code) throw new Error("رمز المزامنة غير صحيح");
+  const { data, error } = await pub.rpc("api2", { req: { action: "ping", token } });
+  if (error) throw new Error("server check failed: " + error.message);          // not the clinic's fault: the program falls back
+  if (!data || !(data as any).ok || !(data as any).code) throw new Error("رمز المزامنة غير صحيح");
   clinics.set(token, { code: (data as any).code, t: Date.now() });
   return (data as any).code;
 }

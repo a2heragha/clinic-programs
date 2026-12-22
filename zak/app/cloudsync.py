@@ -218,8 +218,9 @@ def call(url, token, action, timeout=60, **payload):
             msg = str(e)
             if 'missing file' in msg and action == 'file_get':
                 return _call(url, token, action, timeout, False, **payload)     # sent from the phone page: in the database
-            if 'missing file' in msg or 'رمز' in msg or action in ('file_req', 'file_reqs'):
+            if 'missing file' in msg or action in ('file_req', 'file_reqs'):
                 raise
+            # anything else (also «sync code not accepted» by the pictures part): the database decides, as before
             STORE['broken_t'] = time.time()
             print(' Pictures storage not answering (%s) - using the database for now' % msg)
     return _call(url, token, action, timeout, False, **payload)
