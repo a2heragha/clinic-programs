@@ -238,7 +238,9 @@ def _call(url, token, action, timeout, store, **payload):
             import handoff
             payload.setdefault('pc', handoff.pc_id()); payload.setdefault('name', handoff.pc_name())
             vf = os.path.join(os.path.dirname(os.path.abspath(__file__)), '.version')
-            payload.setdefault('ver', (json.load(open(vf)).get('when') or '')[:16] if os.path.exists(vf) else '')
+            if 'ver' not in payload and os.path.exists(vf):
+                with open(vf, encoding='utf-8') as fh:
+                    payload['ver'] = (json.load(fh).get('when') or '')[:16]
         except Exception:
             pass
     wrap = is_sb(url)

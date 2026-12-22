@@ -2220,7 +2220,7 @@ def main():
     relink.check(CFG, DB_PATH)
     import activate
     if activate.needed(CFG, handoff.settings(CFG, DB_PATH) is not None):    # a new clinic: the activation code first
-        activate.run(CONFIG_PATH, int(CFG['port']), (lambda u: None) if '--no-browser' in sys.argv else open_browser)
+        activate.run(CONFIG_PATH, int(CFG['port']), (lambda u: None) if '--no-browser' in sys.argv else open_browser, keep=True)
         CFG.update(load_config())
     handoff.TITLE = 'فهو يشفين' + (' — ' + CFG['clinic_name'] if CFG.get('clinic_name') else '')
     moved = os.path.join(os.path.dirname(DB_PATH), '.moved')
@@ -2273,6 +2273,7 @@ def main():
             print(' Duplicate appointments not checked:', e)
     conn.close()
     port = int(CFG['port'])
+    activate.stop()               # the «downloading the clinic's data» page gives the port back to the program
     try:
         srv = ThreadingHTTPServer((os.environ.get('CLINIC_BIND') or '0.0.0.0', port), Handler)
     except OSError:

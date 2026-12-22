@@ -3,7 +3,7 @@
 A program with no online link opens a small page in the browser that asks for the activation code (from Dr. Azher).
 The shared server answers with the clinic's sync code and its profile (name, doctors, address …); both are kept in
 config.json, then the program starts normally. Nothing else changes for the clinics that already have a link."""
-import json, os, threading, webbrowser, time
+import json, os, sys, threading, webbrowser, time
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
 import cloudsync
@@ -55,8 +55,32 @@ def _activate(code):
     return r
 
 
-def run(config_path, port, open_browser):
-    """blocks until the code is accepted; returns the clinic's answer (kept in config.json)"""
+WAIT_PAGE = """<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>فهو يشفين</title><style>body{font-family:Tahoma,Arial,sans-serif;background:#f1f5f9;margin:0;display:flex;min-height:100vh;align-items:center;justify-content:center}
+.c{background:#fff;border-radius:14px;padding:28px 22px;max-width:420px;text-align:center;box-shadow:0 4px 20px rgba(0,0,0,.08);line-height:1.8}
+.s{width:42px;height:42px;border:5px solid #dbeafe;border-top-color:#1e40af;border-radius:50%;margin:0 auto 14px;animation:r 1s linear infinite}
+@keyframes r{to{transform:rotate(360deg)}}</style></head><body><div class="c"><div class="s"></div>
+<b>✓ تم التفعيل</b><br>جارٍ تنزيل بيانات العيادة وتجهيز البرنامج…<br><small>قد يستغرق ذلك دقيقة أو أكثر حسب الإنترنت. لا تغلق التطبيق — يُفتح البرنامج وحده.</small></div>
+<div id="e" style="color:#b45309;font-size:13px;margin-top:8px"></div>
+<script>setInterval(()=>{fetch('/api/version',{cache:'no-store'}).then(r=>r.ok&&r.headers.get('X-Activation')!=='1'?location.replace('/'):0).catch(()=>{});
+fetch('/__state',{cache:'no-store'}).then(r=>r.json()).then(j=>{document.getElementById('e').textContent=j.error||'';}).catch(()=>{});},2500);</script></body></html>"""
+ACT = {}
+
+
+def stop():
+    """the program itself is about to answer on the port: the activation / waiting page steps aside"""
+    srv = ACT.pop('srv', None)
+    if srv:
+        try:
+            srv.shutdown()
+            srv.server_close()
+        except Exception:
+            pass
+
+
+def run(config_path, port, open_browser, keep=False):
+    """blocks until the code is accepted; returns the clinic's answer (kept in config.json).
+    keep=True: the page stays up (\"downloading the clinic's data …\") until stop() — no «page not available» meanwhile"""
     done = {}
 
     class H(BaseHTTPRequestHandler):
@@ -72,6 +96,18 @@ def run(config_path, port, open_browser):
             self.wfile.write(data)
 
         def do_GET(self):
+            if self.path.startswith('/__state'):                 # what the program is busy with (or what stopped it)
+                h = sys.modules.get('handoff')
+                err = ((h.STATE.get('error') if h else '') or '')
+                return self._send(200, json.dumps({'error': err}, ensure_ascii=False), 'application/json')
+            if done and keep:                                     # activated: data being downloaded — wait here
+                if self.path.startswith('/api/'):
+                    self.send_response(503)
+                    self.send_header('X-Activation', '1')
+                    self.send_header('Content-Length', '0')
+                    self.end_headers()
+                    return
+                return self._send(200, WAIT_PAGE, 'text/html; charset=utf-8')
             if done and self.path in ('/', '/index.html'):        # activated: the browser reloads into the program
                 self.send_response(302)
                 self.send_header('Location', '/?t=%d' % time.time())
@@ -103,6 +139,9 @@ def run(config_path, port, open_browser):
     while not done:
         time.sleep(0.3)
     time.sleep(0.5)
+    if keep:
+        ACT['srv'] = srv
+        return done
     srv.shutdown()
     srv.server_close()
     return done
