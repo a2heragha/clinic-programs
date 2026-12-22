@@ -1198,6 +1198,12 @@ def serve_tick():
     if time.time() - CTX.get('served_t', 0) > 60:          # once a minute is enough
         CTX['served_t'] = time.time()
         serve_requests()
+    if cloudsync.is_sb(CTX['link'][0]) and time.time() - CTX.get('dbfiles_t', 0) > 86400:
+        CTX['dbfiles_t'] = time.time()      # pictures kept in the database before Storage: its own 7-day clean-up runs on listing
+        try:
+            cloudsync.call(CTX['link'][0], CTX['link'][1], 'files_list', timeout=60, _db=True)
+        except Exception:
+            pass
 
 
 def drop_remote(rels):
