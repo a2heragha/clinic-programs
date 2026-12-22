@@ -18,7 +18,7 @@
 
   function mount() {
     const col = document.querySelector('#vedit .vcolL');
-    if (!col || col.querySelector('#scrCard') || typeof ME === 'undefined' || ME.role !== 'doctor' || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)) return;
+    if (!col || col.querySelector('#scrCard') || typeof ME === 'undefined' || ME.role !== 'doctor' || !(navigator.mediaDevices && window.MediaRecorder)) return;   // a page opened over the clinic's Wi-Fi may not record: no button there
     const card = document.createElement('div'); card.id = 'scrCard'; card.className = 'scr closed';
     card.innerHTML = `<button type="button" class="scrbtn" id="scrOpen"><span class="scrmic">🎙️</span><span><b>Listen to the visit</b>
         <small>speech → text · doctor and patient told apart · findings to put in the record with one click</small></span><span class="scrgo">▾</span></button>
