@@ -352,8 +352,21 @@ def _openai(body):
                                                          'parameters': t.get('input_schema', {})}} for t in body['tools']]
         tc = body.get('tool_choice') or {}
         ob['tool_choice'] = {'type': 'function', 'function': {'name': tc['name']}} if tc.get('type') == 'tool' else 'auto'
-    res = _http_json(OPENAI_URL + '/chat/completions', ob, {'Authorization': 'Bearer ' + KEYS.get('openai', ''),
-                                                           'content-type': 'application/json'}, 180)
+    hdr = {'Authorization': 'Bearer ' + KEYS.get('openai', ''), 'content-type': 'application/json'}
+    if body.get('tools') and str(body['model']).startswith(('gpt-5', 'gpt-6', 'gpt-7', 'o')):
+        ob['reasoning_effort'] = 'none'    # these models refuse tools in Chat Completions with their default reasoning
+    try:
+        res = _http_json(OPENAI_URL + '/chat/completions', ob, hdr, 180)
+    except RuntimeError as e:
+        m = str(e)
+        if 'reasoning_effort' not in m:
+            raise
+        # the model answered about reasoning_effort: try once with the other choice (without it / with 'none')
+        if 'reasoning_effort' in ob:
+            ob.pop('reasoning_effort')
+        else:
+            ob['reasoning_effort'] = 'none'
+        res = _http_json(OPENAI_URL + '/chat/completions', ob, hdr, 180)
     ch = (res.get('choices') or [{}])[0]
     msg = ch.get('message') or {}
     content = []
