@@ -530,7 +530,7 @@ async function pcCheck() {
     const bar = document.createElement('div'); bar.id = 'tokBar';
     bar.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:9998;background:#b91c1c;color:#fff;padding:10px 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;direction:rtl;font-size:14px';
     bar.innerHTML = `<b>⚠️ هذا الجهاز لا يتزامن: رمز العيادة على الخادم تغيّر.</b><span>أدخل رمز التفعيل الجديد (من الدكتور أزهر):</span>
-      <input id="tokCode" dir="ltr" placeholder="XXXX-XXXX" style="width:130px;text-transform:uppercase"><button class="primary" id="tokGo">ربط</button>`;
+      <input id="tokCode" dir="ltr" placeholder="XXXX-XXXX" autocomplete="off" style="width:140px;text-transform:uppercase;background:#fff;color:#111;border:1px solid #fff;border-radius:6px;padding:5px 8px;font-size:15px;letter-spacing:1px"><button class="primary" id="tokGo">ربط</button>`;
     document.body.appendChild(bar);
     $('#tokGo').onclick = async () => {
       try { const r = await api('POST', '/api/relink', { code: $('#tokCode').value }); toast('تم الربط من جديد — ' + (r.name || '')); bar.remove(); }
