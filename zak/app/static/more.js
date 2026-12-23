@@ -525,6 +525,19 @@ async function pcCheck() {
     ($('#pcOff') || $('#who')).before(u);
   }
   if (!h.update_ready && $('#updBtn')) $('#updBtn').remove();
+  // the clinic's sync code was renewed (a lost device, or «new code» in the admin app): the new activation code relinks
+  if (h.token_bad && !$('#tokBar')) {
+    const bar = document.createElement('div'); bar.id = 'tokBar';
+    bar.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:9998;background:#b91c1c;color:#fff;padding:10px 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;direction:rtl;font-size:14px';
+    bar.innerHTML = `<b>⚠️ هذا الجهاز لا يتزامن: رمز العيادة على الخادم تغيّر.</b><span>أدخل رمز التفعيل الجديد (من الدكتور أزهر):</span>
+      <input id="tokCode" dir="ltr" placeholder="XXXX-XXXX" style="width:130px;text-transform:uppercase"><button class="primary" id="tokGo">ربط</button>`;
+    document.body.appendChild(bar);
+    $('#tokGo').onclick = async () => {
+      try { const r = await api('POST', '/api/relink', { code: $('#tokCode').value }); toast('تم الربط من جديد — ' + (r.name || '')); bar.remove(); }
+      catch (e) { toast(e.message, true); }
+    };
+  }
+  if (!h.token_bad && $('#tokBar')) $('#tokBar').remove();
   let up = $('#upState');
   if (!h.enabled || h.readonly) { if (up) up.remove(); return; }
   if (!up) { up = document.createElement('div'); up.id = 'upState'; up.className = 'net'; $('#net').before(up); }

@@ -1467,7 +1467,7 @@ class Handler(BaseHTTPRequestHandler):
                 if p0 == 'errors' and method == 'GET':
                     return self._send(200, {'pc': errlog.PC, 'ver': errlog.VER, 'rows': errlog.recent(int(qs.get('n') or 300)),
                                             'state': {k: (v or {}).get('error') for k, v in (('sync', cloudsync.STATE), ('handoff', handoff.STATE), ('update', updater.STATE), ('backup', BACKUP_STATE))}})
-                if handoff.STATE['readonly'] and method != 'GET' and p0 not in ('login', 'logout', 'shutdown') and p0 not in ('ai_ocr', 'ai_report', 'ai_summary', 'ai_test', 'ai_plan', 'ai_doc', 'ai_chat', 'ai_chat_apply', 'ai_stt', 'ai_scribe', 'ai_usage'):
+                if handoff.STATE['readonly'] and method != 'GET' and p0 not in ('login', 'logout', 'shutdown') and p0 not in ('ai_ocr', 'ai_report', 'ai_summary', 'ai_test', 'ai_plan', 'ai_doc', 'ai_chat', 'ai_chat_apply', 'ai_stt', 'ai_scribe', 'ai_usage', 'relink'):
                     raise ApiError('البرنامج انتقل إلى الحاسبة %s — هذه الحاسبة للقراءة فقط. أعد تشغيل البرنامج هنا لاستلامه. '
                                    '(The program moved to another PC — read-only here.)' % (handoff.STATE.get('other') or 'الأخرى'), 423)
                 if p0 == 'shutdown' and method == 'POST':
@@ -1521,7 +1521,7 @@ class Handler(BaseHTTPRequestHandler):
                         res = {'ok': True, 'rows': diag.send_once(connect, DB_PATH, WRITE_LOCK)}
                     except Exception as e:
                         raise ApiError('Not sent: %s' % e)
-                elif p0 in ('restore', 'move_server', 'ai_ocr', 'ai_report', 'ai_summary', 'ai_test', 'ai_plan', 'ai_doc', 'ai_chat', 'ai_chat_apply', 'ai_stt', 'ai_scribe', 'ai_usage') and method == 'POST':
+                elif p0 in ('restore', 'move_server', 'ai_ocr', 'ai_report', 'ai_summary', 'ai_test', 'ai_plan', 'ai_doc', 'ai_chat', 'ai_chat_apply', 'ai_stt', 'ai_scribe', 'ai_usage', 'relink') and method == 'POST':
                     res = self._special(conn, p0, body, user)
                 elif method == 'GET':
                     res = self._get(conn, parts, qs, user)
@@ -1582,6 +1582,27 @@ class Handler(BaseHTTPRequestHandler):
                 out = features.ai_read_labs(m.get('ai_key'), m.get('ai_model_ocr') or m.get('ai_model'), data, r['mime'], tests, m.get('ai_prompt_ocr'))
                 out['file_date'] = r['date']
                 return out
+            if p0 == 'relink':             # «Wrong sync token»: the sync code was renewed — the new activation code fixes it
+                import activate
+                try:
+                    r = activate._activate(b.get('code'))
+                except Exception as e:
+                    msg = str(e)
+                    raise ApiError('لا يوجد اتصال بالإنترنت' if ('urlopen' in msg or 'timed out' in msg or 'Errno' in msg) else msg)
+                mine = CFG.get('clinic_code') or ''
+                if mine and r.get('clinic') and r['clinic'] != mine:
+                    raise ApiError('هذا الرمز لعيادة أخرى (%s)' % r.get('name'))
+                cloudsync.meta_set(conn, 'sync_url', cloudsync.SB_URL)
+                cloudsync.meta_set(conn, 'sync_token', r['token'])
+                conn.commit()
+                activate.save(CONFIG_PATH, r)
+                CFG.update(sync_url=cloudsync.SB_URL, sync_token=r['token'], clinic_code=r.get('clinic'))
+                handoff.CTX['link'] = (cloudsync.SB_URL, r['token'])
+                for st in (handoff.STATE, cloudsync.STATE):
+                    if 'Wrong sync token' in str(st.get('error') or ''):
+                        st['error'] = None
+                handoff.wake()
+                return {'ok': True, 'name': r.get('name')}
             if p0 == 'move_server':        # with the clinic's activation code, from Settings > Online
                 import activate
                 if user['role'] != 'doctor':
@@ -1839,6 +1860,7 @@ class Handler(BaseHTTPRequestHandler):
             return res
         if p0 == 'pc':
             return dict(handoff.STATE, me=handoff.pc_name(), unsent=handoff.unsent_late(), update_ready=bool(updater.STATE.get('staged')),
+                        token_bad=any('Wrong sync token' in str(x.get('error') or '') for x in (handoff.STATE, cloudsync.STATE)),
                         pending=handoff.pending_now() if handoff.STATE.get('multi') else 0, now_t=time.time())
         if p0 == 'status':
             return {'backup': BACKUP_STATE, 'db': DB_PATH,
