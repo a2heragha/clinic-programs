@@ -2420,9 +2420,18 @@ def main():
     except Exception as e:
         print(' Clinic profile:', e)
     try:
-        u, t = cloudsync.config(conn)
-        if u and t:
-            handoff.remember_link(CONFIG_PATH, u, t)
+        # this device's own code (config.json, from its activation) wins: a copy of the data downloaded from another
+        # device carries THAT device's code in it, which may be an old one — it must never replace this one's
+        cu, ct = (CFG.get('sync_url') or '').strip(), (CFG.get('sync_token') or '').strip()
+        if cu and ct and cloudsync.is_sb(cu):
+            if cloudsync.config(conn) != (cu, ct):
+                cloudsync.meta_set(conn, 'sync_url', cu)
+                cloudsync.meta_set(conn, 'sync_token', ct)
+                conn.commit()
+        else:
+            u, t = cloudsync.config(conn)
+            if u and t:
+                handoff.remember_link(CONFIG_PATH, u, t)
     except Exception as e:
         print(' ', e)
     try:            # newer data from the old program (app/incoming/*.json), each file once
