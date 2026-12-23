@@ -226,7 +226,7 @@ def db_pull_parts():
     done = _read_json(os.path.join(cache, 'complete.json'))
     if done and time.time() - float(done.get('at') or 0) < 1800:
         # the phone app has just downloaded every part itself (its own connections are much faster there)
-        d = os.path.join(cache, '%s_%s_%d' % (done.get('file'), done.get('seq'), PART))
+        d = os.path.join(cache, _part_dir('%s_%s_%d' % (done.get('file'), done.get('seq'), PART)))
         try:
             parts = []
             for i in range(int(done['parts'])):
@@ -243,7 +243,7 @@ def db_pull_parts():
     if 'parts' not in r or int(r.get('parts') or 1) <= 1:
         return r
     n = int(r['parts'])
-    key = '%s_%s_%d' % (r.get('file') or 'x', r.get('seq'), PART)
+    key = _part_dir('%s_%s_%d' % (r.get('file') or 'x', r.get('seq'), PART))
     if not os.path.isdir(os.path.join(cache, key)):
         shutil.rmtree(cache, ignore_errors=True)
     os.makedirs(os.path.join(cache, key), exist_ok=True)
@@ -268,6 +268,14 @@ def db_pull_parts():
     r['data'] = ''.join(parts)
     shutil.rmtree(cache, ignore_errors=True)
     return r
+
+
+def _part_dir(name):
+    """the server's copy is named like «sb:39» — Windows allows no «:» in a folder name (WinError 267)"""
+    if os.name == 'nt':
+        import re
+        return re.sub(r'[:<>"/\\|?*]', '-', name)
+    return name
 
 
 def _pull(L, unsent):
