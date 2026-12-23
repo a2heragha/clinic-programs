@@ -1,4 +1,4 @@
--- Admin app: «👁 Show the activation code» and «🔁 New activation code (devices keep working)».
+-- APPLIED 23/12/2026 16:25. Admin app: «👁 Show the activation code» and «🔁 New activation code (devices keep working)».
 -- 1) api2 keeps the activation code itself in clinics.profile.activation_code (never sent to the clinics' programs)
 do $mig$
 declare d text; n int;
