@@ -372,6 +372,28 @@ def test_monthly_report_and_backup_test():
     os.remove(f)
 
 
+def test_backup_of_an_older_version_put_back():
+    ok(C['d'].post('backup'))
+    wait_for(lambda: [f for f in os.listdir(P.path('backups')) if f.endswith('_manual.db')], 20)
+    f = [f for f in os.listdir(P.path('backups')) if f.endswith('_manual.db')][-1]
+    n = 'clinic_2026-01-01_0000_old.db'
+    os.replace(P.path('backups', f), P.path('backups', n))
+    c = sqlite3.connect(P.path('backups', n))
+    for t in ('trash', 'history', 'orders', 'vaccines', 'home', 'appt_times'):
+        c.execute('DROP TABLE ' + t)
+    c.commit()
+    c.close()
+    ok(C['d'].post('restore', {'name': n}))
+    C['d'], C['s'] = Client(P.port, '2222'), Client(P.port, '3333')
+    switch('trash', 'orders', 'history')
+    p = new('بعد الاسترجاع')
+    ok(C['d'].post('orders', {'patient_id': p, 'kind': 'lab', 'items': ['TSH']}))
+    assert ok(C['d'].get('patient/%d' % p))['orders']
+    ok(C['d'].delete('patient/%d' % p))
+    assert ok(C['d'].get('trash'))[0]['title'] == 'بعد الاسترجاع'
+    os.remove(P.path('backups', n))
+
+
 def test_prescription_code():
     import re, zlib
     here = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -501,7 +523,7 @@ def test_no_errors_were_logged():
 
 TESTS = [test_first_start, test_localhost_both_addresses, test_patient_and_numbers, test_visit_saves_only_changes, test_sugar_in_the_lab_chart_once,
          test_follow_up_and_delete, test_appointments, test_deleted_patient, test_merge, test_files, test_lab_tests_stay_deleted, test_new_features_are_off, test_recycle_bin, test_record_of_changes, test_secretary_permissions,
-         test_requests_without_a_result, test_waiting_time_and_home_readings, test_monthly_report_and_backup_test, test_prescription_code, test_every_page_answers,
+         test_requests_without_a_result, test_waiting_time_and_home_readings, test_monthly_report_and_backup_test, test_backup_of_an_older_version_put_back, test_prescription_code, test_every_page_answers,
          test_many_at_once, test_closed_page_is_not_an_error, test_icon_clicked_twice, test_restart_itself, test_damaged_settings_file, test_backup,
          test_no_errors_were_logged]
 if __name__ == '__main__':

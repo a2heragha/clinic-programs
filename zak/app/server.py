@@ -1916,6 +1916,14 @@ class Handler(BaseHTTPRequestHandler):
                     features.restore_backup(CFG, ROOT, b.get('name'), DB_PATH, connect, do_backup)
                 except ValueError as e:
                     raise ApiError(str(e))
+                c = db()                      # a copy made by an older version lacks what came since: added at once, not at the next start
+                try:
+                    init_schema(c)
+                    if handoff.STATE.get('multi'):
+                        opsync.install(c, handoff.META_KEYS)
+                    c.commit()
+                finally:
+                    c.close()
             return {'ok': True}
         try:
             if p0 == 'ai_ocr':
