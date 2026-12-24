@@ -455,6 +455,13 @@ def test_secretary():
     g.p.set_input_files('#sUp', [{'name': 'r.png', 'mimeType': 'image/png', 'buffer': png()}])
     wait_for(lambda: val('SELECT seen FROM files WHERE patient_id=?', a) == 0, 15)
     g.p.wait_for_timeout(500)
+    # the camera is open and the page is left (Back, a link): the picture still goes to that patient
+    g.p.evaluate("() => { window.A4Cam = { open: done => { window.CAM_DONE = done; } }; }")
+    g.p.click('#sCamB')
+    g.go('#/today')
+    g.p.evaluate("() => { const c = document.createElement('canvas'); c.width = c.height = 300; c.toBlob(b => CAM_DONE(new File([b], 'cam.jpg', { type: 'image/jpeg' })), 'image/jpeg'); }")
+    wait_for(lambda: val('SELECT COUNT(*) FROM files WHERE patient_id=?', a) == 2, 15)
+    g.p.wait_for_timeout(300)
     g.clean()
     g.p.click('#who')
     g.pin()

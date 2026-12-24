@@ -1055,7 +1055,7 @@ function renderFiles() {
       ${f.conclusion ? `<div class="oc">${esc(f.conclusion)}</div>` : `<div class="small">${esc(f.findings.slice(0, 220))}${f.findings.length > 220 ? '…' : ''}</div>`}</div>`).join('')}</div>` : ''}`;
   $$('.freps [data-f]').forEach(t => t.onclick = () => fileDialog(fs.find(f => f.id === +t.dataset.f)));
   $('#fUp').onchange = e => { uploadFiles(Array.from(e.target.files)); e.target.value = ''; };
-  if ($('#fCam')) $('#fCam').onclick = () => window.A4Cam && A4Cam.open(f => f && uploadFiles([f]));
+  if ($('#fCam')) $('#fCam').onclick = () => { const at = nowOpen(); if (window.A4Cam) A4Cam.open(f => f && uploadFiles([f], at)); };
   const d = $('#fDrop');
   d.ondragover = e => { e.preventDefault(); d.classList.add('over'); };
   d.ondragleave = () => d.classList.remove('over');
@@ -1086,13 +1086,15 @@ async function fileToPayload(f) {
   URL.revokeObjectURL(src);                    // (a phone keeps every opened photo in memory otherwise)
   return { mime: 'image/jpeg', data: out };
 }
-async function uploadFiles(list) {
+const nowOpen = () => { const v = P.visits.find(x => x.id === VIS.id); return { patient_id: P.patient.id, visit_id: VIS.id, date: (v && v.date) || todayISO() }; };
+async function uploadFiles(list, at) {
   list = list.filter(f => f.type.startsWith('image/') || f.type === 'application/pdf');
   if (!list.length) return toast('Only images or PDF files', true);
   // the patient and visit of this moment: another file may be opened while a long upload goes on
-  const pid = P.patient.id, vid = VIS.id, v = P.visits.find(x => x.id === vid), date = (v && v.date) || todayISO();
+  at = at || nowOpen();
+  const pid = at.patient_id;
   toast('Uploading ' + list.length + ' file(s)…');
-  const bad = await sendFiles(list, { patient_id: pid, visit_id: vid, date });
+  const bad = await sendFiles(list, at);
   await reloadPatient(pid).catch(() => { });
   if (!bad.length) toast('Attached');
 }
@@ -1615,16 +1617,17 @@ function viewPatientBasic(v, d) {
     try { const r = await api('POST', '/api/weight', { patient_id: p.id, weight: w }); toast(r.created ? 'Weight saved — added to today\'s list as waiting' : 'Weight saved'); } catch (e) { toast(e.message, true); } };
   $('#pWtS').onclick = sw; $('#pWt').onkeydown = e => { if (e.key === 'Enter') sw(); };
   renderFamily(d);
-  $('#sCam').onchange = e => $('#sUp').onchange(e);
-  $('#sCamB').onclick = () => window.A4Cam ? A4Cam.open(f => f && $('#sUp').onchange({ target: { files: [f] } })) : $('#sCam').click();
   const here = onPage();
-  $('#sUp').onchange = async e => {
-    const fs = Array.from(e.target.files); if (e.target.value) e.target.value = ''; if (!fs.length) return;
+  // (the picture goes to this patient, also when the page was left while the camera was open: it used to be lost)
+  const sendPics = async fs => {
+    if (!fs.length) return;
     toast('Uploading ' + fs.length + ' file(s)…');
     const bad = await sendFiles(fs, { patient_id: p.id, date: todayISO() });
     if (bad.length < fs.length) toast((fs.length - bad.length) + ' file(s) attached');
     if (here()) viewPatient(v, p.id, {});
   };
+  $('#sUp').onchange = $('#sCam').onchange = e => { const fs = Array.from(e.target.files); if (e.target.value) e.target.value = ''; return sendPics(fs); };
+  $('#sCamB').onclick = () => window.A4Cam ? A4Cam.open(f => f && sendPics([f])) : $('#sCam').click();
   $('#bk').onclick = () => once('appt', async () => { const day = $('#bd').value; await api('POST', '/api/appt', { date: day, time: $('#bt').value, note: $('#bn').value, patient_id: p.id, name: p.name, phone: p.phone }, 30); toast('Booked'); location.hash = '#/today?date=' + day; });
 }
 
