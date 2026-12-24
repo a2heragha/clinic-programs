@@ -760,6 +760,9 @@ def auto_read(fid):
             with WRITE_LOCK:
                 c = connect(DB_PATH)
                 try:
+                    r = c.execute('SELECT * FROM files WHERE path=?', (r['path'],)).fetchone()      # whose it is now (the reading took a while)
+                    if not r:
+                        return
                     for it in out.get('items') or []:
                         code = str(it.get('code') or '').upper()
                         if str(it.get('value') or '').strip() == '' or c.execute(
@@ -771,7 +774,7 @@ def auto_read(fid):
                             n += 1
                         except ApiError:
                             pass
-                    c.execute('UPDATE files SET ocr=? WHERE id=?', ('%s · %d' % (datetime.datetime.now().strftime('%Y-%m-%d %H:%M'), n), fid))
+                    c.execute('UPDATE files SET ocr=? WHERE id=?', ('%s · %d' % (datetime.datetime.now().strftime('%Y-%m-%d %H:%M'), n), r['id']))
                     c.commit()
                 finally:
                     c.close()

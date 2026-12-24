@@ -10,7 +10,7 @@ PostgreSQL of this machine, the «files» function with a folder instead of Stor
            slow     the answer comes after 4 s
            ''       everything works
 """
-import base64, json, os, re, sys, threading, time
+import json, os, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import psycopg
 

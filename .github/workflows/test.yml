@@ -1,0 +1,64 @@
+name: Tests
+on:
+  push:
+    branches: [main, try]
+    paths: ['zak/app/**', 'zak/tests/**', 'azher/app/**', 'shared/supabase/**', '.github/workflows/test.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # one computer: the program itself, on Windows as in the clinics, and the exchange in random orders
+  program:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-latest, python: '3.11'}
+          - {os: windows-latest, python: '3.13'}
+          - {os: ubuntu-latest, python: '3.11'}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env: {PYTHONUTF8: '1'}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '${{ matrix.python }}'}
+      - run: python zak/tests/test_program.py
+      - run: python zak/tests/test_numbers.py 150
+      - run: python zak/tests/test_numbers.py 150 --dental
+
+  # several devices of a clinic, with the server's real functions
+  devices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:17
+        env: {POSTGRES_PASSWORD: tests}
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env: {PGHOST: localhost, PGPORT: '5432', PGUSER: postgres, PGPASSWORD: tests}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - run: pip install "psycopg[binary]"
+      - run: python zak/tests/test_sync.py
+      - run: python zak/tests/test_numbers.py 150 --sql
+
+  # the pages, in a browser
+  pages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - run: pip install playwright && playwright install --with-deps chromium
+      - run: python zak/tests/test_ui.py

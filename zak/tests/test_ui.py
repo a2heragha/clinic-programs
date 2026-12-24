@@ -4,7 +4,9 @@ and nothing typed is lost or written in another patient's file — also when the
 python test_ui.py [test name …]"""
 import datetime, json, os, struct, sys, time, zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from prog import Client, Prog, run, wait_for
+from prog import APP, Client, Prog, run, wait_for
+sys.path.insert(0, APP)
+import common, opsync                                                  # noqa: E402  (the program's own exchange, for one test)
 from playwright.sync_api import sync_playwright
 
 T = datetime.date.today().isoformat()
@@ -302,6 +304,38 @@ def test_pictures():
     g.clean()
 
 
+def test_number_changed_under_an_open_page():
+    """another device used the same numbers first: this patient and his visit get others while their page is open"""
+    g = X['pg']
+    a = new('رقمه يتغير')
+    va = visit(a, complaint='before')
+    g.go('#/p/%d?v=%d' % (a, va), '#vedit [data-k=complaint]')
+    c = common.connect(X['prog'].path('data', 'clinic.db'))
+    opsync.install(c)
+    c.execute('UPDATE sync_ctl SET v=1')
+    c.execute('PRAGMA defer_foreign_keys=ON')
+    opsync.renumber(c, 'patients', {a: a + 500})
+    opsync.renumber(c, 'visits', {va: va + 500})
+    c.execute("INSERT INTO patients(id, name, name_norm) VALUES(?, 'مريض الجهاز الآخر', 'مريض الجهاز الاخر')", (a,))
+    c.execute("INSERT INTO visits(id, patient_id, date, complaint) VALUES(?,?,?, 'of the other one')", (va, a, T))
+    c.commit()
+    c.close()
+    g.p.fill('#vedit [data-k=plan]', 'typed after the change')
+    saved()
+    assert val('SELECT plan FROM visits WHERE id=?', va + 500) == 'typed after the change' and val('SELECT plan FROM visits WHERE id=?', va) is None
+    g.p.set_input_files('#fUp', [{'name': 'x.png', 'mimeType': 'image/png', 'buffer': png()}])        # the file is read again after it
+    g.p.wait_for_function("h => location.hash === h", arg='#/p/%d?v=%d' % (a + 500, va + 500), timeout=15000)
+    g.p.wait_for_function("() => (document.querySelector('#vedit [data-k=plan]') || {}).value === 'typed after the change'")
+    assert g.p.inner_text('.pname') == 'رقمه يتغير' and val('SELECT patient_id FROM files ORDER BY id DESC LIMIT 1') == a + 500
+    g.p.evaluate("api('GET', '/api/search?q=' + encodeURIComponent('الجهاز'))")            # found by name: the number means him now
+    g.go('#/p/%d' % a, '.pname')
+    g.p.wait_for_function("() => document.querySelector('.pname').textContent === 'مريض الجهاز الآخر'")
+    g.p.fill('#vedit [data-k=plan]', 'for the other one')
+    saved()
+    assert val('SELECT plan FROM visits WHERE id=?', va) == 'for the other one' and val('SELECT plan FROM visits WHERE id=?', va + 500) == 'typed after the change'
+    g.clean()
+
+
 def test_today():
     g = X['pg']
     a = new('موعد اليوم')
@@ -467,7 +501,7 @@ def logged(t):
 
 
 TESTS = [logged(t) for t in (test_every_page, test_dialogs_of_a_visit, test_one_file_and_one_visit, test_typing_is_saved_in_the_right_file, test_medicine_lines,
-         test_program_stops_while_typing, test_signed_out_while_typing, test_lab_results, test_pictures, test_today, test_sheet_of_the_clinic,
+         test_program_stops_while_typing, test_signed_out_while_typing, test_lab_results, test_pictures, test_number_changed_under_an_open_page, test_today, test_sheet_of_the_clinic,
          test_timers_do_not_pile_up, test_secretary, test_oncology, test_phone_page)]
 if __name__ == '__main__':
     bad = 1

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """One computer without internet: everything a clinic does in a day, and what can go wrong with a computer
 (power cut, damaged files, the icon clicked twice, another program on the port).   python test_program.py [test name …]"""
-import base64, datetime, json, os, socket, sqlite3, subprocess, sys, threading, time
+import base64, datetime, os, signal, socket, sqlite3, subprocess, sys, threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from prog import Client, Prog, run, wait_for
 
@@ -226,26 +226,26 @@ def test_icon_clicked_twice():
 def test_restart_itself():
     """the update button's restart: the new program takes over from the old one"""
     code = ("import sys, os; sys.argv=['app/server.py']; sys.path.insert(0,'app'); import subprocess, time\n"
-            "p=subprocess.Popen([sys.executable,'app/server.py','--no-browser'],stdout=open('out2.txt','ab'),stderr=subprocess.STDOUT); time.sleep(1.5); print(p.poll()); sys.stdout.flush(); os._exit(0)")
+            "p=subprocess.Popen([sys.executable,'app/server.py','--no-browser'],stdout=open('out2.txt','ab'),stderr=subprocess.STDOUT); time.sleep(1.5); print(p.poll(), 'pid', p.pid); sys.stdout.flush(); os._exit(0)")
     q = subprocess.run([sys.executable, '-c', code], cwd=P.root, env=P.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
     assert b'None' in q.stdout, 'a program started for a restart waits for the old one: %r' % q.stdout
     P.stop()                                              # the old one ends …
     wait_for(P.up, 30, what='the new program')            # … and the waiting one answers
     assert ok(C['d'].get('me'))['user']
-    kill_all(P.root)
+    EXTRA.append(int(q.stdout.split(b'pid')[1].split()[0]))
+    kill_extra()
     P.start()
 
 
-def kill_all(root):
-    if os.name == 'nt':
-        subprocess.run(['wmic', 'process', 'where', "commandline like '%%app/server.py%%'", 'call', 'terminate'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    else:
-        for p in subprocess.run(['pgrep', '-f', 'app/server.py'], stdout=subprocess.PIPE).stdout.split():
-            try:
-                if os.path.realpath('/proc/%s/cwd' % p.decode()) == os.path.realpath(root):
-                    os.kill(int(p), 9)
-            except OSError:
-                pass
+EXTRA = []                 # programs started by another one than this test
+
+
+def kill_extra():
+    while EXTRA:
+        try:
+            os.kill(EXTRA.pop(), signal.SIGTERM)
+        except OSError:
+            pass
     wait_for(lambda: not P.up(), 20, what='the program to end')
 
 
@@ -287,6 +287,6 @@ if __name__ == '__main__':
         if bad:
             print(P.out()[-4000:])
     finally:
-        kill_all(P.root) if P.up() else None
+        kill_extra() if EXTRA else None
         P.remove()
     sys.exit(1 if bad else 0)
