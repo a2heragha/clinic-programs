@@ -3,7 +3,7 @@
 Only invented patients are used here."""
 import http.cookiejar, json, os, shutil, sqlite3, subprocess, sys, tempfile, time, traceback, urllib.error, urllib.request
 
-APP = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'app')
+APP = os.environ.get('APP') or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'app')
 SB = os.environ.get('TEST_SB') or 'http://127.0.0.1:8099/x/supabase.co/rest/v1/rpc/api2'
 NOPROXY = urllib.request.ProxyHandler({})
 

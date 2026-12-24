@@ -188,10 +188,21 @@ const ONLINE = !APP && !!(window.google && google.script && google.script.run);
 if (!ONLINE && !APP) TOK = 'local';
 if (APP) TOK = ls.get('zk_app_in') ? 'app' : null;
 const LOCALMODE = () => !ONLINE && (!APP || MODE === 'local');
+// a patient's number can change hands between two devices of the clinic (see app.js): each number goes back with the mark it came with
+const MARK = new Map(); let MNOW = null;
 async function lapi(method, url, body) {
   if (APP) return appLapi(method, url, body);
-  const r = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+  const no = +((/^\/api\/(?:patient|mclin)\/(\d+)/.exec(url) || [])[1] || (body && body.patient_id) || 0), rn = no && MARK.has(no) ? MARK.get(no) : MNOW;
+  const head = body ? { 'Content-Type': 'application/json' } : {}; if (rn != null) head['X-Rn'] = String(rn);
+  const r = await fetch(url, { method, headers: head, body: body ? JSON.stringify(body) : undefined });
   let d = null; try { d = await r.json(); } catch (e) { }
+  const h = r.headers.get('X-Rn');
+  if (h != null && d) {
+    MNOW = Math.max(MNOW || 0, +h);
+    if (Array.isArray(d.patients)) { MARK.clear(); d.patients.forEach(x => MARK.set(+x[0], +h)); }
+    if (Array.isArray(d)) d.forEach(x => x && +x.patient_id && MARK.set(+x.patient_id, +h));
+    if (/^\/api\/patient/.test(url) && +d.id) MARK.set(+d.id, +h);
+  }
   if (r.status === 401 && !url.endsWith('/login')) throw Object.assign(new Error('LOGIN'), { login: 1 });
   if (!r.ok) { const m = (d && d.error) || ('Error ' + r.status); throw new Error(/wrong pin/i.test(m) ? 'WRONG' : m); }
   return d;

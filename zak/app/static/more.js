@@ -623,7 +623,7 @@ EXTRA_TABS.dups = async (pane, card) => {
       const k = g.find(p => p.id === keep);
       if (!confirm('Keep "' + k.name + '" (#' + keep + ') and merge ' + others.map(p => '"' + p.name + '" #' + p.id).join(', ') + ' into it?\n\nAll their visits, labs and files move to #' + keep + '. This cannot be undone.')) return;
       try {
-        for (const p of others) await api('POST', '/api/merge', { keep, drop: p.id });
+        for (const p of others) await api('POST', '/api/merge', { keep, drop: p.id, names: [k.name, p.name] });
         toast('Merged into #' + keep);
         box.innerHTML = `<div class="small" style="color:var(--ok)">✔ Merged into <a href="#/p/${keep}" class="ar">${esc(k.name)}</a> #${keep}</div>`;
       } catch (er) { toast(er.message, true); }

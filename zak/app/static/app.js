@@ -80,16 +80,43 @@ document.addEventListener('keydown', e => {
 class HttpError extends Error { }
 const NO_ANSWER = 'The program does not answer — is it still running? · البرنامج لا يجيب، تأكد أنه يعمل';
 /* limit: seconds to wait for the answer (a save or a page is not waited for without end; long work — AI, backup — has no limit) */
-async function api(method, url, body, limit) {
+/* A number can change hands: two devices write a new row each before they hear of one another, and one of the rows gets another
+   number while its page is open. Every answer carries the mark of the last such change (X-Rn); a page sends a number back with
+   the mark it had when it learned it, so the program finds the row that was meant — never the other patient's */
+let RN_NOW = null;                                      // the mark of the newest answer
+const LEARNED = { patients: new Map(), visits: new Map(), labs: new Map(), files: new Map() };       // number → its mark
+const ID_OF = { visit: 'visits', visit_ai: 'visits', patient: 'patients', lab: 'labs', file: 'files' };
+function learn(url, d, rn) {
+  RN_NOW = Math.max(RN_NOW || 0, rn);
+  if (!d || typeof d !== 'object') return;
+  Object.defineProperty(d, '_rn', { value: rn, configurable: true });
+  const put = (t, id) => { if (+id) LEARNED[t].set(+id, rn); }, t = ID_OF[(/^\/api\/(\w+)/.exec(url) || [])[1]];
+  Object.values(LEARNED).forEach(m => m.size > 20000 && m.clear());
+  if (d.patient && d.patient.id) { put('patients', d.patient.id); ['visits', 'labs', 'files'].forEach(k => (d[k] || []).forEach(x => put(k, x.id))); return; }
+  if (t) { put(t, d.id); (d.ids || []).forEach(i => put(t, i)); return; }
+  (Array.isArray(d) ? [d] : Object.values(d).filter(Array.isArray)).forEach(a => a.forEach(x => { if (x && typeof x === 'object') put('patients', 'patient_id' in x ? x.patient_id : x.name != null ? x.id : 0); }));
+}
+function markOf(method, url, b) {
+  const m = /^\/api\/(\w+)\/(\d+)/.exec(url); let t = m && ID_OF[m[1]], id = m ? +m[2] : 0;
+  if (!t) for (const [k, x] of [['patient_id', 'patients'], ['visit_id', 'visits'], ['file_id', 'files'], ['keep', 'patients'], ['a_id', 'patients'], ['id', 'visits']]) if (b && +b[k]) { t = x; id = +b[k]; break; }
+  if (!t) return RN_NOW;
+  // the file on the screen: its numbers as they were when it was opened
+  if (method !== 'GET' && P && P._rn != null && (t === 'patients' ? P.patient.id === id : (P[t] || []).some(x => x.id === id))) return P._rn;
+  const l = LEARNED[t].get(id); return l != null ? l : RN_NOW;
+}
+async function api(method, url, body, limit, mark) {
+  const rn = mark != null ? mark : markOf(method, url, body), head = body ? { 'Content-Type': 'application/json' } : {};
+  if (rn != null) head['X-Rn'] = String(rn);
   const ctl = limit && window.AbortController ? new AbortController() : null, tm = ctl && setTimeout(() => ctl.abort(), limit * 1000);
   let r, data = null;
   try {
-    r = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined, signal: ctl ? ctl.signal : undefined });
+    r = await fetch(url, { method, headers: head, body: body ? JSON.stringify(body) : undefined, signal: ctl ? ctl.signal : undefined });
     try { data = await r.json(); } catch (e) { if (ctl && ctl.signal.aborted) throw e; }
   } catch (e) { const x = new Error(NO_ANSWER); x.offline = true; throw x; }
   finally { clearTimeout(tm); }
   if (r.status === 401 && !url.endsWith('/login') && !url.endsWith('/me')) needLogin();
   if (!r.ok) { const e = new HttpError((data && data.error) || ('Error ' + r.status)); e.status = r.status; throw e; }
+  const now = r.headers.get('X-Rn'); if (now != null) learn(url, data, +now);
   return data;
 }
 // not refused, only not done now: no answer, the program busy for a moment, or signed out — tried again
@@ -667,7 +694,10 @@ async function saveVisitNow() {
 const DRAFT = {
   key: id => 'vdraft:' + id,
   get(id) { try { return JSON.parse(localStorageGet(this.key(id)) || 'null'); } catch (e) { return null; } },
-  put(id, k, v) { if (!id) return; const d = this.get(id) || { t: Date.now(), f: {} }; d.f[k] = v; d.t = Date.now(); localStorageSet(this.key(id), JSON.stringify(d)); },
+  // (kept with the visit's own birth time: the number alone can belong to another patient's visit later)
+  born(id) { const x = P && P.visits && P.visits.find(y => y.id === id); return (x && x.created_at) || ''; },
+  put(id, k, v) { if (!id) return; const c = this.born(id); let d = this.get(id); if (!d || (d.c && c && d.c !== c)) d = { t: Date.now(), f: {} };
+    d.f[k] = v; d.c = c; d.t = Date.now(); localStorageSet(this.key(id), JSON.stringify(d)); },
   saved(id, b) {
     const d = this.get(id); if (!d) return;
     for (const k in b) if (JSON.stringify(d.f[k]) === JSON.stringify(b[k])) delete d.f[k];
@@ -720,6 +750,10 @@ async function viewPatient(v, pid, params) {
   const here = onPage(), d = await api('GET', '/api/patient/' + pid, null, 30);
   if (!here() || !ME) return;
   if (!d) { v.innerHTML = '<div class="card">Patient not found.</div>'; return; }
+  if (d.patient.id !== +pid || (d.moved && d.moved[params.v])) {        // it has another number since the link was made
+    pid = d.patient.id; if (d.moved && d.moved[params.v]) params = { ...params, v: d.moved[params.v] };
+    history.replaceState(null, '', '#/p/' + pid + (params.v ? '?v=' + params.v : ''));
+  }
   if (ME.role !== 'doctor') return viewPatientBasic(v, d);
   P = d;
   const p = d.patient;
@@ -861,7 +895,11 @@ function openVisit(vid) {
   const x = P.visits.find(y => y.id === vid);
   if (!x) return;
   VIS.id = vid; VIS.pending = {};
-  const dr = DRAFT.get(vid);
+  let dr = DRAFT.get(vid);
+  if (dr && dr.c && x.created_at && dr.c !== x.created_at) {        // typed in another visit that had this number then: kept in the log, not offered here
+    fetch('/api/clienterror', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ msg: 'Text of a visit that got another number', where: JSON.stringify(dr).slice(0, 4000) }) }).catch(() => { });
+    DRAFT.drop(vid); dr = null;
+  }
   if (dr) {
     const diff = Object.keys(dr.f).filter(k => JSON.stringify(dr.f[k]) !== JSON.stringify(x[k] === undefined ? null : x[k]));
     if (!diff.length) DRAFT.drop(vid);
@@ -958,15 +996,47 @@ function openVisit(vid) {
 // the file again from the program (a picture or a result was added). pid: only if this patient is still the one on the screen
 async function reloadPatient(pid) {
   if (!P || !P.patient || !$('.pview') || (pid && P.patient.id !== pid)) return;
-  const id = P.patient.id, here = onPage(), d = await api('GET', '/api/patient/' + id, null, 30);
+  const id = P.patient.id, here = onPage(), d = await api('GET', '/api/patient/' + id, null, 30, P._rn);
   if (!here() || !d || !P || P.patient.id !== id || !$('.pview')) return;
-  const vid = VIS.id, v = d.visits.find(x => x.id === vid), typed = (DRAFT.get(vid) || {}).f;
+  const vid = VIS.id;
+  if (d.patient.id !== id || (d.moved && d.moved[vid])) {         // the sync gave it another number: opened again under it, after what is typed is saved
+    await saveVisitNow();
+    if (here()) location.hash = '#/p/' + d.patient.id + (vid ? '?v=' + ((d.moved || {})[vid] || vid) : '');
+    return;
+  }
+  const v = d.visits.find(x => x.id === vid), typed = (DRAFT.get(vid) || {}).f;
   if (v) Object.assign(v, typed || {}, VIS.pending);         // what is typed and still on its way to the program stays as typed
   P = d;
   renderVisitList(vid); renderSummary(vid); renderLabs(); renderFiles(); renderWeight(); renderFamHx(); vitalsChips(); ptCounts();
 }
 
 /* ------------------------------------------------------------ attached investigations (image / PDF) */
+/* A picture that is still on another device: the program brings it in the background; the page asks every few seconds which
+   ones have arrived — one small question, whatever their number */
+const COMING = new Map(); let comingT = null, comingN = 0;
+function whenHere(id, el, fn) {
+  if (!COMING.has(id)) COMING.set(id, new Map());
+  COMING.get(id).set(el, fn); comingN = 0;
+  if (!comingT) comingT = setTimeout(lookHere, 2500);
+}
+async function lookHere() {
+  COMING.forEach((m, id) => { m.forEach((f, el) => { if (!el.isConnected) m.delete(el); }); if (!m.size) COMING.delete(id); });      // no longer on the page
+  if (COMING.size && ME && !document.hidden) {
+    try {
+      const r = await api('GET', '/api/files_here?ids=' + [...COMING.keys()].slice(0, 80), null, 15);
+      r.here.forEach(id => { const m = COMING.get(id); COMING.delete(id); if (m) m.forEach((f, el) => el.isConnected && f(el)); });
+      r.asked.forEach(id => { const m = COMING.get(id); if (m) m.forEach((f, el) => { el.title = 'Older than 7 days: a PC of the clinic must be on to send it'; }); });
+    } catch (e) { }
+  }
+  comingT = COMING.size ? setTimeout(lookHere, comingN++ < 15 ? 4000 : 20000) : null;
+}
+document.addEventListener('error', e => {
+  const i = e.target, m = i && i.tagName === 'IMG' && /\/api\/file\/(\d+)/.exec(i.getAttribute('src') || '');
+  if (!m || +i.dataset.again > 2) return;            // (it is here but cannot be drawn: a kind of picture the browser does not know)
+  i.classList.add('coming');
+  whenHere(+m[1], i, () => { i.dataset.again = (+i.dataset.again || 0) + 1; i.src = '/api/file/' + m[1] + '?again=' + i.dataset.again; });
+}, true);
+document.addEventListener('load', e => { const i = e.target; if (i && i.tagName === 'IMG' && i.classList.contains('coming')) { i.classList.remove('coming'); i.removeAttribute('title'); } }, true);
 function renderFiles() {
   const fs = P.files || []; if (!$('#filesCard')) return;
   $('#filesCard').innerHTML = `<h3>Investigation files<span class="sp"></span><label class="small primary" style="text-transform:none;cursor:pointer;background:var(--accent);color:#fff;border-radius:6px;padding:2px 8px">+ Image / PDF<input type="file" id="fUp" accept="image/*,application/pdf" multiple hidden></label> <button class="small" id="fCam" type="button" title="Photograph a result sheet in the shape of an A4 page">📷 Camera (A4)</button></h3>
@@ -1061,7 +1131,7 @@ function fileDialog(f) {
   let fT0 = null;
   const close = modal(`<h2><input id="fT" value="${esc(f.title || '')}" placeholder="What is it? (CBC, echo report …)" data-lang="en" dir="auto" style="flex:1"><input type="date" id="fD" value="${f.date}">
       <a href="${url}" target="_blank"><button>Open full size</button></a><button id="fAi" title="Read the lab values from this sheet (needs the AI key in Settings)">${ic('spark')} Read lab values</button><button class="danger" id="fDel">Delete</button><button data-close>✕</button></h2>
-    <div class="fview"><div class="fimg">${f.mime === 'application/pdf' ? `<iframe src="${url}" style="width:100%;height:70vh;border:1px solid var(--line);border-radius:6px"></iframe>` : `<img src="${url}" style="max-width:100%;max-height:72vh;display:block;margin:auto">`}</div>
+    <div class="fview"><div class="fimg">${f.mime === 'application/pdf' ? `<iframe id="fPdf" style="width:100%;height:70vh;border:1px solid var(--line);border-radius:6px"></iframe>` : `<img src="${url}" style="max-width:100%;max-height:72vh;display:block;margin:auto">`}</div>
     <div class="frep"><div class="row" style="align-items:center"><label>Study<select id="fK">${['', 'PET-CT', 'CT', 'MRI', 'US', 'Bone scan', 'X-ray', 'Mammogram', 'Echo', 'Endoscopy', 'Pathology', 'Lab', 'Referral', 'Other'].map(k => `<option${(f.kind || '') === k ? ' selected' : ''}>${k}</option>`).join('')}</select></label>
       <span class="sp"></span><button class="small" id="fRep" title="Copy the report text from the picture (needs the AI key in Settings)">${ic('spark')} Read the report</button></div>
       <label>Findings / report<textarea id="fF" rows="12" dir="auto" placeholder="The body of the report — sizes, SUVmax, sites, grade, margins, receptors …">${esc(f.findings || '')}</textarea></label>
@@ -1069,6 +1139,15 @@ function fileDialog(f) {
       <div class="muted small" id="fRS"></div></div></div>
     <div class="muted small" style="margin-top:6px">${esc(f.name || '')} · ${Math.round((f.size || 0) / 1024)} KB · added by ${esc(f.created_by || '')}</div>`, () => { if (fT0) { clearTimeout(fT0); putRep(); } });     // (the last words typed before closing)
   $('#mbox').classList.add('wide-labs');
+  const pdf = $('#fPdf');
+  if (pdf) {                                    // a PDF that is still on another device: said in words, and opened when it arrives
+    const show = () => { pdf.src = url; };
+    api('GET', '/api/files_here?ids=' + f.id, null, 10).then(r => {
+      if (r.here.includes(f.id)) return show();
+      pdf.srcdoc = `<p style="font:16px sans-serif;text-align:center;margin-top:60px;color:#667">${r.asked.length ? 'Older than 7 days: it is being brought from the clinic’s PCs (one of them must be on).' : 'Still on another device — it opens here by itself when it arrives.'}</p>`;
+      whenHere(f.id, pdf, () => { pdf.removeAttribute('srcdoc'); show(); });
+    }).catch(show);
+  }
   // the boxes themselves are kept: the AI's answer can come after this box was closed, and is saved in the file all the same
   const [fT, fD, fK, fF, fC, fRS] = ['#fT', '#fD', '#fK', '#fF', '#fC', '#fRS'].map(s => $(s, $('#mbox')));
   const putRep = () => { fT0 = null; const b = { kind: fK.value, findings: fF.value, conclusion: fC.value }; Object.assign(f, b);
@@ -1486,7 +1565,7 @@ function mergeDialog(p) {
     const asked = $('#mq').value, all = await api('GET', '/api/search?q=' + encodeURIComponent(asked)); if (!$('#mq') || $('#mq').value !== asked) return;
     const r = all.filter(x => x.id !== p.id);
     $('#mres').innerHTML = r.map(x => `<div class="row" style="align-items:center;margin:4px 0"><span class="ar grow">${esc(x.name)}</span><span class="muted small">${x.age != null ? x.age + 'y · ' : ''}${esc(x.phone || '')} · ${esc(x.address || '')}${x.last_visit ? ' · last ' + dmy(x.last_visit) : ' · no visits'}</span><button class="small" data-m="${x.id}">Merge into this file</button></div>`).join('') || '<span class="muted">No other file found.</span>';
-    $$('#mres [data-m]').forEach(b => b.onclick = () => once('merge', async () => { if (!confirm('Merge? This cannot be undone.')) return; await api('POST', '/api/merge', { keep: p.id, drop: +b.dataset.m }, 60); close(); toast('Merged'); route(); }));
+    $$('#mres [data-m]').forEach(b => b.onclick = () => once('merge', async () => { if (!confirm('Merge? This cannot be undone.')) return; await api('POST', '/api/merge', { keep: p.id, drop: +b.dataset.m, names: [p.name, r.find(x => x.id === +b.dataset.m).name] }, 60); close(); toast('Merged'); route(); }));
   };
   $('#mq').addEventListener('input', run); run();
 }

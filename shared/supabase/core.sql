@@ -224,7 +224,7 @@ declare
   a text := coalesce(req->>'action', '');
   now_ms bigint := (extract(epoch from clock_timestamp()) * 1000)::bigint;
   L jsonb; r jsonb; n int := 0; since bigint; cur bigint; s int; part int; parts int; sz int; alld text; total int;
-  mx jsonb; mp jsonb; remap jsonb; idt text[] := array['patients','visits','visit_meds','labs','files','links','rx_templates','users'];
+  mx jsonb; mx0 jsonb; nx jsonb; k0 text; mp jsonb; remap jsonb; idt text[] := array['patients','visits','visit_meds','labs','files','links','rx_templates','users'];
   fkm jsonb := '{"visits":{"patient_id":"patients"},"visit_meds":{"visit_id":"visits"},"labs":{"patient_id":"patients","visit_id":"visits"},"files":{"patient_id":"patients","visit_id":"visits"},"links":{"a_id":"patients","b_id":"patients"}}';
   o jsonb; d jsonb; tb text; kk text; nid bigint; e record; pt text; sq bigint; frst bigint; me text; old text; js text; vv jsonb;
 begin
@@ -343,20 +343,29 @@ begin
     for e in select key, value from jsonb_each(coalesce(req->'floor', '{}')) loop
       mx := mx || jsonb_build_object(e.key, greatest(coalesce((mx->>e.key)::bigint, 0), coalesce(nullif(e.value #>> '{}', '')::numeric, 0)::bigint));
     end loop;
+    -- A number is given once, for ever, and the numbers given here lie above every number of this list: so none of them is at the
+    -- same time the old number of another row that waits in it (a device that changed its rows one after the other mixed them up)
+    mx0 := mx; nx := mx;
+    for e in select x->>'tbl' as key, max((x->>'k')::bigint) as value from jsonb_array_elements(coalesce(req->'ops', '[]')) x
+             where x->>'op' = 'i' and x->>'tbl' = any(idt) group by 1 loop
+      nx := nx || jsonb_build_object(e.key, greatest(coalesce((nx->>e.key)::bigint, 0), e.value));
+    end loop;
     mp := '{}'; remap := '[]';
     select coalesce(max(seq), 0) into sq from ops;
     frst := sq + 1;
     for o in select * from jsonb_array_elements(coalesce(req->'ops', '[]')) loop
       tb := o->>'tbl'; kk := o->>'k'; d := o->'data';
       if tb = any(idt) then
+        k0 := kk;
         if mp ? tb and (mp->tb) ? kk then kk := mp->tb->>kk; end if;
         if o->>'op' = 'i' then
-          if kk::bigint <= coalesce((mx->>tb)::bigint, 0) then
-            nid := coalesce((mx->>tb)::bigint, 0) + 1;
-            mp := mp || jsonb_build_object(tb, coalesce(mp->tb, '{}') || jsonb_build_object(o->>'k', nid::text));
-            remap := remap || jsonb_build_array(jsonb_build_object('tbl', tb, 'old', (o->>'k')::bigint, 'new', nid));
+          if k0::bigint <= coalesce((mx0->>tb)::bigint, 0) or (mp ? tb and (mp->tb) ? k0) then
+            nid := greatest(coalesce((nx->>tb)::bigint, 0), coalesce((mx->>tb)::bigint, 0)) + 1;
+            nx := nx || jsonb_build_object(tb, nid);
+            remap := remap || jsonb_build_array(jsonb_build_object('tbl', tb, 'old', k0::bigint, 'new', nid));
             kk := nid::text;
           end if;
+          mp := mp || jsonb_build_object(tb, coalesce(mp->tb, '{}') || jsonb_build_object(k0, kk));
           mx := mx || jsonb_build_object(tb, greatest(coalesce((mx->>tb)::bigint, 0), kk::bigint));
         end if;
         if d is not null and jsonb_typeof(d) = 'object' then
@@ -372,6 +381,10 @@ begin
       sq := sq + 1;
       insert into ops values (sq, now_ms, coalesce(req->>'device', ''), tb, kk, o->>'op', d);
     end loop;
+    -- a number used twice in the list (a line written, removed and written again) stands for its last use
+    select coalesce(jsonb_agg(z.x order by z.n), '[]') into remap
+      from (select distinct on (y.x->>'tbl', y.x->>'old') y.x, y.n from jsonb_array_elements(remap) with ordinality y(x, n)
+            order by y.x->>'tbl', y.x->>'old', y.n desc) z;
     update kv set v = mx where k = 'idmax';
     r := jsonb_build_object('ok', true, 'from', frst, 'last', sq, 'remap', remap);
     if coalesce(req->>'batch', '') <> '' then
@@ -451,7 +464,7 @@ declare
   now_ms bigint := (extract(epoch from clock_timestamp()) * 1000)::bigint;
   L jsonb; cfg jsonb; n int := 0; r jsonb; cur bigint; since bigint; parts int; part int; s int; w text[]; q text;
   role text := ''; pv jsonb; fv jsonb; h text;
-  mx jsonb; mp jsonb; remap jsonb; idt text[]; fkm jsonb; o jsonb; d jsonb; tb text; kk text; nid bigint; e record; pt text; sq bigint; frst bigint;
+  mx jsonb; mx0 jsonb; nx jsonb; k0 text; mp jsonb; remap jsonb; idt text[]; fkm jsonb; o jsonb; d jsonb; tb text; kk text; nid bigint; e record; pt text; sq bigint; frst bigint;
 begin
   perform pg_advisory_xact_lock(hashtext(current_schema()));        -- one request at a time per clinic
   if coalesce(req->>'token', '') <> '' and req->>'token' = (select v #>> '{}' from kv where k = 'token') then
@@ -570,21 +583,30 @@ begin
     end loop;
     idt := array(select jsonb_array_elements_text(coalesce(req->'idt', '[]'::jsonb)));
     fkm := coalesce(req->'fk', '{}'::jsonb);
+    -- A number is given once, for ever, and the numbers given here lie above every number of this list: so none of them is at the
+    -- same time the old number of another row that waits in it (a device that changed its rows one after the other mixed them up)
+    mx0 := mx; nx := mx;
+    for e in select x->>'tbl' as key, max((x->>'k')::bigint) as value from jsonb_array_elements(coalesce(req->'ops', '[]'::jsonb)) x
+             where x->>'op' = 'i' and x->>'tbl' = any(idt) group by 1 loop
+      nx := nx || jsonb_build_object(e.key, greatest(coalesce((nx->>e.key)::bigint, 0), e.value));
+    end loop;
     mp := '{}'; remap := '[]';
     select coalesce(max(seq), 0) into sq from ops;
     frst := sq + 1;
     for o in select * from jsonb_array_elements(coalesce(req->'ops', '[]'::jsonb)) loop
       tb := o->>'tbl'; kk := o->>'k'; d := o->'data';
       if tb = any(idt) then
+        k0 := kk;
         if mp ? tb and (mp->tb) ? kk then kk := mp->tb->>kk; end if;
         if o->>'op' = 'i' then
           -- a number is new only when no device has used it before (the floor of a device leaves out its own new rows)
-          if kk::bigint <= coalesce((mx->>tb)::bigint, 0) then
-            nid := coalesce((mx->>tb)::bigint, 0) + 1;
-            mp := mp || jsonb_build_object(tb, coalesce(mp->tb, '{}'::jsonb) || jsonb_build_object(o->>'k', nid::text));
-            remap := remap || jsonb_build_array(jsonb_build_object('tbl', tb, 'old', (o->>'k')::bigint, 'new', nid));
+          if k0::bigint <= coalesce((mx0->>tb)::bigint, 0) or (mp ? tb and (mp->tb) ? k0) then
+            nid := greatest(coalesce((nx->>tb)::bigint, 0), coalesce((mx->>tb)::bigint, 0)) + 1;
+            nx := nx || jsonb_build_object(tb, nid);
+            remap := remap || jsonb_build_array(jsonb_build_object('tbl', tb, 'old', k0::bigint, 'new', nid));
             kk := nid::text;
           end if;
+          mp := mp || jsonb_build_object(tb, coalesce(mp->tb, '{}'::jsonb) || jsonb_build_object(k0, kk));
           mx := mx || jsonb_build_object(tb, greatest(coalesce((mx->>tb)::bigint, 0), kk::bigint));
         end if;
         if d is not null and jsonb_typeof(d) = 'object' then
@@ -600,6 +622,10 @@ begin
       sq := sq + 1;
       insert into ops values (sq, now_ms, coalesce(req->>'device', ''), tb, kk, o->>'op', d);
     end loop;
+    -- a number used twice in the list (a line written, removed and written again) stands for its last use
+    select coalesce(jsonb_agg(z.x order by z.n), '[]'::jsonb) into remap
+      from (select distinct on (y.x->>'tbl', y.x->>'old') y.x, y.n from jsonb_array_elements(remap) with ordinality y(x, n)
+            order by y.x->>'tbl', y.x->>'old', y.n desc) z;
     update kv set v = mx where k = 'idmax';
     r := jsonb_build_object('ok', true, 'from', frst, 'last', sq, 'remap', remap);
     if coalesce(req->>'batch', '') <> '' then

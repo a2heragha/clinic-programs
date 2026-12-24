@@ -25,6 +25,7 @@ from common import norm_name, norm_phone, connect, init_schema, hash_pin, check_
 import cloudsync
 import features
 import handoff
+import opsync
 
 CONFIG_PATH = os.path.join(ROOT, 'config.json')
 DEFAULT_CONFIG = {'port': 8080, 'db': 'data/clinic.db', 'backup_dir': 'backups', 'backup_dir2': '', 'backup_keep': 30}
@@ -908,17 +909,27 @@ def remember(conn, table, col, value):
         conn.execute('UPDATE %s SET uses=uses+1 WHERE %s=?' % (table, col), (value,))
 
 
+REQ = threading.local()               # .rn: the mark sent by the page with its numbers (None: a page that knows no marks)
+
+
 def follow(conn, t, i):
-    """the number a row has now, if the sync gave it a new one (opsync.renumber keeps old → new)"""
-    for _ in range(10):
-        try:
-            r = conn.execute('SELECT new FROM renum WHERE tbl=? AND old=?', (t, i)).fetchone()
-        except sqlite3.Error:
-            return i
-        if not r:
-            return i
-        i = r[0]            # the old number may belong to another device's row now: never write into that one
-    return i
+    """the number a row has now, if the sync gave it a new one since the page learned it (opsync.renumber). A page that
+    sends no mark: its numbers are at most two minutes old"""
+    rn = getattr(REQ, 'rn', None)
+    return opsync.number_now(conn, t, i, rn if rn is not None else int(time.time() * 1000) - 120000)
+
+
+def moved(conn, t, ids):
+    """{old: new} of these rows, for a page that opened them before their numbers changed"""
+    rn = getattr(REQ, 'rn', None)
+    if rn is None:
+        return {}
+    try:
+        olds = [r[0] for r in conn.execute('SELECT DISTINCT old FROM renumbered WHERE tbl=? AND n>?', (t, rn))]
+    except sqlite3.Error:
+        return {}
+    ids = set(ids)
+    return {o: n for o, n in ((o, opsync.number_now(conn, t, o, rn)) for o in olds) if n in ids and n != o}
 
 
 def visit_empty(conn, vid):
@@ -1600,6 +1611,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(body)))
         self.send_header('Cache-Control', 'no-store')
+        if getattr(self, '_rn', None) is not None:         # with the data: the mark of the newest change of numbers (follow)
+            self.send_header('X-Rn', str(self._rn))
         if enc:
             self.send_header('Content-Encoding', enc)
         if cookie is not None:
@@ -1656,11 +1669,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._static(u.path)
         parts = [p for p in u.path[5:].split('/') if p]
         p0 = parts[0] if parts else ''
-        self._cookie = None
+        self._cookie = self._rn = None
         try:
             body = self._body() if method != 'GET' else {}
             conn = db()
             try:
+                rn = self.headers.get('X-Rn') or qs.get('rn') or ''
+                REQ.rn = int(rn) if rn.isdigit() else None
+                self._rn = opsync.last_renumbering(conn)           # (read before the data)
                 user = user_from_token(conn, self._token())
                 if (method, p0) not in PUBLIC:
                     if not user:
@@ -2057,7 +2073,12 @@ class Handler(BaseHTTPRequestHandler):
         if p0 == 'similar':
             return similar(conn, qs.get('name', ''), qs.get('phone', ''), int(qs['exclude']) if qs.get('exclude') else None)
         if p0 == 'patient' and arg:
-            return patient_full(conn, arg, user)
+            d = patient_full(conn, arg, user)
+            if d and d.get('visits'):
+                m = moved(conn, 'visits', [v['id'] for v in d['visits']])
+                if m:
+                    d['moved'] = m
+            return d
         if p0 == 'lists':
             return lists(conn, user)
         if p0 == 'appts':
@@ -2080,18 +2101,29 @@ class Handler(BaseHTTPRequestHandler):
             got = None
             if not os.path.isfile(full) and handoff.STATE.get('multi'):
                 # added on another device: from the server, a PC on the clinic's network, or asked for from the clinic's PCs
-                got = handoff.find_file(r['path'])
+                got = handoff.find_now(r['path'])
                 full = file_full(conn, r)
             if not os.path.isfile(full):
                 if got == 'asked':
                     raise ApiError('This picture is older than 7 days: it is being brought from the clinic\'s PCs — open it again in a minute (a PC of the clinic must be on).', 404)
-                raise ApiError('File is missing on disk (it is still on the other device — try again in a minute)', 404)
+                raise ApiError('This file is still on another device — it is being brought, it opens by itself in a moment.', 404)
             try:
                 os.utime(full)            # the phone keeps the pictures opened most recently
             except OSError:
                 pass
             with open(full, 'rb') as fh:
                 return Raw(fh.read(), r['mime'] or 'application/octet-stream', hashlib.md5((r['path'] or '').encode('utf-8')).hexdigest())
+        if p0 == 'files_here':                   # which of these pictures have arrived (the others are looked for meanwhile)
+            here, asked = [], []
+            for i in [int(x) for x in str(qs.get('ids') or '').split(',') if x.isdigit()][:80]:
+                r = conn.execute('SELECT * FROM files WHERE id=?', (i,)).fetchone()
+                if not r or os.path.isfile(file_full(conn, r)):
+                    here.append(i)
+                elif handoff.STATE.get('multi'):
+                    handoff.find_later(r['path'])
+                    if r['path'] in handoff.CTX.get('asked', {}):
+                        asked.append(i)
+            return {'here': here, 'asked': asked}
         if p0 == 'visits':
             return day_list(conn, qs.get('from') or today(), qs.get('to') or qs.get('from') or today())
         if p0 == 'sync':
@@ -2246,6 +2278,9 @@ class Handler(BaseHTTPRequestHandler):
             for i in (keep, drop):
                 if not conn.execute('SELECT 1 FROM patients WHERE id=?', (i,)).fetchone():
                     raise ApiError('One of the two files no longer exists — search again', 404)
+            for i, nm in zip((keep, drop), b.get('names') or []):         # what the page showed is what is merged
+                if nm and norm_name(conn.execute('SELECT name FROM patients WHERE id=?', (i,)).fetchone()[0]) != norm_name(nm):
+                    raise ApiError('The list on the page is old — open it again, then merge', 409)
             for t in ('visits', 'labs', 'files'):
                 conn.execute('UPDATE %s SET patient_id=? WHERE patient_id=?' % t, (keep, drop))
             conn.execute('UPDATE appointments SET patient_id=?, updated_at=? WHERE patient_id=?', (keep, cloudsync.now_ms(), drop))

@@ -2,7 +2,7 @@
 """Several devices of one clinic: the PC of the doctor, the PC of the secretary, a third one that comes later — with a
 bad line, lost answers, power cuts, a renewed sync code. At the end every device must hold exactly the same data.
 Needs PostgreSQL (PGHOST …) and psycopg.   python test_sync.py [test name …]"""
-import base64, datetime, json, os, random, subprocess, sys, threading, time, urllib.request
+import base64, datetime, json, os, random, shutil, sqlite3, subprocess, sys, threading, time, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 PORT = 8098
 os.environ['TEST_SB'] = 'http://127.0.0.1:%d/x/supabase.co/rest/v1/rpc/api2' % PORT
@@ -152,6 +152,48 @@ def test_same_numbers_without_internet():
         assert len(r) == 8 and all(x['name'] == x['note'] for x in r), (n, r)
 
 
+def test_numbers_that_change_hands():
+    """one device writes fewer new rows than the other: the numbers given by the server are the ones of the next waiting rows
+    (97 → 98, 98 → 99 …). A page opened before that goes on writing into its own patient, and a list loaded now opens the right one"""
+    b = C['B']
+    mark = lambda: b.get('patient/1', raw=True)[2]['X-Rn']
+    old = {'X-Rn': mark()}
+    fault('off')
+    time.sleep(1)
+    p = new(C['A'], 'سلسلة A')
+    ok(C['A'].post('visit', {'patient_id': p, 'complaint': 'سلسلة A', 'plan': 'سلسلة A', 'meds': ['A 1'], 'commit_meds': 0}))
+    ok(C['A'].put('patient/%d' % p, {'chronic': 'سلسلة A'}))
+    page = {}
+    for i in range(6):
+        nm = 'سلسلة B %d' % i
+        p = new(b, nm)
+        v = ok(b.post('visit', {'patient_id': p, 'complaint': nm, 'meds': [nm + ' 1', nm + ' 2'], 'commit_meds': 0}))['id']
+        for k in range(3):                                        # its lines written again and again
+            ok(b.put('visit/%d' % v, {'meds': [], 'commit_meds': 0}))
+            ok(b.put('visit/%d' % v, {'meds': [nm + ' %d' % j for j in range(k + 1)], 'commit_meds': 0}))
+        ok(b.post('lab', {'patient_id': p, 'visit_id': v, 'items': [{'code': 'RBS', 'value': 100 + i}, {'code': 'HB', 'value': 10 + i}]}))
+        page[nm] = (p, v)
+    fault('')
+    same('A', 'B', t=150)
+    changed = sum(1 for nm, (p, v) in page.items() if b.get('patient/%d' % p, headers=old)[1]['patient']['id'] != p)
+    assert changed == 6, changed
+    for i, (nm, (p, v)) in enumerate(page.items()):
+        d = ok(b.get('patient/%d' % p, headers=old))
+        assert d['patient']['name'] == nm and d['moved'][str(v)] == d['visits'][0]['id'], (nm, d['patient']['name'], d.get('moved'))
+        ok(b.put('visit/%d' % v, {'plan': nm}, headers=old))
+        ok(b.put('patient/%d' % p, {'chronic': nm}, headers=old))
+        ok(b.post('lab', {'patient_id': p, 'visit_id': v, 'code': 'TSH', 'value': 1 + i}, headers=old))
+    now = {'X-Rn': mark()}
+    for r in D['B'].db("SELECT id, name FROM patients WHERE name LIKE 'سلسلة%'"):
+        assert ok(b.get('patient/%d' % r['id'], headers=now))['patient']['name'] == r['name']
+    same('A', 'B', t=150)
+    for n in 'AB':
+        r = D[n].db("SELECT p.name, p.chronic, v.complaint, v.plan, v.id FROM visits v JOIN patients p ON p.id=v.patient_id WHERE p.name LIKE 'سلسلة%'")
+        assert len(r) == 7 and all(x['name'] == x['chronic'] == x['complaint'] == x['plan'] for x in r), (n, r)
+        r = D[n].db("SELECT p.name, l.code, l.value, v.patient_id = p.id ok FROM labs l JOIN patients p ON p.id=l.patient_id JOIN visits v ON v.id=l.visit_id WHERE p.name LIKE 'سلسلة B%'")
+        assert len(r) == 18 and all(x['ok'] and x['value'] == {'RBS': 100, 'HB': 10, 'TSH': 1}[x['code']] + int(x['name'][-1]) for x in r), (n, r)
+
+
 def test_answers_lost_on_the_way():
     n = D['A'].db('SELECT COUNT(*) n FROM patients')[0]['n']
     fault('lost', 3, 'ops_push')
@@ -249,6 +291,48 @@ def test_damaged_database():
     D['B'].start(120)
     C['B'], C['Bs'] = Client(8822, '2222'), Client(8822, '3333')
     same('A', 'B', t=120)
+
+
+def test_older_backup_put_back():
+    """an older backup is copied over the database of a PC: what was done since then — on this PC too — comes back"""
+    b = D['B']
+    s, d = sqlite3.connect(b.path('data', 'clinic.db')), sqlite3.connect(b.path('old.db'))
+    s.backup(d)
+    d.execute('PRAGMA journal_mode=DELETE')
+    d.close()
+    s.close()
+    p = new(C['B'], 'بعد النسخة القديمة')
+    ok(C['B'].post('visit', {'patient_id': p, 'complaint': 'x', 'meds': ['ASPIRIN 100 MG'], 'commit_meds': 1}))
+    ok(C['B'].post('appt', {'patient_id': p, 'name': 'بعد النسخة القديمة', 'date': day(2)}))
+    same('A', 'B')
+    b.stop()
+    for x in ('clinic.db-wal', 'clinic.db-shm'):
+        if os.path.exists(b.path('data', x)):
+            os.remove(b.path('data', x))
+    os.replace(b.path('old.db'), b.path('data', 'clinic.db'))
+    b.start(60)
+    C['B'], C['Bs'] = Client(8822, '2222'), Client(8822, '3333')
+    same('A', 'B', t=120)
+    assert b.db("SELECT 1 FROM appointments a JOIN patients p ON p.id=a.patient_id WHERE p.name='بعد النسخة القديمة' AND a.date=?", day(2))
+
+
+def test_folder_copied():
+    """the program's folder copied to another place with everything in it: two devices, each sees the other's work"""
+    a = D['A']
+    a.stop()
+    e = D['E'] = Prog('E', 8824, cfg(8824))
+    for x in ('data',):
+        shutil.copytree(a.path(x), e.path(x), dirs_exist_ok=True)
+    a.start(40)
+    e.start(40)
+    C['A'], C['E'] = Client(8821, '2222'), Client(8824, '2222')
+    assert json.load(open(a.path('data', 'device.json')))['id'] != json.load(open(e.path('data', 'device.json')))['id']
+    x, y = new(C['A'], 'من الاصل'), new(C['E'], 'من النسخة')
+    ok(C['A'].post('appt', {'patient_id': x, 'name': 'من الاصل', 'date': day(3)}))
+    ok(C['E'].post('appt', {'patient_id': y, 'name': 'من النسخة', 'date': day(3)}))
+    same('A', 'E', t=120)
+    assert len(a.db('SELECT 1 FROM appointments WHERE date=? AND deleted=0', day(3))) >= 2
+    e.stop()
 
 
 def test_pictures():
@@ -375,9 +459,9 @@ def clean(t):
     return f
 
 
-TESTS = [clean(t) for t in (test_new_clinic, test_second_device, test_both_ways_and_fast, test_same_numbers_without_internet, test_answers_lost_on_the_way,
+TESTS = [clean(t) for t in (test_new_clinic, test_second_device, test_both_ways_and_fast, test_same_numbers_without_internet, test_numbers_that_change_hands, test_answers_lost_on_the_way,
          test_follow_up_changed_elsewhere, test_two_bookings_same_day, test_secretary_measures, test_clock_ahead,
-         test_power_cut_and_start_without_internet, test_damaged_database, test_pictures, test_sync_code_renewed, test_third_device_later,
+         test_power_cut_and_start_without_internet, test_damaged_database, test_older_backup_put_back, test_folder_copied, test_pictures, test_sync_code_renewed, test_third_device_later,
          test_everything_at_once, test_close_button, test_errors_logged)]
 if __name__ == '__main__':
     srv = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cloud.py'), str(PORT)], stdout=subprocess.PIPE)

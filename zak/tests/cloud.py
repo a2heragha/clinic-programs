@@ -30,7 +30,7 @@ def make():
                 c.execute('create role %s nologin' % r)
         c.execute('drop database if exists %s with (force)' % DB)
         c.execute('create database ' + DB)
-    with open(os.path.join(ROOT, 'shared', 'supabase', 'core.sql'), encoding='utf-8') as f:
+    with open(os.environ.get('CORE') or os.path.join(ROOT, 'shared', 'supabase', 'core.sql'), encoding='utf-8') as f:
         sql = f.read()
     with psycopg.connect(dbname=DB, autocommit=True) as c:
         c.execute('grant usage on schema public to anon, authenticated')

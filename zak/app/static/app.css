@@ -696,3 +696,7 @@ body{overflow-x:hidden}
 .mbox.nudge{animation:nudge .3s}
 @keyframes nudge{25%{transform:translateX(-7px)}50%{transform:translateX(6px)}75%{transform:translateX(-4px)}}
 @media (prefers-reduced-motion:reduce){.mbox.nudge{animation:none}#view.leaving{transition:none}}
+/* a picture still on its way from another device */
+img.coming{min-height:60px;min-width:60px;background:repeating-linear-gradient(120deg,var(--line) 0 12px,transparent 12px 24px);background-size:200% 100%;animation:coming 1.6s linear infinite;border-radius:6px}
+@keyframes coming{to{background-position:-48px 0}}
+@media (prefers-reduced-motion:reduce){img.coming{animation:none}}

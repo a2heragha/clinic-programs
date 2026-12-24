@@ -39,14 +39,19 @@ def pc_id():
     if not _ID.get('id'):
         from common import read_json, write_json
         host = socket.gethostname()
-        p = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data', 'device.json')
+        here = os.path.normcase(os.path.realpath(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+        p = os.path.join(here, 'data', 'device.json')
         have = read_json(p, None) if os.path.exists(p) else None
-        if have and have.get('host') == host and have.get('id'):       # (a folder copied to another computer: a new mark)
+        if have and have.get('id') and have.get('host') == host and have.get('dir', here) == here:
             _ID['id'] = have['id']
-        else:
+        elif not have and os.path.exists(os.path.join(here, 'data', 'clinic.db')):      # known to the server by this mark until now
             _ID['id'] = hashlib.sha1(('%s|%s' % (host, uuid.getnode())).encode()).hexdigest()[:16]
+        else:       # a new folder, or one copied from another place: two copies with one mark would not see each other's changes
+            _ID['id'] = uuid.uuid4().hex[:16]
+        if (have or {}).get('dir') != here or have.get('id') != _ID['id']:
             try:
-                write_json(p, {'host': host, 'id': _ID['id']})
+                os.makedirs(os.path.dirname(p), exist_ok=True)
+                write_json(p, {'host': host, 'dir': here, 'id': _ID['id']})
             except OSError:
                 pass
     return _ID['id']
@@ -1106,6 +1111,8 @@ def prepare_multi(c, cursor):
     opsync.install(c, META_KEYS)
     c.execute('DELETE FROM oplog')
     c.execute('DELETE FROM sync_batch')
+    c.execute("DELETE FROM meta WHERE k IN ('ops_mine', 'numbers_compared')")   # nothing in this copy was sent by this device …
+    c.execute("INSERT OR REPLACE INTO meta(k, v) VALUES('appts_all', '1')")     # … and its own later changes come with the others'
     set_cursor(c, cursor)
 
 
@@ -1239,6 +1246,27 @@ def dedupe_once():
             c.commit()
         if gone:
             _log_fn('sync', 'removed %d repeated medicine / lab lines' % gone)
+    finally:
+        c.close()
+
+
+def compare_once():
+    """once on each device (and after each full copy): the numbers of its rows compared with the change list (opsync.compare)"""
+    if CTX.get('compared') or time.time() < CTX.setdefault('compare_t', time.time() + 40) or not cloudsync.is_sb(CTX['link'][0]):
+        return
+    import opsync
+    CTX['compare_t'] = time.time() + 300                   # (not finished: in five minutes)
+    c = _conn()
+    try:
+        if not c.execute("SELECT 1 FROM meta WHERE k='numbers_compared' AND v='1'").fetchone():
+            with _round:
+                r = opsync.compare(c, lambda a, **kw: _call(a, **kw), CTX['write_lock'], lambda: get_cursor(c) or 0, _log_fn)
+                if r is None:
+                    return
+            with CTX['write_lock']:
+                c.execute("INSERT OR REPLACE INTO meta(k, v) VALUES('numbers_compared', '1')")
+                c.commit()
+        CTX['compared'] = True
     finally:
         c.close()
 
@@ -1406,7 +1434,8 @@ def age_days(name):
 def find_file(rel, ask=True, now=True):
     """server → a PC on the clinic's network → ask the clinic's PCs to bring it back to the server (once an hour).
     now: somebody is looking at it (the server is asked even when its list does not name it)"""
-    if now or on_server(_remote_name(rel)) is not False:
+    down = NET['fails'] and NET.get('line') is False              # no internet now: only the clinic's own network
+    if not down and (now or on_server(_remote_name(rel)) is not False):
         try:
             fetch_file(rel)
             return 'ok'
@@ -1414,7 +1443,7 @@ def find_file(rel, ask=True, now=True):
             pass
     if fetch_from_peers(rel):
         return 'ok'
-    if ask:
+    if ask and not down:
         asked = CTX.setdefault('asked', {})
         if time.time() - asked.get(rel, 0) > 3600:
             try:
@@ -1424,6 +1453,54 @@ def find_file(rel, ask=True, now=True):
                 return 'none'
         return 'asked'
     return 'none'
+
+
+FINDING, _find_lock = {}, threading.Lock()                     # pictures being looked for · {path: {'ev', 'r'}}
+LOOKED = {}                                                    # {path: (time of the last search, searches in vain)}
+_find_slots, _wait_slots = threading.Semaphore(3), threading.Semaphore(2)
+
+
+def find_later(rel):
+    """look for this picture in the background (one search at a time for each; again after 20, 40, 80 s … 10 minutes)"""
+    with _find_lock:
+        job = FINDING.get(rel)
+        if job:
+            return job
+        t, n = LOOKED.get(rel, (0, 0))
+        if n and time.time() - t < min(20 * 2 ** (n - 1), 600):
+            return None
+        job = FINDING[rel] = {'ev': threading.Event(), 'r': None}
+
+    def work():
+        try:
+            with _find_slots:
+                job['r'] = find_file(rel)
+        except Exception as e:
+            job['r'] = 'none'
+            _log('files', 'Looking for a picture: %s' % e)
+        finally:
+            with _find_lock:
+                FINDING.pop(rel, None)
+                if job['r'] == 'ok':
+                    LOOKED.pop(rel, None)
+                else:
+                    LOOKED[rel] = (time.time(), LOOKED.get(rel, (0, 0))[1] + 1)
+            job['ev'].set()
+    threading.Thread(target=work, name='picture', daemon=True).start()
+    return job
+
+
+def find_now(rel, wait=8):
+    """somebody is looking at this picture: the page waits for it a few seconds, two pictures at a time, the others are
+    asked for again (/api/files_here). A browser has six places for one program: pictures that took minutes on a weak line
+    left none for anything else, and the whole program seemed frozen"""
+    job = find_later(rel)
+    if job and _wait_slots.acquire(blocking=False):
+        try:
+            job['ev'].wait(wait)
+        finally:
+            _wait_slots.release()
+    return (job and job['r']) or ('asked' if rel in CTX.get('asked', {}) else 'coming')
 
 
 def prefetch_today(limit=3):
@@ -1555,7 +1632,7 @@ def tick_multi():
         STATE['error'] = str(e)
         return
     # the phone fetches a picture only when it is opened
-    for job in (lambda: upload_new_files(limit=3), (lambda: prefetch_today(limit=3)) if PHONE else (lambda: download_missing(limit=10)), push_snapshot, serve_tick):
+    for job in (lambda: upload_new_files(limit=3), (lambda: prefetch_today(limit=3)) if PHONE else (lambda: download_missing(limit=10)), compare_once, push_snapshot, serve_tick):
         try:
             job()
         except (urllib.error.URLError, http.client.HTTPException, OSError) as e:

@@ -273,6 +273,8 @@ def _call(url, token, action, timeout, store, **payload):
     if sb and action in ('ops_pull', 'ops_push', 'pull', 'push', 'lease', 'ping'):
         # small questions to a fast server: a dead line is noticed in a minute, not in twenty (the next round asks again)
         tries, timeout = min(tries, 3), min(timeout, 60)
+    if sb and action == 'file_get':            # (the time-limit counts the silence, not the whole download)
+        tries, timeout = min(tries, 3), min(timeout, 90)
     if FAST['on']:                             # closing the program: a short wait, the user is waiting
         tries, timeout = min(tries, 2), min(timeout, 25)
     for n in range(tries):
@@ -532,8 +534,21 @@ def create_new_patients(conn, rows):
 
 def pull(conn, url, token, write_lock):
     since = int(float(meta_get(conn, 'sync_cursor', '0') or 0))
-    res = call(url, token, 'pull', since=since)
     n = 0
+    if meta_get(conn, 'appts_all', ''):
+        # the data here come from a full copy (or an older one was put back): the server leaves out what a device
+        # wrote itself, so it is asked once without a name — the appointments this device had written come back too
+        if _multi()[0] and is_sb(MOVED.get(url, url)):
+            res = call(url, token, 'pull', since=since, multi=1, pc='', name='')
+            with write_lock:
+                for rem in res.get('rows') or []:
+                    if apply_appt(conn, rem):
+                        n += 1
+                conn.commit()
+        with write_lock:
+            meta_set(conn, 'appts_all', '')
+            conn.commit()
+    res = call(url, token, 'pull', since=since)
     with write_lock:
         done = create_new_patients(conn, res.get('new_patients') or [])
         for rem in res.get('rows') or []:
@@ -563,7 +578,11 @@ def pull(conn, url, token, write_lock):
 
 def import_phone_file(conn, url, token, write_lock, f):
     """one photographed result → the patient's investigation files (marked new for the doctor). Returns the file row id."""
-    pid = local_patient_id(conn, f.get('patient_id'))
+    def whose():
+        p = local_patient_id(conn, f.get('patient_id'))
+        # (a number, and this device's own new patient has it for the moment: another one is meant)
+        return None if p and not str(f.get('patient_id')).startswith('n:') and p in unsent_patients(conn) else p
+    pid = whose()
     files_dir = PATHS.get('files')
     fname = str(f.get('fname') or '')
     if not pid or not files_dir or '__' not in fname or '..' in fname:
@@ -584,6 +603,9 @@ def import_phone_file(conn, url, token, write_lock, f):
     os.replace(dst + '.part', dst)
     d = str(f.get('date') or '')[:10] or datetime.date.today().isoformat()
     with write_lock:
+        pid = whose()                                # (the picture took a while: the patient can have another number now)
+        if not pid:
+            return None
         fid = conn.execute('INSERT INTO files(patient_id,date,name,title,mime,path,size,created_by,seen) VALUES(?,?,?,?,?,?,?,?,0)',
                            (pid, d, str(f.get('name') or '') or 'result', 'Result from the secretary', str(f.get('mime') or ''), rel,
                             len(data), str(f.get('by') or 'phone'))).lastrowid
@@ -609,10 +631,11 @@ def push_patients(conn, url, token, write_lock, force=False):
     if not force and sb_quiet(conn, url, 'patients', 900):
         return False
     LATER['patients'] = time.time()
+    own = unsent_patients(conn)                       # their numbers are not final yet
     rows = [[r['id'], r['name'] or '', r['birth_year'] or '', r['phone'] or '', r['address'] or '', r['last'] or '']
             for r in conn.execute('''SELECT p.id, p.name, p.birth_year, p.phone, p.address,
                                             (SELECT MAX(date) FROM visits v WHERE v.patient_id=p.id) last
-                                     FROM patients p ORDER BY p.name_norm''')]
+                                     FROM patients p ORDER BY p.name_norm''') if r['id'] not in own]
     h = hashlib.md5(json.dumps(rows, ensure_ascii=False).encode('utf-8')).hexdigest()
     if not force and h == meta_get(conn, 'sync_patients_hash'):
         return False
@@ -670,7 +693,8 @@ def push_clinical(conn, url, token, write_lock, force=False):
         if force or last.get(pid) != h:
             changed.append([pid, js])
             hashes[pid] = h
-    gone = [pid for pid in last if pid not in set(r[0] for r in conn.execute('SELECT id FROM patients'))]
+    now_here = {r[0] for r in conn.execute('SELECT id FROM patients')}
+    gone = [pid for pid in last if pid not in now_here]
     if not changed and not gone:
         return 0
     for i in range(0, len(changed), 250):                       # batches keep each request small
