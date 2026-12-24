@@ -339,7 +339,7 @@ def backup_test():
         if not f:
             raise ValueError('لا توجد نسخة احتياطية على هذا الجهاز')
         out.update(file=os.path.basename(f), made=int(os.path.getmtime(f)))
-        fd, tmp = tempfile.mkstemp(suffix='.db')
+        fd, tmp = tempfile.mkstemp(prefix='bktest_', suffix='.tmp', dir=os.path.dirname(S.DB_PATH))         # (beside the data: the phone has no other place)
         os.close(fd)
         shutil.copyfile(f, tmp)
         c = sqlite3.connect(tmp)
