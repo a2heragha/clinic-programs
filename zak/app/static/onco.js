@@ -58,9 +58,16 @@
     if (d.unit === 'mg/kg') return b.w ? n * b.w : null;
     return n;
   }
+  // the file as the program has it now (another device may have changed it since this page was opened), then the change on top of it
+  async function freshOnc() {
+    const pid = P.patient.id, d = await api('GET', '/api/patient/' + pid, null, 30);
+    if (d && P.patient.id === pid) P.patient.onc = d.patient.onc;
+    return onc();
+  }
   async function saveOnc(o) {
-    await api('PUT', '/api/patient/' + P.patient.id, { onc: JSON.stringify(o) });
-    P.patient.onc = JSON.stringify(o);
+    const pid = P.patient.id;
+    await api('PUT', '/api/patient/' + pid, { onc: JSON.stringify(o) }, 30);
+    if (P.patient.id === pid) P.patient.onc = JSON.stringify(o);
   }
 
   // ------------------------------------------------------------------ the Oncology tab
@@ -108,7 +115,7 @@
     $('#oReg').onclick = () => editReg(null);
     $('#oRt').onclick = () => editRt(null);
     $$('[data-redit]', box).forEach(x => x.onclick = () => editReg(+x.dataset.redit));
-    $$('[data-rstat]', box).forEach(x => x.onclick = async () => { const o2 = onc(), r = o2.regimens[+x.dataset.rstat];
+    $$('[data-rstat]', box).forEach(x => x.onclick = async () => { const o2 = await freshOnc(), r = (o2.regimens || [])[+x.dataset.rstat]; if (!r) return ONC.render();
       r.status = !r.status || r.status === 'active' ? (prompt('Stopped or completed? (type: stopped / completed)', 'completed') || 'completed') : 'active'; await saveOnc(o2); ONC.render(); });
     $$('[data-cyc]', box).forEach(x => x.onclick = () => cycleDialog(+x.dataset.cyc));
     $$('[data-cv]', box).forEach(x => x.onclick = () => { ptShow('visit'); const v = P.visits.find(y => y.id === +x.dataset.cv); if (v && typeof openVisit === 'function') openVisit(v.id); });
@@ -134,7 +141,7 @@
       <div class="foot"><span class="sp"></span><button data-close>Cancel</button><button class="primary" id="dSave">Save</button></div>`);
     $('#dSave').onclick = async () => {
       const bio = {}; $$('[data-bio]').forEach(i => { if (i.value.trim()) bio[i.dataset.bio] = i.value.trim(); });
-      const o2 = onc(); o2.dx = { ...(o2.dx || {}), site: $('#dSite').value.trim(), histology: $('#dHist').value.trim(), date: $('#dDate').value, t: $('#dT').value.trim(), n: $('#dN').value.trim(),
+      const o2 = await freshOnc(); o2.dx = { ...(o2.dx || {}), site: $('#dSite').value.trim(), histology: $('#dHist').value.trim(), date: $('#dDate').value, t: $('#dT').value.trim(), n: $('#dN').value.trim(),
         m: $('#dM').value.trim(), stage: $('#dSt').value.trim(), ecog: $('#dEcog').value, intent: $('#dInt').value, abo: $('#dAbo').value, bio };
       await saveOnc(o2); close(); ONC.render(); toast('Saved');
     };
@@ -169,12 +176,13 @@
     };
     if ($('#rPick')) $('#rPick').onchange = () => { const t = ONC.REGIMENS.find(x => x.id === $('#rPick').value); r = t ? JSON.parse(JSON.stringify(t)) : null; form(); };
     form();
-    $('#rSave').onclick = async () => {
+    $('#rSave').onclick = () => once('reg', async () => {
       read(); if (!r || !r.name || !r.drugs.length) return toast('Choose a regimen and its drugs', true);
-      const o2 = onc(); o2.regimens = o2.regimens || [];
-      if (cur) o2.regimens[i] = Object.assign({}, cur, r); else o2.regimens.push(Object.assign({ uid: Date.now().toString(36), status: 'active', doctor: (L.user || {}).name }, r));
+      const o2 = await freshOnc(); o2.regimens = o2.regimens || [];
+      const at = cur ? o2.regimens.findIndex(y => y.uid === cur.uid) : -1;
+      if (cur) o2.regimens[at >= 0 ? at : i] = Object.assign({}, cur, r); else o2.regimens.push(Object.assign({ uid: Date.now().toString(36), status: 'active', doctor: (L.user || {}).name }, r));
       await saveOnc(o2); close(); ONC.render(); toast('Saved');
-    };
+    });
   }
 
   // a cycle given today: doses (with reductions), day-1 checks, toxicity of the previous cycle — kept in today's visit
@@ -209,21 +217,22 @@
     $('#cW').oninput = $('#cH').oninput = recalc;
     $$('[data-red]').forEach(inp => inp.oninput = recalc);
     recalc();
-    $('#cSave').onclick = async () => {
+    $('#cSave').onclick = () => once('cycle', async () => {
       const doses = $$('tr[data-k]').map(tr => { const d = r.drugs[+tr.dataset.k]; return { drug: d.drug, dose: d.dose, unit: d.unit, calc: Math.round(doseOf(d, b, r.cap) || 0) || null,
         red: +$('[data-red]', tr).value || 0, final: +$('[data-final]', tr).value || null }; });
       if (!$('#cHold').checked && doses.some(d => !d.final)) return toast('A dose is missing — enter weight, height and creatinine, or type the final dose', true);
       const tox = {}; $$('[data-tox]').forEach(s => { if (+s.value) tox[s.dataset.tox] = +s.value; });
       const c = { reg: r.uid, regName: r.name, no: done + 1, bsa: b.bsa ? r1(b.bsa * 100) / 100 : null, w: b.w, crcl: b.crcl ? Math.round(b.crcl) : null,
         doses, tox, checks: vals, ok: !$('#cHold').checked, by: (L.user || {}).name };
-      const today = typeof todayISO === 'function' ? todayISO() : new Date().toISOString().slice(0, 10);
+      const today = todayISO(), pid = P.patient.id;
+      await saveVisitNow();                                                   // what is typed in the open visit goes first
       let v = (P.visits || []).find(x => x.date === today && !vonc(x).reg);   // today's visit, unless it already holds a cycle
-      if (!v) { const id = (await api('POST', '/api/visit', { patient_id: P.patient.id })).id; P = await api('GET', '/api/patient/' + P.patient.id); v = P.visits.find(x => x.id === id); }
+      if (!v) { const id = (await api('POST', '/api/visit', { patient_id: pid }, 30)).id; P = await api('GET', '/api/patient/' + pid, null, 30); v = P.visits.find(x => x.id === id); }
       const line = `Cycle ${c.no} ${r.name}${c.ok ? '' : ' — HELD'}: ` + doses.map(d => `${d.drug} ${d.final || ''} mg`).join(', ');
       const vb = { onc: JSON.stringify(c) }; if (b.w && !v.weight) vb.weight = b.w; if (b.h && !v.height) vb.height = b.h;
       await api('PUT', '/api/visit/' + v.id, { ...vb, plan: ((v.plan || '') + (v.plan ? '\n' : '') + line) });
-      close(); await reloadPatient(); ONC.render(); toast('Cycle saved');
-    };
+      close(); await reloadPatient(pid); if (VIS.id === v.id) openVisit(v.id); ONC.render(); toast('Cycle saved');      // (its line is in the open visit's plan now)
+    });
   }
 
   function editRt(i) {
@@ -233,10 +242,10 @@
       <label>Fractions<input id="tFx" value="${esc(x.fx || '')}" style="width:70px"></label><label>Technique<input id="tTech" value="${esc(x.technique || '')}" placeholder="IMRT / VMAT / 3D"></label></div>
       <div class="row"><label>Start<input type="date" id="tS" value="${esc(x.start || '')}"></label><label>End<input type="date" id="tE" value="${esc(x.end || '')}"></label><label class="grow">Concurrent<input id="tCon" value="${esc(x.concurrent || '')}" placeholder="e.g. weekly cisplatin"></label></div>
       <div class="foot">${i != null ? '<button class="danger" id="tDel">Delete</button>' : ''}<span class="sp"></span><button data-close>Cancel</button><button class="primary" id="tSave">Save</button></div>`);
-    $('#tSave').onclick = async () => { const o2 = onc(); o2.rt = o2.rt || [];
+    $('#tSave').onclick = () => once('rt', async () => { const o2 = await freshOnc(); o2.rt = o2.rt || [];
       const y = { site: $('#tSite').value.trim(), dose: $('#tDose').value.trim(), fx: $('#tFx').value.trim(), technique: $('#tTech').value.trim(), start: $('#tS').value, end: $('#tE').value, concurrent: $('#tCon').value.trim() };
-      if (i == null) o2.rt.push(y); else o2.rt[i] = y; await saveOnc(o2); close(); ONC.render(); };
-    if ($('#tDel')) $('#tDel').onclick = async () => { const o2 = onc(); o2.rt.splice(i, 1); await saveOnc(o2); close(); ONC.render(); };
+      if (i == null) o2.rt.push(y); else o2.rt[i] = y; await saveOnc(o2); close(); ONC.render(); });
+    if ($('#tDel')) $('#tDel').onclick = async () => { if (!confirm('Delete this course?')) return; const o2 = await freshOnc(); (o2.rt || []).splice(i, 1); await saveOnc(o2); close(); ONC.render(); };
   }
 
 
@@ -365,23 +374,35 @@
         `<table class="t otab"><tr><th>Date</th><th>After</th><th>Visit</th><th></th></tr>${next.map(x => `<tr><td>${dmy(x.date)}</td><td>${x.month < 24 ? Math.round(x.month) + ' months' : (Math.round(x.month / 6) / 2) + ' years'}</td><td>${esc(x.what)}</td>
           <td>${booked.has(x.date) ? '✓ booked' : `<button class="small" data-book="${x.date}" data-what="${esc(x.what)}">📅 Book</button>`}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">No visit left in the first 5 years.</td></tr>'}</table>
         <div class="small muted">${sch.length} visits planned over 5 years · extra tests: open 📘 Guidelines.</div>`}`;
-    $('#fuEnd').onchange = async () => { const o2 = onc(); o2.fu_end = $('#fuEnd').value; await saveOnc(o2); fuCard(); };
-    $$('[data-book]', box).forEach(b => b.onclick = async () => {
-      try { await api('POST', '/api/appt', { date: b.dataset.book, patient_id: P.patient.id, name: P.patient.name, phone: P.patient.phone || '', note: 'Oncology follow-up: ' + b.dataset.what });
-        P = await api('GET', '/api/patient/' + P.patient.id); fuCard(); toast('Booked ' + dmy(b.dataset.book)); } catch (e) { toast(e.message, true); }
-    });
+    $('#fuEnd').onchange = async () => { const o2 = await freshOnc(); o2.fu_end = $('#fuEnd').value; await saveOnc(o2); fuCard(); };
+    $$('[data-book]', box).forEach(b => b.onclick = () => once('appt', async () => {
+      const pid = P.patient.id;
+      try { await api('POST', '/api/appt', { date: b.dataset.book, patient_id: pid, name: P.patient.name, phone: P.patient.phone || '', note: 'Oncology follow-up: ' + b.dataset.what }, 30);
+        toast('Booked ' + dmy(b.dataset.book)); await reloadPatient(pid); fuCard(); } catch (e) { toast(e.message, true); }
+    }));
   }
 
   // ------------------------------------------------------------------ the oncology visit: referral → investigations → history → plan
   // the same fields and saving as every visit, set out in the order the oncologist works
+  const refsHtml = () => (P.files || []).filter(f => /^referral/i.test(f.title || '')).map(f => `<button class="small" data-of="${f.id}">📄 ${esc(f.title)} <span class="muted">${dmy(f.date)}</span></button>`).join('');
+  const docsHtml = () => (P.files || []).filter(f => !/^referral/i.test(f.title || '')).sort((a, b) => (b.date || '').localeCompare(a.date || '')).map(f => `<div class="ostudy" data-of="${f.id}">
+          <div>${f.kind ? `<span class="kd">${esc(f.kind)}</span>` : (/pdf/.test(f.mime || '') ? '📄 ' : '🖼️ ')}<b>${esc(f.title || f.name || 'file')}</b> <span class="muted small">${dmy(f.date)}</span>
+          ${f.conclusion || f.findings ? '' : '<span class="muted small"> · no report typed — open to add it</span>'}</div>
+          ${f.conclusion ? `<div class="oc">${esc(f.conclusion)}</div>` : f.findings ? `<div class="small">${esc(f.findings.slice(0, 220))}${f.findings.length > 220 ? '…' : ''}</div>` : ''}</div>`).join('') || '<span class="muted small">No pathology or imaging yet — 📎 add the picture, then type or read its report.</span>';
+  // a file added, read or deleted shows at once in the visit's own lists too (before: only after opening the visit again)
+  const _rf = window.renderFiles;
+  window.renderFiles = function () {
+    const r = _rf.apply(this, arguments);
+    const a = document.getElementById('oRefList'), b = document.getElementById('oDocList');
+    if (a && P) a.innerHTML = refsHtml(); if (b && P) b.innerHTML = docsHtml();
+    return r;
+  };
   function oncVisit() {
     const card = document.querySelector('#vedit .vcard');
     if (!card || card.dataset.onc === '1' || !P || !P.patient) return;
     card.dataset.onc = '1';
     const x = (P.visits || []).find(v => v.id === (typeof VIS !== 'undefined' && VIS.id)) || {};
     const soap = $('.soap2', card), sf = c => $('.sf-' + c, card);
-    const refs = (P.files || []).filter(f => /^referral/i.test(f.title || ''));
-    const docs = (P.files || []).filter(f => !/^referral/i.test(f.title || ''));
     const step = (n, icon, title, body, tools) => `<section class="ostep" data-step="${n}"><div class="osh"><span class="onum">${n}</span>${icon} ${title}<span class="sp"></span>${tools || ''}</div><div class="osb">${body}</div></section>`;
     const flow = document.createElement('div'); flow.className = 'oflow';
     flow.innerHTML =
@@ -389,13 +410,10 @@
         ${(() => { const d = onc().dx || {}; const bits = [d.site, d.histology, d.stage && 'Stage ' + d.stage, d.note, d.plan && 'Treatment: ' + d.plan].filter(Boolean);
           return bits.length ? `<div class="ochips"><span class="muted small">In the file:</span>${bits.map(b => `<span>${esc(b)}</span>`).join('')}</div>` : ''; })()}
         <textarea id="oRefTx" rows="3" dir="auto" placeholder="What the referral letter says — diagnosis, pathology, treatment so far, the question asked">${esc(x.referral || '')}</textarea>
-        <div class="ofiles">${refs.map(f => `<button class="small" data-of="${f.id}">📄 ${esc(f.title)} <span class="muted">${dmy(f.date)}</span></button>`).join('')}</div>`,
+        <div class="ofiles" id="oRefList">${refsHtml()}</div>`,
         `<label class="small filebtn">📎 Attach the letter<input type="file" id="oRefF" accept="image/*,application/pdf" multiple hidden></label>`) +
       step(2, '🔬', 'Investigations', `<div id="oInvLabs"></div>
-        <div class="ofiles" style="flex-direction:column">${docs.slice().sort((a, b) => (b.date || '').localeCompare(a.date || '')).map(f => `<div class="ostudy" data-of="${f.id}">
-          <div>${f.kind ? `<span class="kd">${esc(f.kind)}</span>` : (/pdf/.test(f.mime || '') ? '📄 ' : '🖼️ ')}<b>${esc(f.title || f.name || 'file')}</b> <span class="muted small">${dmy(f.date)}</span>
-          ${f.conclusion || f.findings ? '' : '<span class="muted small"> · no report typed — open to add it</span>'}</div>
-          ${f.conclusion ? `<div class="oc">${esc(f.conclusion)}</div>` : f.findings ? `<div class="small">${esc(f.findings.slice(0, 220))}${f.findings.length > 220 ? '…' : ''}</div>` : ''}</div>`).join('') || '<span class="muted small">No pathology or imaging yet — 📎 add the picture, then type or read its report.</span>'}</div><div id="oInvImg"></div>`,
+        <div class="ofiles" id="oDocList" style="flex-direction:column">${docsHtml()}</div><div id="oInvImg"></div>`,
         `<label class="small filebtn">📎 Add pathology / imaging<input type="file" id="oInvF" accept="image/*,application/pdf" multiple hidden></label>`) +
       step(3, '📝', 'History & examination', `<div id="oHist"></div>`) +
       step(4, '🎯', 'Treatment plan', `<div id="oPlan"></div><div class="orow"><button class="small primary" id="oVGuide">📘 Guidelines for this patient</button><button class="small" id="oVTab">🎗️ Staging · regimens · follow-up</button></div>`);
@@ -410,16 +428,17 @@
     const sum = document.getElementById('summary'); if (sum) hist.prepend(sum);
     const due = document.getElementById('dueCard'); if (due) due.classList.add('hidden');      // the internist's care gaps
     // saving
-    $('#oRefTx', flow).addEventListener('input', e => visitChanged('referral', e.target.value));
-    $('#oRefBy', flow).addEventListener('change', async e => { await api('PUT', '/api/patient/' + P.patient.id, { referred_by: e.target.value.trim() }); P.patient.referred_by = e.target.value.trim(); });
+    const pid = P.patient.id, vid = VIS.id;
+    $('#oRefTx', flow).addEventListener('input', e => { if (VIS.id === vid) visitChanged('referral', e.target.value); });
+    $('#oRefBy', flow).addEventListener('change', e => { const by = e.target.value.trim(); enqueue(() => api('PUT', '/api/patient/' + pid, { referred_by: by }, 30)); if (P.patient.id === pid) P.patient.referred_by = by; });
     const up = async (inp, title) => {
-      for (const f of inp.files) { try { const pl = await fileToPayload(f);
-        await api('POST', '/api/file', Object.assign(pl, { patient_id: P.patient.id, visit_id: VIS.id, date: x.date || todayISO(), name: f.name, title: title || f.name.replace(/\.[^.]+$/, '').slice(0, 40) })); } catch (e) { toast(e.message, true); } }
-      inp.value = ''; await reloadPatient(); toast('Attached');
+      const fs = Array.from(inp.files); inp.value = ''; if (!fs.length) return; toast('Uploading ' + fs.length + ' file(s)…');
+      const bad = await sendFiles(title ? fs.map(f => new File([f], title + (/\.[^.]+$/.exec(f.name) || ['.jpg'])[0], { type: f.type })) : fs, { patient_id: pid, visit_id: vid, date: x.date || todayISO() });
+      await reloadPatient(pid); if (!bad.length) toast('Attached');
     };
     $('#oRefF', flow).onchange = e => up(e.target, 'Referral letter');
     $('#oInvF', flow).onchange = e => up(e.target);
-    $$('[data-of]', flow).forEach(b => b.onclick = () => { const f = P.files.find(y => y.id === +b.dataset.of); if (f) fileDialog(f); });
+    flow.addEventListener('click', e => { const b = e.target.closest('[data-of]'); if (!b) return; const f = P.files.find(y => y.id === +b.dataset.of); if (f) fileDialog(f); });
     $('#oVGuide', flow).onclick = () => ONC.showGuide((onc().dx || {}).site, ONC.treatments());
     $('#oVTab', flow).onclick = () => { ptShow('onc'); ONC.render(); };
   }

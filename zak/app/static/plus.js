@@ -29,7 +29,7 @@
   /* ---------- 1 + 4: dark mode and text size (kept on this device) */
   function applyDisplay() {
     const d = DSP(), h = document.documentElement;
-    h.classList.toggle('dark', !!d.dark);
+    if (typeof applyTheme === 'function' && typeof L !== 'undefined') applyTheme(); else h.classList.toggle('dark', !!d.dark);      // colours too, not only the class
     h.style.setProperty('--zoom', String(d.zoom || 1));
     document.body && (document.body.style.zoom = d.zoom && d.zoom !== 1 ? d.zoom : '');
   }
@@ -58,7 +58,7 @@
         const me = await api('GET', '/api/me');
         locked = false; lastUse = Date.now(); o.remove();
         if (me && me.user && before && me.user.name !== before) location.reload();     // another person's PIN: their own view
-      } catch (er) { if (my === seq) setTimeout(() => { if (pin.value === v) { $('#lkErr').textContent = /many/i.test(er.message) ? er.message : 'Wrong PIN'; pin.select(); } }, 900); }
+      } catch (er) { if (my === seq) setTimeout(() => { if (pin.value === v && $('#lkErr')) { $('#lkErr').textContent = tryLater(er) || /many/i.test(er.message) ? er.message : 'Wrong PIN'; pin.select(); } }, 900); }
     });
   }
   setInterval(() => { const m = +DSP().lock; if (m && !locked && (typeof ME !== 'undefined' && ME) && Date.now() - lastUse > m * 60000) lockNow(); }, 15000);
@@ -102,8 +102,8 @@
   window.EXTRA_ROUTE = pageHook;
 
   async function viewHome(v) {
-    const [d, hl] = await Promise.all([api('GET', '/api/dash'), api('GET', '/api/health').catch(() => ({}))]);
-    if (!location.hash.startsWith('#/home')) return;
+    const here = onPage(), [d, hl] = await Promise.all([api('GET', '/api/dash', null, 30), api('GET', '/api/health', null, 30).catch(() => ({}))]);
+    if (!here() || !location.hash.startsWith('#/home')) return;
     const t = d.today, n = k => t[k] || 0, tot = Object.values(t).reduce((a, b) => a + b, 0);
     const usb = hl.usb || {}, usbOld = usb.path && (!usb.last || (Date.now() - new Date(usb.last.replace(' ', 'T')).getTime()) > 7 * 864e5);
     v.innerHTML = `<div class="card slim"><h3>${ic('home')} Today — ${dmy(todayISO())}<span class="sp"></span><a href="#/today" class="small">Appointments →</a></h3></div>
@@ -135,7 +135,11 @@
       if (w) { const num = waNumber(w.dataset.wa); if (!num) return toast('No valid phone', true); window.open('https://wa.me/' + num + '?text=' + encodeURIComponent(`مرحباً ${w.dataset.n}، موعد مراجعتكم في العيادة قد حان. يرجى الاتصال بنا لتحديد موعد.`), '_blank'); return; }
       const bk = e.target.closest('[data-book]');
       if (bk) {
-        const d0 = prompt('Book on which date? (YYYY-MM-DD)', addDays(todayISO(), 1)); if (!d0) return;
+        const ask = prompt('Book on which date? (day/month/year)', dmy(addDays(todayISO(), 1))); if (!ask) return;
+        const m = ask.trim().replace(/[٠-٩]/g, c => '٠١٢٣٤٥٦٧٨٩'.indexOf(c)).match(/^(?:(\d{1,2})\D(\d{1,2})\D(\d{4})|(\d{4})\D(\d{1,2})\D(\d{1,2}))$/), z = n => String(n).padStart(2, '0');
+        if (!m) return toast('Write the date as 25/12/2026', true);
+        const d0 = m[1] ? `${m[3]}-${z(m[2])}-${z(m[1])}` : `${m[4]}-${z(m[5])}-${z(m[6])}`;
+        if (d0 < todayISO() && !confirm('This date has passed. Book it anyway?')) return;
         try { await api('POST', '/api/appt', { date: d0, patient_id: +bk.dataset.book, name: bk.dataset.n, phone: bk.dataset.ph }); toast('Booked for ' + dmy(d0)); viewHome(v); } catch (er) { toast(er.message, true); }
       }
     };
@@ -151,7 +155,8 @@
       <div class="actions"><button class="primary" id="usbGo">Copy now</button>${u.path ? '<button id="usbOff">Stop using a USB</button>' : ''}</div>`);
     $('#usbGo').onclick = async () => {
       const p = $('#usbP').value.trim(); if (!p) return toast('Write the folder', true);
-      try { const r = await api('POST', '/api/backup2', { path: p }); toast('Copied · ' + (r.usb.last || '')); close(); } catch (e) { toast(e.message, true); }
+      const b = $('#usbGo'); b.disabled = true; b.textContent = 'Copying…';
+      try { const r = await api('POST', '/api/backup2', { path: p }); toast('Copied · ' + (r.usb.last || '')); close(); } catch (e) { toast(e.message, true); b.disabled = false; b.textContent = 'Copy now'; }
     };
     const off = $('#usbOff'); if (off) off.onclick = async () => { await api('POST', '/api/backup2', { path: '' }); toast('USB backup off'); close(); };
   }
@@ -179,7 +184,9 @@
     const run = async p => {
       if (!p.get('text') && !p.get('drug') && !(p.get('lab') && p.get('val'))) return;
       $('#fRes').innerHTML = '<div class="card muted">Searching…</div>';
-      const rs = await api('GET', '/api/find?' + p.toString());
+      const my = run.n = (run.n || 0) + 1; let rs;
+      try { rs = await api('GET', '/api/find?' + p.toString(), null, 120); } catch (e) { if ($('#fRes') && my === run.n) $('#fRes').innerHTML = '<div class="card">' + esc(e.message) + '</div>'; return; }
+      if (!$('#fRes') || my !== run.n) return;
       $('#fRes').innerHTML = `<div class="card"><h3>${rs.length} patient${rs.length === 1 ? '' : 's'}${rs.length >= 500 ? ' (first 500)' : ''}</h3>
         ${rs.length ? `<table class="t"><thead><tr><th>Patient</th><th>Age</th><th>Phone</th><th>Last visit</th><th>Why</th></tr></thead><tbody>
         ${rs.map(r => `<tr><td>${avatar(r.name)}<a href="#/p/${r.id}" class="ar">${esc(r.name)}</a></td><td>${r.age != null ? r.age : ''}</td><td dir="ltr">${esc(r.phone || '')}</td><td>${r.last_visit ? dmy(r.last_visit) : ''}</td><td class="small">${r.why.map(esc).join('<br>')}</td></tr>`).join('')}</tbody></table>` : '<div class="muted small">No patient matches.</div>'}</div>`;
@@ -234,6 +241,7 @@
     const S = window.SpeechRecognition || window.webkitSpeechRecognition, r = new S();
     r.lang = DSP().dictLang || 'en-US'; r.continuous = true; r.interimResults = false;
     r.onresult = e => {
+      if (!ta.isConnected) { r.stop(); return; }          // the visit was left: nothing is written in the next patient's
       let t = ''; for (let i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) t += e.results[i][0].transcript;
       if (!t) return;
       const s0 = ta.value; ta.value = s0 + (s0 && !/\s$/.test(s0) ? ' ' : '') + t.trim();

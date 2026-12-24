@@ -165,7 +165,7 @@ const todayISO = () => { const d = new Date(); return d.getFullYear() + '-' + pa
 const addDays = (iso, n) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
 const dmy = iso => iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4) : '';
 const ls = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) { } } };
-const norm = s => String(s || '').replace(/[ً-ْـ]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
+const norm = s => String(s || '').replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '').replace(/[یېێ]/g, 'ي').replace(/[کڪ]/g, 'ك').replace(/[ھہە]/g, 'ه').replace(/ۆ/g, 'و').replace(/[ً-ْـ]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
   .replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/\s+/g, ' ').trim().toLowerCase();
 const digits2 = s => String(s || '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[٫,]/g, '.').replace(/[^\d.]/g, '');
 const digits = s => String(s || '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/\D/g, '');
@@ -455,7 +455,7 @@ async function boot() {
   if (!TOK) return showLogin();
   $('#view').innerHTML = '<div class="spin">…</div>';
   try { B = await rpc('apiBoot', TOK); } catch (e) { if (TOK) $('#view').innerHTML = `<div class="card err">${esc(e.message)}</div><button class="p w100" onclick="boot()">↻</button>`; return; }
-  ME = B.user; ls.set('zk_clinic', B.clinic); document.title = B.clinic || document.title;
+  B.t = Date.now(); ME = B.user; ls.set('zk_clinic', B.clinic); document.title = B.clinic || document.title;
   try { const th = JSON.parse(B.theme || '{}'); if (/^#[0-9a-f]{6}$/i.test(th.accent || '')) { document.documentElement.style.setProperty('--accent', th.accent); $('meta[name=theme-color]').content = th.accent; } } catch (e) { }
   document.documentElement.dir = DR() ? 'ltr' : 'rtl'; document.documentElement.lang = DR() ? 'en' : 'ar';
   $('#hlogo').innerHTML = ic('clinic'); $('#ttl').textContent = B.clinic; $('#who').textContent = ME.name; $('#out').innerHTML = ic('out'); $('#out').title = T('خروج', 'Sign out'); $('#out').onclick = logout;
@@ -522,12 +522,18 @@ function apptCard(r, i, date) {
 }
 
 /* ---------------------------------------------------------------- day list + booking */
-async function day(date) {
-  const v = $('#view');
-  v.innerHTML = '<div class="spin">…</div>';
+// somebody is typing or has begun a booking: the list is not drawn again under his fingers
+const dayBusy = () => document.activeElement.matches('input,select,textarea') || !!$('.sheet') || ['#an', '#ap', '#ao', '#at'].some(s => ($(s) || {}).value);
+let DAYN = 0, DAYSIG = '', DAYON = '';
+async function day(date, quiet) {
+  const v = $('#view'), my = ++DAYN, same = DAYON === date && !!$('.dayh');       // the same day again: it stays on the screen until the new list is here
+  if (!same) v.innerHTML = '<div class="spin">…</div>';
   let rows;
-  try { rows = (await rpc('apiDay', TOK, date)).rows; } catch (e) { v.innerHTML = `<div class="card err">${esc(e.message)}</div>`; return; }
-  if (VIEW !== 'day') return;
+  try { rows = (await rpc('apiDay', TOK, date)).rows; } catch (e) { if (my !== DAYN || VIEW !== 'day') return; if (same) { if (!quiet) toast(e.message, true); return; } v.innerHTML = `<div class="card err">${esc(e.message)}</div><button class="p w100" id="dagain">↻ إعادة المحاولة</button>`; $('#dagain').onclick = () => day(date); return; }
+  if (VIEW !== 'day' || my !== DAYN) return;
+  const sig = date + JSON.stringify(rows);
+  if (quiet && (dayBusy() || (same && sig === DAYSIG))) return;
+  DAYSIG = sig; DAYON = date; const y0 = same ? scrollY : 0;
   const counts = rows.reduce((a, r) => (r.time && (a[r.time] = (a[r.time] || 0) + 1), a), {});
   const n = s => rows.filter(r => (r.status || '') === s).length;
   const d = new Date(date + 'T12:00:00');
@@ -576,7 +582,9 @@ async function day(date) {
       wt.onkeydown = e => { if (e.key === 'Enter') wt.blur(); };
     });
   }
-  timer = setInterval(() => { if (VIEW === 'day' && !document.activeElement.matches('input,select,textarea') && !$('.sheet')) day(date); }, 45000);
+  if (y0) scrollTo(0, y0);
+  clearInterval(timer);                          // (every redraw used to add one more timer; an old one brought back the day looked at before)
+  timer = setInterval(() => { if (VIEW === 'day' && !document.hidden && !dayBusy()) day(date, true); }, 30000);
 }
 
 /* ---------------------------------------------------------------- WhatsApp reminders for one day (bottom sheet, one tap per patient) */
@@ -631,6 +639,7 @@ function find() {
   $('#view').innerHTML = `<div class="card"><h3>${ic('search')}${T('البحث عن مريض', 'Find a patient')}</h3><input id="q" placeholder="${T('ابحث بالاسم أو رقم الهاتف', 'Search by name (Arabic) or phone')}" dir="auto" autocomplete="off"><div id="qr"></div>
     <div class="small muted mt">${B.patients.length} ${T('ملف', 'files')}</div></div>`;
   const q = $('#q'); q.focus();
+  if (LOCALMODE() && Date.now() - (B.t || 0) > 300000) { B.t = Date.now(); rpc('apiBoot', TOK).then(b => { B.patients = b.patients; if (q.isConnected && q.value) q.oninput(); }).catch(() => { }); }      // files made on the other devices since the page was opened
   q.oninput = () => { const r = searchList(q.value); $('#qr').innerHTML = `<div class="res">${r.map(pickRow).join('')}</div>`; $$('#qr [data-pid]').forEach(el => el.onclick = () => go('p', el.dataset.pid)); };
 }
 async function patient(pid) {
@@ -667,7 +676,7 @@ async function patient(pid) {
         toast(a ? 'تم حفظ الوزن' : 'تم حفظ الوزن وأُضيف إلى قائمة اليوم'); $('#pwt').parentNode.classList.add('ok');
       } catch (e) { toast(e.message, true); }
     };
-    $('#bok').onclick = async () => { try { await rpc('apiSaveAppt', TOK, { date: $('#bd').value, time: $('#bt').value, note: $('#bn').value, patient_id: String(pid), name: p[1], phone: p[3], age: p[2] ? String(ageOf(p[2])) : '' }); toast('تم الحجز'); go('day', $('#bd').value); } catch (e) { toast(e.message, true); } };
+    $('#bok').onclick = async () => { const bk = $('#bok'); if (bk.disabled) return; bk.disabled = true; try { await rpc('apiSaveAppt', TOK, { date: $('#bd').value, time: $('#bt').value, note: $('#bn').value, patient_id: String(pid), name: p[1], phone: p[3], age: p[2] ? String(ageOf(p[2])) : '' }); toast('تم الحجز'); go('day', $('#bd').value); } catch (e) { toast(e.message, true); bk.disabled = false; } };
     return;
   }
   v.innerHTML = head + '<div class="spin">…</div>';
@@ -711,7 +720,9 @@ function newPatient(pre) {
   $('#ny').oninput = () => { const y = +$('#ny').value; $('#nya').textContent = y > 1900 && y <= by ? 'العمر ' + (by - y) + ' سنة' : ''; };
   const dupCheck = () => { const r = searchList($('#nn').value).filter(p => norm(p[1]) === norm($('#nn').value) && String(p[0]) !== String(pre.edit || '')); $('#dup').textContent = r.length ? '⚠ يوجد ملف بنفس الاسم' + (r[0][3] ? ' (' + r[0][3] + ')' : '') + ' — تأكد أنه ليس نفس المريض.' : ''; };
   $('#nn').oninput = dupCheck; dupCheck();
+  let made = null;                               // saved already, and a later step failed: the file is not made a second time
   $('#ns').onclick = async () => {
+    if ($('#ns').disabled) return;
     const p = { name: $('#nn').value.trim(), gender: $('#ng').value, birth_year: $('#ny').value, phone: $('#np').value.trim(), address: $('#na').value.trim(), occupation: $('#no').value.trim() };
     if (!p.name) return toast('اكتب الاسم', true);
     $('#ns').disabled = true;
@@ -721,8 +732,8 @@ function newPatient(pre) {
         const x = B.patients.find(q => String(q[0]) === String(pre.edit)); if (x) Object.assign(x, [x[0], p.name, p.birth_year, p.phone, p.address, x[5]]);
         toast('تم الحفظ'); return go('p', pre.edit);
       }
-      const r = await rpc('apiNewPatient', TOK, p);
-      B.patients.push([r.id, p.name, p.birth_year, p.phone, p.address, '']);
+      const r = made || await rpc('apiNewPatient', TOK, p);
+      if (!made) { made = r; B.patients.push([r.id, p.name, p.birth_year, p.phone, p.address, '']); }
       const age = p.birth_year ? String(ageOf(p.birth_year)) : '';
       if (pre.book) await rpc('apiSaveAppt', TOK, { date: pre.book, time: pre.time || '', patient_id: r.id, name: p.name, phone: p.phone, age });
       if (pre.appt) await rpc('apiSaveAppt', TOK, { uid: pre.appt, patient_id: r.id, name: p.name, phone: p.phone, age });
@@ -742,7 +753,7 @@ async function payload(f) {   // photos are shrunk before upload
     const buf = new Uint8Array(await f.arrayBuffer()); let bin = ''; for (let i = 0; i < buf.length; i += 32768) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 32768));
     return { mime: f.type || 'application/pdf', data: btoa(bin) };
   }
-  const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(f); });
+  const src = URL.createObjectURL(f), img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => { res(i); setTimeout(() => URL.revokeObjectURL(src), 60000); }; i.onerror = () => rej(new Error('تعذّر فتح هذه الصورة')); i.src = src; });
   const maxKB = 200;          // as the programs: 2200 px, then the quality down to 200 KB
   let side = Math.min(2200, Math.max(img.width, img.height)), out = null;
   for (let round = 0; round < 6 && !out; round++) {

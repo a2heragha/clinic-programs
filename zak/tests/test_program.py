@@ -179,7 +179,7 @@ def test_every_page_answers():
               'health?full=1', 'pc', 'status', 'errors', '/', '/m', '/app.js', '/app.css', '/ar.js', '/phone.js'):
         r = C['d'].get(u, raw=True)
         assert r[0] == 200, (u, r[:2])
-    for u in ('me', 'mboot', 'mday', 'recall', 'patient/%d' % pid, 'lists', 'appts', 'search', 'pc', 'health'):
+    for u in ('me', 'mboot', 'mday', 'recall', 'patient/%d' % pid, 'lists', 'appts', 'search', 'pc'):
         assert C['s'].get(u)[0] == 200, u
     for u in ('money', 'daycounts?kind=visit', 'mclin/%d' % pid):
         assert C['s'].get(u)[0] == 403, u

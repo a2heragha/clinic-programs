@@ -66,6 +66,7 @@
       stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: facing }, width: { ideal: 3840 }, height: { ideal: 2160 } } });
       let v = stage.querySelector('video');
       if (!v) { v = document.createElement('video'); v.setAttribute('playsinline', ''); v.muted = true; stage.prepend(v); }
+      if (finished) { stop(); return v; }                    // cancelled while the camera was opening: it is let go
       v.srcObject = stream; await v.play();
       return v;
     };
@@ -81,12 +82,13 @@
     // ---- 2) the phone's own camera, then the picture is fitted into the A4 frame by hand
     const still = () => new Promise(res => {
       const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.setAttribute('capture', 'environment');
-      inp.onchange = () => res(inp.files[0] || null); inp.click();
+      inp.onchange = () => res(inp.files[0] || null); inp.addEventListener('cancel', () => res(null)); inp.click();
     });
     const fitStill = async file => {
       if (!file) return end(null);
       const url = URL.createObjectURL(file), img = new Image(); img.className = 'still';
-      await new Promise((ok, no) => { img.onload = ok; img.onerror = no; img.src = url; });
+      const good = await new Promise(ok => { img.onload = () => ok(true); img.onerror = () => ok(false); img.src = url; });
+      if (!good) { URL.revokeObjectURL(url); alert('تعذّر فتح هذه الصورة — جرّب صورة أخرى'); return end(null); }
       stage.querySelectorAll('video,.still').forEach(x => x.remove()); stage.prepend(img);
       ui.querySelector('.hint').textContent = 'حرّك الصورة وكبّرها حتى تملأ الورقة الإطار';
       const r = frameRect(stage);
@@ -124,7 +126,7 @@
       if (shot) shot.onclick = () => { const v = stage.querySelector('video'); if (v && v.videoWidth) preview(shootLive(v)); };
     };
     wire();
-    live().catch(async () => {           // no camera in the page: the phone's camera, then the A4 frame over the picture
+    live().catch(async () => {           if (finished) return;           // no camera in the page: the phone's camera, then the A4 frame over the picture
       ui.querySelector('.a4bar').innerHTML = '<button class="x">إلغاء</button>'; ui.querySelector('.x').onclick = () => end(null);
       ui.querySelector('.hint').textContent = 'جارٍ فتح الكاميرا…';
       fitStill(await still());

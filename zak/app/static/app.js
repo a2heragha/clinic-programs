@@ -21,6 +21,9 @@ let NAV = 0;                                    // counts the pages opened: an a
 const onPage = () => { const n = NAV; return () => n === NAV; };
 const BUSY = {};                                // a button pressed twice does its work once
 async function once(k, fn) { if (BUSY[k]) return; BUSY[k] = 1; try { return await fn(); } finally { delete BUSY[k]; } }
+// the same button pressed twice counts once; another button of the list pressed meanwhile waits for its turn
+let TURN = Promise.resolve();
+const inTurn = (k, fn) => once(k, () => TURN = TURN.catch(() => { }).then(fn));
 
 /* ------------------------------------------------------------ keyboard language per field
    data-lang="ar": always Arabic (Arabic 101 layout) — name, address, occupation, personal note, search
@@ -165,7 +168,7 @@ function modal(html, onClose) {
   document.addEventListener('keydown', k, true);
   $$('[data-close]', box).forEach(b => b.onclick = close);
   // a click beside the box closes it — but not when something was typed in it (a slip of the mouse lost the text)
-  const typed = () => $$('textarea, input', box).some(i => !i.disabled && (i.type === 'checkbox' || i.type === 'radio' ? i.checked !== i.defaultChecked : i.value !== i.defaultValue));
+  const typed = () => $$('textarea, input', box).some(i => !i.disabled && !(i.type === 'text' && i.closest('.dmy')) && (i.type === 'checkbox' || i.type === 'radio' ? i.checked !== i.defaultChecked : i.value !== i.defaultValue));
   $('#modal').onmousedown = e => { if (e.target.id !== 'modal') return; if (typed()) { box.classList.remove('nudge'); void box.offsetWidth; box.classList.add('nudge'); } else close(); };
   return close;
 }
@@ -387,6 +390,7 @@ async function route() {
   $$('#nav [data-go]').forEach(b => b.classList.toggle('on', b.dataset.go === '#/' + parts[0]));
   const v = $('#view');
   v.classList.add('leaving');                   // the page being left takes no more typing (it would go nowhere)
+  v.onclick = null;                             // (a page's own clicks end with it: Home's «Book» used to answer on the other pages too)
   try {
     if ((parts[0] === 'home' || parts[0] === 'find') && window.EXTRA_ROUTE) await window.EXTRA_ROUTE();
     else if (parts[0] === 'today') await viewToday(v, params.date || todayISO());
@@ -529,8 +533,9 @@ async function viewToday(v, date, quiet) {
     try { await api('PUT', '/api/appt/' + id, { weight: w === '' ? null : +w }); e.target.classList.add('ok'); toast('Weight saved'); } catch (er) { toast(er.message, true); }
   });
   $('#tb').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.target.hasAttribute('data-wt') || e.target.dataset.vt)) e.target.blur(); });
-  $('#tb').onclick = e => once('row', async () => {
-    const tr = e.target.closest('tr[data-id]'); if (!tr) return;
+  $('#tb').onclick = e => {
+    const tr = e.target.closest('tr[data-id]'), btn = e.target.closest('button'); if (!tr || !btn) return;
+    return inTurn('row' + tr.dataset.id + '|' + $$('button', tr).indexOf(btn), async () => {
     const id = +tr.dataset.id, r = rows.find(x => x.id === id);
     if (e.target.dataset.st !== undefined) {
       const st = e.target.dataset.st;
@@ -544,7 +549,8 @@ async function viewToday(v, date, quiet) {
     if (e.target.hasAttribute('data-del')) { if (confirm('Remove this appointment?')) { await api('DELETE', '/api/appt/' + id); viewToday(v, date); } return; }
     if (e.target.hasAttribute('data-up')) { const ids = rows.map(x => x.id); const i = ids.indexOf(id); if (i > 0) { [ids[i - 1], ids[i]] = [ids[i], ids[i - 1]]; await api('PUT', '/api/appt_order', { ids }); viewToday(v, date); } return; }
     if (e.target.dataset.reg) { location.hash = '#/new?appt=' + id + '&name=' + encodeURIComponent(r.name || '') + '&phone=' + encodeURIComponent(r.phone || '') + '&by=' + (r.age && +r.age ? new Date().getFullYear() - +r.age : ''); }
-  });
+    });
+  };
   if (TODAY_TIMER) clearInterval(TODAY_TIMER);
   TODAY_TIMER = setInterval(() => {
     const cur = new URLSearchParams(location.hash.split('?')[1] || '').get('date') || todayISO();
@@ -918,6 +924,7 @@ function openVisit(vid) {
     const k = el.dataset.k;
     el.addEventListener('input', () => {
       let val = el.value;
+      if (VIS.id !== vid) return;                // (dictation or listening that ends after another visit was opened)
       visitChanged(k, val);
       if (['bp_sys', 'bp_dia', 'hr', 'rr', 'temp', 'spo2', 'rbs', 'weight', 'height', 'waist'].includes(k)) vitalsChips();
       if (k === 'diagnosis' || k === 'complaint') renderVisitList(VIS.id);

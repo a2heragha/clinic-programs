@@ -54,10 +54,19 @@
     'Remove this appointment?': 'حذف هذا الموعد؟', 'Remove this family link?': 'حذف ربط العائلة؟', 'Weight must be between 2 and 300 kg': 'الوزن بين 2 و 300 كغم',
     'Patient name is required': 'اسم المريض مطلوب', 'Wrong PIN': 'الرقم السري خطأ', 'Already linked': 'مرتبط مسبقاً', 'Cannot link a patient to himself': 'لا يمكن ربط المريض بنفسه',
     'All reminders sent': 'تم إرسال كل التذكيرات', 'Doctor only': 'للطبيب فقط', 'Birth year must be 4 digits, e.g. 1975': 'سنة الميلاد 4 أرقام، مثل 1975',
+    'Not saved yet — the program does not answer. What you typed is kept and saved as soon as it does.': 'لم يُحفظ بعد — البرنامج لا يجيب. ما كتبته محفوظ هنا ويُحفظ في الملف حالما يجيب.',
+    'The program is busy for a moment — it is saved as soon as it is free': 'البرنامج مشغول للحظة — يُحفظ حالما يتفرغ', 'Attached': 'تم الإرفاق', 'Name is required': 'الاسم مطلوب',
+    'Write the blood pressure as 130/80': 'اكتب الضغط هكذا 130/80', 'Saved — it goes into the visit': 'تم الحفظ — ينتقل إلى الزيارة', 'Patient not found.': 'لا يوجد ملف بهذا الرقم.',
+    'Referred by': 'المرسل', 'Blood pressure, e.g. 130/80 — goes into the visit': 'ضغط الدم، مثل 130/80 — ينتقل إلى الزيارة', 'Random blood sugar (mg/dL) — goes into the visit': 'السكر العشوائي — ينتقل إلى الزيارة',
+    'Text size': 'حجم الخط', 'Small': 'صغير', 'Normal': 'عادي', 'Large': 'كبير', 'Very large': 'كبير جداً', 'Dark mode': 'الوضع الليلي', 'Off': 'إيقاف', 'On': 'تشغيل', 'Lock when not used for': 'القفل عند عدم الاستعمال',
+    'Never': 'أبداً', '5 min': '5 دقائق', '10 min': '10 دقائق', '20 min': '20 دقيقة', 'Lock now': 'اقفل الآن', 'Display & lock': 'العرض والقفل', 'These choices are kept on this device only.': 'هذه الخيارات لهذا الجهاز فقط.',
+    'Locked': 'مقفل', 'Type your PIN to continue': 'اكتب رقمك السري للمتابعة',
     'Only images or PDF files': 'صور أو PDF فقط', 'File is larger than 25 MB': 'الملف أكبر من 25 ميغا', 'Uploading…': 'جارٍ الرفع…',
   };
   const AMPM = (h, m, ap) => `${h}:${m} ${ap === 'AM' ? 'ص' : 'م'}`;
   const RX = [
+    [/^Uploading (\d+) file\(s\)…$/, 'جارٍ رفع $1 ملف…'], [/^(\d+) file\(s\) attached$/, 'أُرفق $1 ملف'],
+    [/^This (patient|visit|result|appointment|file) no longer exists.*$/, 'لم يعد هذا السجل موجوداً (حُذف أو دُمج في جهاز آخر) — ابحث عن المريض وافتحه من جديد.'],
     [/^(\d{1,2}):(\d\d) (AM|PM)$/, (s, h, m, ap) => AMPM(h, m, ap)],
     [/^(\d{1,2}):(\d\d) (AM|PM)( \(\d+\))$/, (s, h, m, ap, n) => AMPM(h, m, ap) + n],
     [/^(\d+) patients ·$/, '$1 مريض ·'], [/^(\d+) patients · (.*)$/, (s, n, r) => n + ' مريض · ' + r.replace(/Booked|Waiting|With doctor|Done|No-show/g, w => AR[w])],

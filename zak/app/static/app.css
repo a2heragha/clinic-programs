@@ -690,3 +690,9 @@ body{overflow-x:hidden}
 .scrmenu button{border:0;background:none;text-align:left;padding:5px 10px;border-radius:5px;cursor:pointer}.scrmenu button:hover{background:#eff6ff}
 .scrflash{box-shadow:0 0 0 2px #16a34a!important;background:#f0fdf4!important;transition:background .3s}
 @media (max-width:900px){.scrcols{grid-template-columns:1fr}}
+
+/* ------------------------------------------------------------ 2026-12-24: smoothness */
+#view.leaving{pointer-events:none;opacity:.55;transition:opacity .15s .2s}          /* the page being left; seen only when the next one is slow */
+.mbox.nudge{animation:nudge .3s}
+@keyframes nudge{25%{transform:translateX(-7px)}50%{transform:translateX(6px)}75%{transform:translateX(-4px)}}
+@media (prefers-reduced-motion:reduce){.mbox.nudge{animation:none}#view.leaving{transition:none}}

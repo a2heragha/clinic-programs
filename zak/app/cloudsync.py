@@ -844,5 +844,6 @@ def loop(connect, db_path, write_lock, every=20):
                 if not fails:
                     time.sleep(1)                  # a few changes together
                     break
-                if SOON['now'] or time.time() - t0 >= 15:      # without internet every click does not ask again at once
+                if SOON['now']:
                     break
+                limit = min(limit, 15)             # something was changed: tried again 15 s after the last try, not at every click

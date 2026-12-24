@@ -367,10 +367,18 @@ def test_errors_logged():
         assert not e, '%s:\n%s' % (n, '\n'.join(e[:6]))
 
 
-TESTS = [test_new_clinic, test_second_device, test_both_ways_and_fast, test_same_numbers_without_internet, test_answers_lost_on_the_way,
+def clean(t):
+    def f():
+        fault('')                                  # nothing left over from the test before
+        t()
+    f.__name__ = t.__name__
+    return f
+
+
+TESTS = [clean(t) for t in (test_new_clinic, test_second_device, test_both_ways_and_fast, test_same_numbers_without_internet, test_answers_lost_on_the_way,
          test_follow_up_changed_elsewhere, test_two_bookings_same_day, test_secretary_measures, test_clock_ahead,
          test_power_cut_and_start_without_internet, test_damaged_database, test_pictures, test_sync_code_renewed, test_third_device_later,
-         test_everything_at_once, test_close_button, test_errors_logged]
+         test_everything_at_once, test_close_button, test_errors_logged)]
 if __name__ == '__main__':
     srv = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cloud.py'), str(PORT)], stdout=subprocess.PIPE)
     assert srv.stdout.readline().strip() == b'ready'

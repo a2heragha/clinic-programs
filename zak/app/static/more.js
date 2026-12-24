@@ -34,8 +34,11 @@ function callBtns(r) {
 }
 async function renderRecall(v, date) {
   const box = $('#recallBox'); if (!box) return;
-  let d; try { d = await api('GET', '/api/recall'); } catch (e) { return; }
-  if (!$('#recallBox')) return;
+  const here = onPage(); let d; try { d = await api('GET', '/api/recall', null, 30); } catch (e) { return; }
+  if (!here() || !box.isConnected) return;
+  const sig = date + JSON.stringify(d) + (ME ? ME.role : '');
+  if (box._sig === sig) return;                  // nothing new
+  box._sig = sig;
   const ph = r => esc(r.phone || '');
   const calls = d.calls, hold = d.hold;
   box.innerHTML = `<div class="rgrid">
@@ -66,7 +69,7 @@ async function renderRecall(v, date) {
       if (e.target.closest('[data-rm]')) { if (confirm('Remove ' + r.name + ' from the waiting list?')) { await api('DELETE', '/api/appt/' + uid); viewToday(v, date); } }
     } catch (er) { toast(er.message, true); }
   };
-  const n = $('#waTomN'); if (n) api('GET', '/api/appts?date=' + addDays(date, 1)).then(rs => { n.textContent = rs.length ? `${rs.filter(x => x.reminded).length} of ${rs.length} reminded` : 'no appointments tomorrow'; });
+  const n = $('#waTomN'); if (n) api('GET', '/api/appts?date=' + addDays(date, 1)).catch(() => []).then(rs => { n.textContent = rs.length ? `${rs.filter(x => x.reminded).length} of ${rs.length} reminded` : 'no appointments tomorrow'; });
 }
 
 /* ============================================================ WhatsApp reminders for tomorrow (one click per patient, in order) */
@@ -215,7 +218,7 @@ function exportFile() {
 async function viewMoney(v, params) {
   const t = todayISO(), m1 = t.slice(0, 8) + '01';
   const from = params.from || m1, to = params.to || t;
-  const d = await api('GET', `/api/money?from=${from}&to=${to}`);
+  const here = onPage(), d = await api('GET', `/api/money?from=${from}&to=${to}`, null, 60); if (!here()) return;
   const k = (n, l, cls = '') => `<div class="kpi ${cls}"><b>${n}</b><span>${l}</span></div>`;
   const S = f => d.days.reduce((a, r) => a + (+r[f] || 0), 0);
   const iqd = x => (Math.round(x * 1000)).toLocaleString('en') + ' IQD';
@@ -307,12 +310,15 @@ async function aiPlan() {
   ['complaint', 'exam', 'diagnosis', 'plan', 'imaging', 'bp_sys', 'bp_dia', 'hr', 'temp', 'spo2', 'rbs', 'weight', 'waist'].forEach(k => body[k] = f(k));
   box.innerHTML = `<div class="aip card"><h3>${ic('spark')} AI suggestions for today</h3><div class="muted">Reading the file and today's entries… (10–30 seconds)</div></div>`;
   box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  const vid = VIS.id;                            // the answer comes 10–30 s later: it belongs to this visit, whichever is open then
   let r; try { r = await api('POST', '/api/ai_plan', body); } catch (e) { box.innerHTML = `<div class="aip card" style="color:var(--warn)">${esc(e.message)}</div>`; return; }
+  saveAiPlan(r, vid);
+  if (VIS.id !== vid) return;
   AIP = r;
-  saveAiPlan(r);
   renderAiPlan(r);
 }
-function saveAiPlan(r) { if (VIS && VIS.id) api('PUT', '/api/visit_ai/' + VIS.id, { ai_plan: r }).then(() => { const v = curVisit(); if (v) v.ai_plan = JSON.stringify(r); }).catch(() => { }); }
+const visitOf = vid => (P && P.visits || []).find(v => v.id === vid);
+function saveAiPlan(r, vid) { if (vid) { const v = visitOf(vid); if (v) v.ai_plan = JSON.stringify(r); enqueue(() => api('PUT', '/api/visit_ai/' + vid, { ai_plan: r }, 30)); } }
 function visitBody() {
   const root = $('#vedit'), f = k => { const el = root && $(`[data-k=${k}]`, root); return el ? el.value : ''; };
   const body = { patient_id: P.patient.id, visit_id: VIS.id, meds: currentMeds() };
@@ -381,7 +387,8 @@ function aiChatClose() { const d = $('#aiChat'); if (d) d.remove(); }
 function aiChatOpen() {
   if (needKey()) return;
   aiChatClose();
-  const v = curVisit(); try { CHAT = v && v.ai_chat ? JSON.parse(v.ai_chat) : []; } catch (e) { CHAT = []; }
+  const vid = VIS.id, v = curVisit(); if (!v) return; try { CHAT = v.ai_chat ? JSON.parse(v.ai_chat) : []; } catch (e) { CHAT = []; }
+  const mine = CHAT, open = () => d.isConnected && VIS.id === vid;       // this visit's conversation: an answer that comes after another file was opened is kept with it
   const d = document.createElement('div'); d.id = 'aiChat'; d.className = 'aichat';
   d.innerHTML = `<div class="ach"><b>💬 Chat about ${esc(P.patient.name)}</b><span class="sp"></span><button class="small" id="acNew" title="Start a new conversation">New</button><button class="small" id="acX" title="Close">✕</button></div>
     <div class="acm" id="acM"></div>
@@ -396,14 +403,16 @@ function aiChatOpen() {
       (busy ? `<div class="acmsg ai muted">${busy}</div>` : '');
     m.scrollTop = m.scrollHeight;
   };
-  const keep = () => { const v = curVisit(); if (v) v.ai_chat = JSON.stringify(CHAT); api('PUT', '/api/visit_ai/' + VIS.id, { ai_chat: CHAT }).catch(() => { }); };
+  const keep = () => { const v = visitOf(vid), c = CHAT === mine || open() ? CHAT : mine; if (v) v.ai_chat = JSON.stringify(c); enqueue(() => api('PUT', '/api/visit_ai/' + vid, { ai_chat: c }, 30)); };
   const send = async () => {
-    const t = $('#acT').value.trim(); if (!t) return;
-    await saveVisitNow();
-    CHAT.push({ role: 'user', content: t }); $('#acT').value = ''; paint('Thinking…'); $('#acS').disabled = true;
-    try { const r = await api('POST', '/api/ai_chat', Object.assign(visitBody(), { messages: CHAT, ai_box: AIP })); CHAT.push({ role: 'assistant', content: r.text }); keep(); paint(); }
-    catch (e) { CHAT.pop(); $('#acT').value = t; paint(); toast(e.message, true); }
-    finally { $('#acS').disabled = false; $('#acT').focus(); }
+    const t = $('#acT').value.trim(), my = CHAT; if (!t || $('#acS').disabled) return;
+    await saveVisitNow(); if (!open()) return;
+    my.push({ role: 'user', content: t }); $('#acT').value = ''; paint('Thinking…'); $('#acS').disabled = true;
+    try {
+      const r = await api('POST', '/api/ai_chat', Object.assign(visitBody(), { messages: my, ai_box: AIP })); my.push({ role: 'assistant', content: r.text });
+      if (open() && CHAT === my) { keep(); paint(); } else { const v = visitOf(vid); if (v) v.ai_chat = JSON.stringify(my); enqueue(() => api('PUT', '/api/visit_ai/' + vid, { ai_chat: my }, 30)); }
+    } catch (e) { my.pop(); if (open()) { $('#acT').value = t; paint(); } toast(e.message, true); }
+    finally { if (open()) { $('#acS').disabled = false; $('#acT').focus(); } }
   };
   $('#acS').onclick = send;
   $('#acT').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
@@ -411,9 +420,9 @@ function aiChatOpen() {
   $('#acNew').onclick = () => { if (CHAT.length && !confirm('Start a new conversation? This one is deleted.')) return; CHAT = []; keep(); paint(); };
   $('#acA').onclick = async () => {
     if (!CHAT.length) return toast('Talk first, then update the suggestions', true);
-    await saveVisitNow();
+    await saveVisitNow(); if (!open()) return;
     const b = $('#acA'), old = b.innerHTML; b.disabled = true; b.innerHTML = '⏳ Updating the suggestions…';
-    try { const r = await api('POST', '/api/ai_chat_apply', Object.assign(visitBody(), { messages: CHAT, ai_box: AIP })); r.from_chat = true; saveAiPlan(r); renderAiPlan(r);
+    try { const r = await api('POST', '/api/ai_chat_apply', Object.assign(visitBody(), { messages: CHAT, ai_box: AIP })); r.from_chat = true; saveAiPlan(r, vid); if (!open()) return; renderAiPlan(r);
       toast('Today\'s suggestions updated'); $('#aiPlanBox').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
     catch (e) { toast(e.message, true); }
     finally { b.disabled = false; b.innerHTML = old; }
@@ -435,14 +444,18 @@ function mdLite(t) {      // the AI's answer: **bold**, bullet / numbered lines 
 
 /* ============================================================ several clinic PCs (handoff.py): status bar + Close button */
 async function pcCheck() {
-  let h; try { h = await api('GET', '/api/pc'); } catch (e) { return; }
-  const en = ME && ME.role === 'doctor', local = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+  let h; try { h = await api('GET', '/api/pc', null, 20); } catch (e) { return; }
+  if (!ME || !$('#net') || !$('#who')) return;   // signed out, or the page was replaced (closing, updating) while the answer was on its way
+  const en = ME.role === 'doctor', local = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
   let msg = '', cls = 'bad';
   if (h.closing) return;                        // the Close button is uploading the last data: its own message is shown
   if (h.readonly) msg = en ? `The program moved to PC “${h.other || '?'}” — this PC is read-only. Restart the program here to take it back.`
     : `البرنامج انتقل إلى الحاسبة «${h.other || '?'}» — هذه الحاسبة للقراءة فقط. أعد تشغيل البرنامج هنا لاستلامه.`;
   else if (h.conflict) msg = en ? `The other PC (${h.other || '?'}) saved newer data while this PC was offline. Do not enter data here — call support.`
     : `الحاسبة الأخرى (${h.other || '?'}) حفظت بيانات أحدث بينما كانت هذه الحاسبة بلا إنترنت. لا تُدخل بيانات هنا وتواصل مع الدعم.`;
+  else if (h.enabled && h.multi && h.offline) { cls = 'warn'; const n = h.pending || 0;
+    msg = en ? `No internet — work goes on as usual: everything is saved on this device${n ? ` (${n} change${n === 1 ? '' : 's'} waiting)` : ''} and goes to the other devices by itself when the internet returns.`
+      : `لا يوجد إنترنت — العمل مستمر كالمعتاد: كل شيء يُحفظ في هذا الجهاز${n ? ` (${n} تعديل بانتظار الرفع)` : ''} ويصل إلى الأجهزة الأخرى وحده عند عودة الإنترنت.`; }
   else if (h.enabled && h.offline) { cls = 'warn'; msg = en ? 'No internet — data is saved on this PC only; it will be uploaded when the connection returns. Do not use the other PC meanwhile.'
     : 'لا يوجد إنترنت — البيانات تُحفظ في هذه الحاسبة فقط وستُرفع عند عودة الاتصال. لا تستخدموا الحاسبة الأخرى الآن.'; }
   else if (h.enabled && h.multi && h.last_ok_t && h.now_t - h.last_ok_t > 600) {
@@ -464,14 +477,15 @@ async function pcCheck() {
     const D = en ? (PH ? 'phone' : 'PC') : (PH ? 'الهاتف' : 'الحاسبة');
     const b = document.createElement('button'); b.id = 'pcOff'; b.className = 'who';
     b.textContent = en ? 'Close ⏼' : 'إغلاق البرنامج ⏼';
-    b.title = en ? 'Upload the last data to Google Drive and close the program (do this before using another device)' : 'رفع آخر البيانات إلى Google Drive ثم إغلاق البرنامج (افعلها قبل الانتقال لجهاز آخر)';
+    b.title = en ? 'Send the last data to the server and close the program' : 'إرسال آخر البيانات إلى الخادم ثم إغلاق البرنامج';
     b.onclick = async () => {
       if (!confirm(en ? `Upload the last data and close the program on this ${D}?` : `رفع آخر البيانات وإغلاق البرنامج على ${PH ? 'هذا الهاتف' : 'هذه الحاسبة'}؟`)) return;
-      await flushed();
+      await saveVisitNow();
+      if (Q.items.length && !confirm(en ? 'Some of what you typed is not saved yet. Close anyway?' : 'بعض ما كتبته لم يُحفظ بعد. إغلاق على أي حال؟')) return;
       const dir = en ? 'ltr' : 'rtl';
       const screen = html => { document.body.innerHTML = `<div class="card" style="max-width:560px;margin:15vh auto;text-align:center;font-size:18px;line-height:1.7" dir="${dir}">${html}</div>`; };
       const go = async force => {
-        screen(en ? `☁️ Uploading the last data to Google Drive…<br><small>${PH ? 'Keep the app open until it finishes.' : 'Do not switch the PC off.'}</small>` : `☁️ جارٍ رفع آخر البيانات إلى Google Drive…<br><small>${PH ? 'أبقِ التطبيق مفتوحاً حتى ينتهي.' : 'لا تُطفئ الحاسبة.'}</small>`);
+        screen(en ? `☁️ Sending the last data to the server…<br><small>${PH ? 'Keep the app open until it finishes.' : 'Do not switch the PC off.'}</small>` : `☁️ جارٍ إرسال آخر البيانات إلى الخادم…<br><small>${PH ? 'أبقِ التطبيق مفتوحاً حتى ينتهي.' : 'لا تُطفئ الحاسبة.'}</small>`);
         let r; try { r = await api('POST', '/api/shutdown', force ? { force: true } : {}); } catch (e) { r = { ok: false, error: e.message }; }
         if (r.ok && r.uploaded !== false) {           // uploaded: the program closes at once, nothing more to read
           document.body.innerHTML = ''; try { window.close(); } catch (e) { } return;
@@ -479,15 +493,15 @@ async function pcCheck() {
         if (r.ok) setTimeout(() => { try { window.close(); } catch (e) { } }, 10000);
         if (r.ok) return screen(r.uploaded === false
           ? (en ? `⚠️ Closed <b>without</b> uploading. The data is on this ${D} only — open the program on this ${D} again when the internet is back.` : `⚠️ أُغلق البرنامج <b>دون</b> رفع البيانات. البيانات في ${PH ? 'هذا الهاتف' : 'هذه الحاسبة'} فقط — شغّل البرنامج ${PH ? 'عليه' : 'عليها'} مرة أخرى عند عودة الإنترنت.`)
-          : (en ? `✅ All data is on Google Drive.<br><b>The program closes by itself in a few seconds${PH ? '.' : ' — then you can switch the PC off.'}</b>` : `✅ كل البيانات في Google Drive.<br><b>يُغلق البرنامج نفسه خلال ثوانٍ${PH ? '.' : '، ثم يمكنك إطفاء الحاسبة.'}</b>`));
+          : (en ? `✅ All data is on the server.<br><b>The program closes by itself in a few seconds${PH ? '.' : ' — then you can switch the PC off.'}</b>` : `✅ كل البيانات على الخادم.<br><b>يُغلق البرنامج نفسه خلال ثوانٍ${PH ? '.' : '، ثم يمكنك إطفاء الحاسبة.'}</b>`));
         screen((en ? '⚠️ The last data could <b>not</b> be uploaded' : '⚠️ <b>لم</b> يُرفع آخر البيانات') + `<br><small dir="ltr">${esc(r.error || '')}</small><br><br>
           <button class="primary" id="shRetry">${en ? '🔁 Try again' : '🔁 حاول مرة أخرى'}</button>
           <button id="shBack">${en ? '↩️ Keep working' : '↩️ متابعة العمل'}</button>
           <button class="danger" id="shForce">${en ? 'Close anyway' : 'أغلق على مسؤوليتي'}</button>
-          <div class="small" style="margin-top:12px;color:#b45309;font-weight:600">${en ? `Closing anyway: the patients entered since the last time there was internet stay on this ${D} only. If another device is used before this ${D} is started again with internet, those data are lost.` : `الإغلاق على مسؤوليتك: بيانات المرضى المدخلة منذ آخر مرة كان فيها إنترنت تبقى في ${PH ? 'هذا الهاتف' : 'هذه الحاسبة'} فقط. إذا استُخدم جهاز آخر قبل أن ${PH ? 'يُشغَّل هذا الهاتف' : 'تُشغَّل هذه الحاسبة'} مع الإنترنت، تضيع تلك البيانات.`}</div>`);
+          <div class="small" style="margin-top:12px;color:#b45309;font-weight:600">${en ? `Closing anyway: the patients entered since the last time there was internet stay on this ${D} only, until it is started again with internet.` : `الإغلاق على مسؤوليتك: بيانات المرضى المدخلة منذ آخر مرة كان فيها إنترنت تبقى في ${PH ? 'هذا الهاتف' : 'هذه الحاسبة'} فقط إلى أن ${PH ? 'يُشغَّل' : 'تُشغَّل'} من جديد مع الإنترنت.`}</div>`);
         $('#shRetry').onclick = () => go(false);
         $('#shBack').onclick = () => location.reload();
-        $('#shForce').onclick = () => { if (confirm(en ? 'Close without uploading? The unsent patient data may be lost.' : 'إغلاق دون رفع البيانات؟ قد تضيع بيانات المرضى غير المرفوعة.')) go(true); };
+        $('#shForce').onclick = () => { if (confirm(en ? 'Close without uploading? The other devices do not see these data until this one is started again with internet.' : 'إغلاق دون رفع البيانات؟ لن تراها الأجهزة الأخرى حتى يُشغَّل هذا الجهاز من جديد مع الإنترنت.')) go(true); };
       };
       go(false);
     };
@@ -509,7 +523,7 @@ async function pcCheck() {
           <button class="primary" id="updOk">${en ? 'OK' : 'موافق'}</button>
           <button data-close>${en ? 'Back' : 'رجوع'}</button></div></div>`);
       $('#updOk').onclick = async () => {
-        close(); await flushed();
+        close(); await saveVisitNow();
         const was = (await fetch('/api/version').then(r => r.json()).catch(() => ({}))).sha;
         const scr = t => { document.body.innerHTML = `<div class="card" style="max-width:520px;margin:15vh auto;text-align:center;font-size:18px;line-height:1.7" dir="${en ? 'ltr' : 'rtl'}">${t}</div>`; };
         let r; try { r = await api('POST', '/api/update_now', {}); } catch (e) { r = { ok: false, error: e.message }; }
@@ -533,9 +547,11 @@ async function pcCheck() {
       <input id="tokCode" dir="ltr" placeholder="XXXX-XXXX" autocomplete="off" style="width:140px;text-transform:uppercase;background:#fff;color:#111;border:1px solid #fff;border-radius:6px;padding:5px 8px;font-size:15px;letter-spacing:1px"><button class="primary" id="tokGo">ربط</button>`;
     document.body.appendChild(bar);
     $('#tokGo').onclick = async () => {
+      const b = $('#tokGo'); if (b.disabled) return; b.disabled = true; b.textContent = '…';
       try { const r = await api('POST', '/api/relink', { code: $('#tokCode').value }); toast('تم الربط من جديد — ' + (r.name || '')); bar.remove(); }
-      catch (e) { toast(e.message, true); }
+      catch (e) { toast(e.message, true); b.disabled = false; b.textContent = 'ربط'; }
     };
+    $('#tokCode').addEventListener('keydown', e => { if (e.key === 'Enter') $('#tokGo').click(); });
   }
   if (!h.token_bad && $('#tokBar')) $('#tokBar').remove();
   let up = $('#upState');
@@ -545,7 +561,7 @@ async function pcCheck() {
   up.className = 'net ' + (pend ? (h.offline ? 'bad' : 'busy') : 'ok');
   up.textContent = pend ? (en ? '☁️⚠️ Not uploaded yet' : '☁️⚠️ لم تُرفع بعد') : (en ? '☁️✅ Uploaded' : '☁️✅ مرفوعة');
   up.title = pend ? (en ? 'Some changes are on this PC only' + (h.offline ? ' — no internet' : ' — the upload is late') : 'بعض التعديلات في هذه الحاسبة فقط' + (h.offline ? ' — لا يوجد إنترنت' : ' — تأخر الرفع')) + (h.error ? ' (' + h.error + ')' : '')
-    : (en ? 'All data is on Google Drive' + (h.last_push ? ' (last upload ' + h.last_push + ')' : '') : 'كل البيانات في Google Drive' + (h.last_push ? ' (آخر رفع ' + h.last_push + ')' : ''));
+    : (en ? 'All data is on the server' + (h.last_push ? ' (last upload ' + h.last_push + ')' : '') : 'كل البيانات على الخادم' + (h.last_push ? ' (آخر رفع ' + h.last_push + ')' : ''));
 }
 
 
@@ -555,7 +571,7 @@ TAB_ICON.health = 'data';
 const agoMin = t => { if (!t) return '—'; const m = Math.round((Date.now() / 1000 - t) / 60); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' days ago'; };
 EXTRA_TABS.health = async (pane, card) => {
   const draw = async () => {
-    let h; try { h = await api('GET', '/api/health?full=1'); } catch (e) { return; }
+    let h; try { h = await api('GET', '/api/health?full=1', null, 60); } catch (e) { return; }
     if (localStorageGet('setTab') !== 'health' || !location.hash.startsWith('#/settings') || !pane.isConnected) return;   // left meanwhile
     const ok = (good, txt) => `<span style="color:${good ? 'var(--ok)' : 'var(--warn)'};font-weight:600">${good ? '✅' : '⚠️'} ${txt}</span>`;
     const syncAge = h.last_ok_t ? Date.now() / 1000 - h.last_ok_t : 1e9;
@@ -564,16 +580,16 @@ EXTRA_TABS.health = async (pane, card) => {
       ['Sync with the other devices', h.multi ? ok(syncAge < 600, 'last ' + agoMin(h.last_ok_t)) + (h.offline ? ' · no internet' : '') + (h.error ? ' · ' + esc(h.error) : '') : '<span class="muted">—</span>'],
       ['Changes waiting to upload', h.pending == null ? '—' : ok(!h.pending, String(h.pending))],
       ['Appointments / phone page', h.appt_sync_ok ? ok(!h.sync_error, esc(h.appt_sync_ok)) + (h.sync_error ? ' · ' + esc(h.sync_error) : '') : '<span class="muted">—</span>'],
-      ['Full copy on Google Drive', h.snapshot_t ? ok(Date.now() / 1000 - h.snapshot_t < 6 * 3600, agoMin(h.snapshot_t)) : '<span class="muted">not since the program started</span>'],
+      ['Full copy on the server', h.snapshot_t ? ok(Date.now() / 1000 - h.snapshot_t < 6 * 3600, agoMin(h.snapshot_t)) : '<span class="muted">not since the program started</span>'],
       ['Daily backup on Google Drive', h.drive_last_ms ? ok(Date.now() - h.drive_last_ms < 26 * 3600e3, agoMin(h.drive_last_ms / 1000)) : ok(false, 'none')],
       ['Local backup', h.local_error ? ok(false, esc(h.local_error)) : ok(!!h.local_last, esc(h.local_last || 'none'))],
-      ['Error summary to Google (hourly)', h.diag_error ? ok(false, esc(h.diag_error)) : h.diag_last ? ok(true, esc(h.diag_last)) : '<span class="muted">not sent yet</span>'],
+      ['Error summary to support (hourly)', h.diag_error ? ok(false, esc(h.diag_error)) : h.diag_last ? ok(true, esc(h.diag_last)) : '<span class="muted">not sent yet</span>'],
       ['Errors today', errs.length ? errs.map(([k, n]) => esc(k) + ' ' + n).join(' · ') + ' — <a href="#/settings?tab=errors">error log</a>' : ok(true, 'none')],
       ['Program', esc(h.pc || '') + ' · version ' + esc(h.ver || '?') + (h.update ? ' · update: ' + esc(h.update) : '')],
       ['Database', `${h.patients} patients · ${h.visits} visits · ${h.db_mb} MB`],
     ];
     pane.innerHTML = card('System health', `<table class="tbl" id="hlT">${rows.map(([a, b]) => `<tr><td class="muted" style="width:230px">${a}</td><td>${b}</td></tr>`).join('')}</table>
-      <div class="actions"><button id="hlDiag">Send the error summary to Google now</button><button id="hlSync">Sync now</button></div>`, ' style="max-width:900px"');
+      <div class="actions"><button id="hlDiag">Send the error summary now</button><button id="hlSync">Sync now</button></div>`, ' style="max-width:900px"');
     $('#hlDiag').onclick = async () => { try { const r = await api('POST', '/api/diag_now', {}); toast('Sent (' + r.rows + ' lines)'); draw(); } catch (e) { toast(e.message, true); } };
     $('#hlSync').onclick = async () => { await api('POST', '/api/sync_now', {}); toast('Syncing…'); setTimeout(draw, 4000); };
   };
@@ -581,7 +597,7 @@ EXTRA_TABS.health = async (pane, card) => {
   const t = setInterval(() => { if (!document.getElementById('hlT')) return clearInterval(t); draw(); }, 10000);
 };
 EXTRA_TABS.dups = async (pane, card) => {
-  const groups = await api('GET', '/api/dups');
+  const groups = await api('GET', '/api/dups', null, 90); if (localStorageGet('setTab') !== 'dups' || !pane.isConnected) return;
   // each file as a small card (fits the phone): its details, 👁 View (opens the file in a box, this list stays where it was)
   // and ✔ Keep this file (merges the others of the group into it)
   const one = p => `<div class="dupf">

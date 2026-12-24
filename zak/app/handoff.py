@@ -913,8 +913,7 @@ def loop(every=20):
                 if not f:
                     time.sleep(1.5)            # a few saves together in one round
                     break
-                if time.time() - t0 >= 15:     # without internet every save does not ask again at once
-                    break
+                limit = min(limit, 15)         # something was saved: tried again 15 s after the last try, not at every save
             elif f and left > look and NET.get('line') is False and (not PHONE or time.time() - UI['t'] < 300) and reachable(3):
                 break                          # the line is back: at once, not at the end of the waiting time
         WAKE.clear()

@@ -52,7 +52,13 @@ const CALC_ICON = { prevent: 'heart', bmi: 'body', egfr: 'kidney', crcl: 'kidney
 
 /* ============================================================ colour themes */
 const THEMES = { blue: '#1d4f8a', navy: '#1b2f5e', teal: '#0f6b6b', green: '#2f6b3a', purple: '#5b3a8c', maroon: '#8a1d3b', brown: '#7a4a1e', graphite: '#3b4652' };
-function themeCfg() { try { return Object.assign({ accent: THEMES.blue, mode: 'light', size: 14, density: 'normal' }, JSON.parse(L.meta.theme || '{}')); } catch (e) { return { accent: THEMES.blue, mode: 'light', size: 14 }; } }
+function themeCfg() {
+  let t = { accent: THEMES.blue, mode: 'light', size: 14, density: 'normal' }, d = {};
+  try { t = Object.assign(t, JSON.parse(L.meta.theme || '{}')); } catch (e) { }
+  try { d = JSON.parse(localStorageGet('display') || '{}') || {}; } catch (e) { }
+  if (d.dark !== undefined) t.mode = d.dark ? 'dark' : 'light';           // chosen on this device («Aa»): it wins over the clinic's
+  return t;
+}
 function mix(hex, other, t) {   // blend two #rrggbb colours
   const a = hex.match(/\w\w/g).map(x => parseInt(x, 16)), b = other.match(/\w\w/g).map(x => parseInt(x, 16));
   return '#' + a.map((x, i) => Math.round(x + (b[i] - x) * t).toString(16).padStart(2, '0')).join('');
@@ -320,7 +326,7 @@ function rxCheck() {
 /* ============================================================ WhatsApp reminders */
 const WA_DEF = 'مرحباً {name}، نذكّركم بموعدكم في {clinic} يوم {day} {date}{time}. يرجى الاتصال بنا إذا تعذّر الحضور.';
 function waNumber(ph) {
-  let d = String(ph || '').replace(/[٠-٩]/g, c => '٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/\D/g, '');
+  let d = String(ph || '').replace(/[٠-٩]/g, c => '٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/[۰-۹]/g, c => '۰۱۲۳۴۵۶۷۸۹'.indexOf(c)).replace(/\D/g, '');
   if (d.startsWith('00')) d = d.slice(2);
   if (d.startsWith('0') && d.length === 11) d = '964' + d.slice(1);
   else if (d.length === 10 && d.startsWith('7')) d = '964' + d;
@@ -340,7 +346,8 @@ function waRemind(r, date) {
 
 /* ============================================================ backup monitor + restore */
 async function healthCheck() {
-  let h; try { h = await api('GET', '/api/health'); } catch (e) { return; }
+  let h; try { h = await api('GET', '/api/health', null, 30); } catch (e) { return; }
+  if (!ME || !$('#net')) return;
   const old = s => !s || (Date.now() - new Date(s.replace(' ', 'T')).getTime()) > 26 * 3600e3;
   const probs = [];
   if (h.local_error) probs.push('Local backup error: ' + h.local_error);
@@ -352,7 +359,7 @@ async function healthCheck() {
   el.innerHTML = ic('alert') + '<span>Backup</span>'; el.title = probs.join('\n');
 }
 async function renderBackups(pane) {
-  const list = await api('GET', '/api/backups');
+  const list = await api('GET', '/api/backups', null, 60); if (!pane.isConnected || localStorageGet('setTab') !== 'data') return;
   const box = document.createElement('div');
   box.className = 'card'; box.style.maxWidth = '820px';
   box.innerHTML = `<h3>${ic('restore')} Restore a backup</h3><div class="small muted" style="margin-bottom:6px">Replaces ALL current data with the chosen copy. A safety copy of the current data is made first. Other computers must refresh after restoring.</div>
@@ -381,6 +388,7 @@ async function aiSummary() {
 function okDate(d) { return !!d && /^\d{4}-\d\d-\d\d$/.test(d) && !isNaN(new Date(d + 'T00:00:00')) && d <= todayISO() && d >= '1990-01-01'; }
 async function aiReadLabs(f) {
   if (needKey()) return;
+  const pid = P.patient.id, who = P.patient.name, vid = VIS.id;         // of this patient, whoever is on the screen when the answer comes
   const close = modal(`<h2>${ic('spark')} Reading lab values<span class="sp"></span><button data-close>✕</button></h2><div class="muted" style="padding:20px 0">Reading the sheet… (10–30 seconds)</div>`);
   let r; try { r = await api('POST', '/api/ai_ocr', { file_id: f.id }); } catch (e) { close(); return toast(e.message, true); }
   close();
@@ -388,22 +396,22 @@ async function aiReadLabs(f) {
     try { await api('PUT', '/api/file/' + f.id, { date: r.date }); f.date = r.date; } catch (e) { }
   }
   const tests = Object.fromEntries((L.lab_tests || []).map(t => [t.code, t]));
-  const c2 = modal(`<h2>${ic('spark')} Lab values found<span class="sp"></span><label class="small">Test date <input type="date" id="oDate" value="${okDate(r.date) ? r.date : f.date}"></label><button data-close>✕</button></h2>
+  const c2 = modal(`<h2>${ic('spark')} Lab values found${P && P.patient.id === pid ? '' : ` — <span class="ar">${esc(who)}</span>`}<span class="sp"></span><label class="small">Test date <input type="date" id="oDate" value="${okDate(r.date) ? r.date : f.date}"></label><button data-close>✕</button></h2>
     ${r.items.length ? `<table class="t"><thead><tr><th></th><th>Test</th><th>Value</th><th>Unit</th><th>As written</th></tr></thead><tbody>
       ${r.items.map((it, i) => `<tr><td><input type="checkbox" data-ok="${i}" checked></td><td>${esc((tests[it.code] || {}).name || it.code)}</td><td><input data-v="${i}" value="${it.value}" style="width:80px;text-align:right" inputmode="decimal"></td><td class="muted small">${esc((tests[it.code] || {}).unit || '')}</td><td class="muted small" dir="auto">${esc(it.as_written || '')}</td></tr>`).join('')}</tbody></table>` : '<div class="muted">No matching values were found on this sheet.</div>'}
     ${(r.other || []).length ? `<div class="small muted" style="margin-top:8px"><b>Other results (not saved):</b> ${r.other.map(esc).join(' · ')}</div>` : ''}
     <div class="foot"><span class="muted small" style="margin-right:auto">Check every value against the sheet before saving.</span><button data-close>Cancel</button><button class="primary" id="oSave"${r.items.length ? '' : ' disabled'}>Save checked values</button></div>`);
-  const s = $('#oSave'); if (s) s.onclick = async () => {
+  const s = $('#oSave'); if (s) s.onclick = () => once('ocr', async () => {
     const items = r.items.map((it, i) => ({ code: it.code, value: $(`[data-v="${i}"]`).value.trim(), source: 'ocr' })).filter((it, i) => $(`[data-ok="${i}"]`).checked && it.value);
-    await api('POST', '/api/lab', { patient_id: P.patient.id, visit_id: VIS.id, date: $('#oDate').value, items });
-    c2(); toast(items.length + ' results saved'); reloadPatient();
-  };
+    await api('POST', '/api/lab', { patient_id: pid, visit_id: vid, date: $('#oDate').value || f.date, items }, 30);
+    c2(); toast(items.length + ' results saved'); reloadPatient(pid);
+  });
 }
 
 /* ============================================================ extra settings tabs */
 const EXTRA_TABS = {
   async errors(pane, card) {
-    const d = await api('GET', '/api/errors?n=400'), SRC = { server: '🖥️ Server', api: '⚙️ Request', browser: '🌐 Screen', sync: '☁️ Sync', handoff: '🔁 Hand-over', update: '⬇️ Update', backup: '💾 Backup', crash: '💥 Crash', thread: '💥 Background', freeze: '🧊 Freeze', slow: '🐢 Slow' };
+    const d = await api('GET', '/api/errors?n=400', null, 60); if (localStorageGet('setTab') !== 'errors' || !pane.isConnected) return; const SRC = { server: '🖥️ Server', api: '⚙️ Request', browser: '🌐 Screen', sync: '☁️ Sync', handoff: '🔁 Hand-over', update: '⬇️ Update', backup: '💾 Backup', crash: '💥 Crash', thread: '💥 Background', freeze: '🧊 Freeze', slow: '🐢 Slow' };
     const now = Object.entries(d.state).filter(([, v]) => v);
     pane.innerHTML = card('Error log — ' + esc(d.pc) + ' · version ' + esc(d.ver || '?'), `
       <div class="small muted" style="margin-bottom:8px">Errors of this computer. They are also kept inside the database, so they reach Google Drive with the hand-over copy and the backups.</div>
@@ -412,7 +420,7 @@ const EXTRA_TABS = {
     $$('[data-ed]', pane).forEach(b => b.onclick = () => $('#ed' + b.dataset.ed).classList.toggle('hidden'));
   },
   look(pane, card) {
-    const t = themeCfg();
+    const t = themeCfg(); try { t.mode = (JSON.parse(L.meta.theme || '{}') || {}).mode || 'light'; } catch (e) { }
     pane.innerHTML = card('Appearance', `
       <div class="small muted" style="margin-bottom:8px">Applies to every computer of the clinic (and the secretary's phone page on Wi-Fi).</div>
       <div class="lbl">Main colour</div>
@@ -432,7 +440,8 @@ const EXTRA_TABS = {
   },
   async ai(pane, card) {
     const m = L.meta;
-    let U = { tasks: {} }; try { U = await api('POST', '/api/ai_usage', {}); } catch (e) { }
+    let U = { tasks: {} }; try { U = await api('POST', '/api/ai_usage', {}, 30); } catch (e) { }
+    if (localStorageGet('setTab') !== 'ai' || !pane.isConnected) return;        // another tab was opened meanwhile
     const cur = k => m['ai_model_' + k] || (k === 'ocr' || k === 'sum' ? m.ai_model : '') || (AI_SVC.find(x => x[0] === k) || [])[2];
     const keyRow = (id, name, has, ph, note) => `<div class="row aikey"><b style="width:80px">${name}</b><label class="grow"><input id="${id}" type="password" data-lang="en" autocomplete="off" placeholder="${has ? 'Saved — type only to replace it' : ph}"></label>
         <span class="small" id="${id}St">${has ? '<span style="color:var(--ok)">● saved</span>' : '<span class="muted">none</span>'}</span><button class="small" data-test="${id}">Test</button>${has ? `<button class="small danger" data-del="${id}">Remove</button>` : ''}<span class="small muted">${note}</span></div>`;
@@ -482,11 +491,12 @@ async function viewRegistry(v, params) {
   const flt = params.f || 'all';
   v.innerHTML = `<div class="tabsview"><nav class="vtabs card">${REG.map(([k, l, i]) => `<button data-tab="${k}"${k === cond ? ' class="on"' : ''}>${ic(i)}<span>${l}</span><small class="cnt" data-n="${k}"></small></button>`).join('')}</nav><div id="regPane"><div class="card muted">Loading…</div></div></div>`;
   $$('.vtabs [data-tab]').forEach(b => b.onclick = () => location.hash = '#/reg?c=' + b.dataset.tab);
-  api('GET', '/api/registry_counts').then(c => Object.entries(c).forEach(([k, n]) => { const el = $(`[data-n="${k}"]`); if (el) el.textContent = n; }));
+  const here = onPage();
+  api('GET', '/api/registry_counts').then(c => Object.entries(c).forEach(([k, n]) => { const el = $(`[data-n="${k}"]`); if (el) el.textContent = n; })).catch(() => { });
   localStorageSet('regTab', cond);
-  const d = await api('GET', '/api/registry?cond=' + cond);
+  const d = await api('GET', '/api/registry?cond=' + cond, null, 90); if (!here() || !$('#regPane')) return;
   const F = { all: ['All', () => true], off: ['Off target', r => r.flags.length], due: ['Tests due', r => r.due.length], lost: ['No visit > 6 months', r => r.lost], fu: ['Missed follow-up', r => r.missed_fu && r.lost] };
-  const rows = d.rows.filter(F[flt][1]);
+  const rows = d.rows.filter((F[flt] || F.all)[1]);
   const val = (x, f = 1) => x ? `${fnum(x[1], f)} <span class="muted small">${dmy(x[0]).slice(3)}</span>` : '<span class="muted">—</span>';
   const cols = { dm: [['HbA1c', r => val(r.hba1c)], ['LDL', r => val(r.ldl, 0)], ['eGFR', r => val(r.egfr, 0)], ['UACR', r => val(r.uacr, 0)]], htn: [['BP', r => r.bp ? `${r.bp[1]}/${r.bp[2] || '?'} <span class="muted small">${dmy(r.bp[0]).slice(3)}</span>` : '—'], ['eGFR', r => val(r.egfr, 0)], ['K', r => val(r.k)]],
     ckd: [['eGFR', r => val(r.egfr, 0)], ['Creatinine', r => val(r.creat, 2)], ['UACR', r => val(r.uacr, 0)], ['K', r => val(r.k)]], lipid: [['LDL', r => val(r.ldl, 0)]], ihd: [['LDL', r => val(r.ldl, 0)], ['BP', r => r.bp ? `${r.bp[1]}/${r.bp[2] || '?'}` : '—']],
@@ -518,7 +528,7 @@ async function viewRegistry(v, params) {
 async function viewStats(v, params) {
   const t = todayISO(), per = params.per || '30';
   const from = params.from || (per === 'all' ? '2000-01-01' : per === 'year' ? t.slice(0, 4) + '-01-01' : addDays(t, -(+per - 1))), to = params.to || t;
-  const d = await api('GET', `/api/stats?from=${from}&to=${to}`);
+  const here = onPage(), d = await api('GET', `/api/stats?from=${from}&to=${to}`, null, 90); if (!here()) return;
   const bars = (pairs, lab) => { const mx = Math.max(1, ...pairs.map(p => p[1])); const every = Math.ceil(pairs.length / 14); return `<div class="bars">${pairs.map(([k, n], i) => `<div class="bar" title="${esc(lab(k))}: ${n}"><div style="height:${Math.max(2, n / mx * 100)}%"></div>${i % every === 0 ? `<span>${esc(lab(k))}</span>` : ''}</div>`).join('')}</div>`; };
   const hbars = list => { const mx = Math.max(1, ...list.map(x => x[1])); return list.map(([k, n]) => `<div class="hb"><span dir="auto">${esc(k)}</span><div><i style="width:${n / mx * 100}%"></i></div><b>${n}</b></div>`).join('') || '<div class="muted small">—</div>'; };
   const series = d.per_day.length > 62 ? d.per_month : d.per_day;

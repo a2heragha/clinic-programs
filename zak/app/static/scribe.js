@@ -12,6 +12,8 @@
   };
   const PLACE = { complaint: 'Complaint (S)', exam: 'Exam (O)', diagnosis: 'Diagnosis (A)', plan: 'Plan (P)', imaging: 'Imaging', meds: 'Prescription', vitals: 'Vitals', followup: 'Follow-up' };
   let S = null;      // the listening session of the open visit
+  const ALL = [];    // the last sessions (a visit left and opened again finds its conversation and findings)
+  const mine = () => S && VIS && S.vid === VIS.id;          // what was heard in one patient's visit is never shown or written in another's
 
   const live = () => (L.meta.scribe_mode || 'live') !== 'button';
   const mm = s => String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(Math.floor(s % 60)).padStart(2, '0');
@@ -35,17 +37,20 @@
       </div>`;
     col.prepend(card);
     const vid = VIS && VIS.id;
-    if (S && S.vid === vid) { S.card = card; card.classList.remove('closed'); render(); }
-    $('#scrOpen').onclick = () => { card.classList.toggle('closed'); if (!card.classList.contains('closed') && !(S && S.rec)) start(); };
+    if (S && S.vid !== vid && S.stream) finish();                     // another visit was opened: listening to the one before ends here
+    S = ALL.find(x => x.vid === vid) || S;
+    if (S && S.vid === vid) { S.card = card; card.classList.remove('closed'); if (S.stream) card.classList.add('on'); render(); }
+    $('#scrOpen').onclick = () => { card.classList.toggle('closed'); if (!card.classList.contains('closed') && !(mine() && S.rec)) start(); };
     $('#scrFold').onclick = () => card.classList.add('closed');
-    $('#scrRec').onclick = () => (S && S.stream) ? finish() : start();
+    $('#scrRec').onclick = () => (mine() && S.stream) ? finish() : start();
     $('#scrAn').onclick = () => analyse(true);
-    $('#scrAll').onclick = () => { if (!S) return; S.findings.filter(f => !S.done[f.id]).forEach(f => put(f)); render(); };
+    $('#scrAll').onclick = () => { if (!mine()) return; S.findings.filter(f => !S.done[f.id]).forEach(f => put(f)); render(); };
   }
 
   function session() {
     const vid = VIS && VIS.id;
-    if (!S || S.vid !== vid) S = { vid, pid: P && P.patient && P.patient.id, raw: '', rawAt: 0, turns: [], findings: [], alerts: [], done: {}, analysedLen: 0, t0: 0, secs: 0, queue: Promise.resolve() };
+    if (!S || S.vid !== vid) S = ALL.find(x => x.vid === vid) || null;
+    if (!S) { S = { vid, pid: P && P.patient && P.patient.id, raw: '', rawAt: 0, turns: [], findings: [], alerts: [], done: {}, analysedLen: 0, t0: 0, secs: 0, queue: Promise.resolve() }; ALL.push(S); if (ALL.length > 6) ALL.shift(); }
     S.card = $('#scrCard');
     return S;
   }
@@ -54,40 +59,46 @@
     if (!L.meta.ai_has_openai) { toast('Listening needs an OpenAI key (speech → text): Settings → AI features', true); return; }
     const s = session();
     if (!navigator.mediaDevices || !window.MediaRecorder) { toast('This browser cannot record sound here (open the program on the computer it runs on)', true); return; }
+    if (s.stream || s.starting) return;          // pressed twice
+    s.starting = true;
     try {
       s.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
-    } catch (e) { toast('Allow the microphone for this page (' + e.name + ')', true); return; }
+    } catch (e) { toast(e.name === 'NotFoundError' ? 'No microphone was found on this device' : 'Allow the microphone for this page (' + e.name + ')', true); return; }
+    finally { s.starting = false; }
+    if (!mine()) { s.stream.getTracks().forEach(t => t.stop()); s.stream = null; return; }        // the visit was left while the question was on the screen
+    s.stream.getTracks().forEach(t => { t.onended = () => { if (s.stream) { toast('The microphone was disconnected', true); finish(s); } }; });
     const ac = new (window.AudioContext || window.webkitAudioContext)(), src = ac.createMediaStreamSource(s.stream), an = ac.createAnalyser();
     an.fftSize = 512; src.connect(an); s.ac = ac; s.an = an; s.buf = new Uint8Array(an.fftSize);
     s.t0 = Date.now() - s.secs * 1000; s.card.classList.add('on'); s.card.classList.remove('closed');
-    meter(); piece(); tick();
+    meter(s); piece(s); tick(s);
   }
 
-  function meter() {
-    if (!S || !S.an) return;
-    S.an.getByteTimeDomainData(S.buf);
-    let peak = 0; for (const v of S.buf) peak = Math.max(peak, Math.abs(v - 128));
-    S.loud = Math.max(S.loud || 0, peak);
+  function meter(s) {
+    if (!s.an) return;
+    s.an.getByteTimeDomainData(s.buf);
+    let peak = 0; for (const v of s.buf) peak = Math.max(peak, Math.abs(v - 128));
+    s.loud = Math.max(s.loud || 0, peak);
     const bars = $$('#scrLvl i'); if (bars.length) { bars.push(bars.shift()); bars.forEach((b, i) => b.style.height = (i === bars.length - 1 ? 3 + Math.min(20, peak / 3) : parseFloat(b.style.height || 3)) + 'px'); }
-    requestAnimationFrame(meter);
+    requestAnimationFrame(() => meter(s));
   }
 
-  function tick() {
-    if (!S || !S.stream) return;
-    S.secs = (Date.now() - S.t0) / 1000;
-    const st = $('#scrSt'); if (st) st.innerHTML = `<b class="recdot">● listening ${mm(S.secs)}</b>${S.busy ? ' · writing…' : ''}`;
-    setTimeout(tick, 1000);
+  function tick(s) {
+    if (!s.stream) return;
+    s.secs = (Date.now() - s.t0) / 1000;
+    if (document.hidden) s.loud = 99;           // the window is behind another one: the loudness is not measured then — the piece is sent, not taken for silence
+    const st = $('#scrSt'); if (st && s === S && mine()) st.innerHTML = `<b class="recdot">● listening ${mm(s.secs)}</b>${s.busy ? ' · writing…' : ''}`;
+    setTimeout(() => tick(s), 1000);
   }
 
-  function piece() {
-    const s = S; if (!s || !s.stream) return;
+  function piece(s) {
+    if (!s.stream) return;
     const type = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/webm', 'audio/mp4'].find(t => MediaRecorder.isTypeSupported(t)) || '';
     const rec = new MediaRecorder(s.stream, type ? { mimeType: type, audioBitsPerSecond: 32000 } : undefined), parts = [], t0 = Date.now();
     s.rec = rec; s.loud = 0;
     rec.ondataavailable = e => e.data && e.data.size && parts.push(e.data);
     rec.onstop = () => {
       const loud = s.loud, secs = (Date.now() - t0) / 1000, blob = new Blob(parts, { type: rec.mimeType || type || 'audio/webm' });
-      if (s.stream) piece();                                  // the next piece starts at once
+      if (s.stream) piece(s);                                 // the next piece starts at once
       if (loud < 6 || blob.size < 1500) return;               // silence: nothing to send
       s.queue = s.queue.then(() => send(s, blob, secs));
     };
@@ -99,14 +110,18 @@
     const data = await new Promise(r => { const f = new FileReader(); f.onload = () => r(String(f.result).split(',')[1] || ''); f.readAsDataURL(blob); });
     s.busy = true;
     try {
-      const r = await api('POST', '/api/ai_stt', { data, mime: blob.type, secs });
-      if (r.text) { s.raw += (s.raw ? '\n' : '') + r.text; s.rawAt = Date.now(); render(); if (live() && Date.now() - (s.lastAn || 0) > LIVE_EVERY) analyse(); }
-    } catch (e) { toast('Listening: ' + e.message, true); }
+      let r = null;
+      for (let n = 0; !r; n++) {                 // a bad line for a moment: these words are sent again, not lost
+        try { r = await api('POST', '/api/ai_stt', { data, mime: blob.type, secs }, 90); }
+        catch (e) { if (n >= 2 || /key|quota|billing|not allowed/i.test(e.message)) throw e; await sleep(2500 * (n + 1)); }
+      }
+      if (r.text) { s.raw += (s.raw ? '\n' : '') + r.text; s.rawAt = Date.now(); render(); if (live() && Date.now() - (s.lastAn || 0) > LIVE_EVERY) analyse(false, s); }
+    } catch (e) { if (Date.now() - (s.said || 0) > 20000) { s.said = Date.now(); toast('Listening: ' + e.message, true); } }
     finally { s.busy = false; }
   }
 
-  async function analyse(force) {
-    const s = S; if (!s || !s.raw.trim() || s.analysing) return;
+  async function analyse(force, s = S) {
+    if (!s || !s.raw.trim() || s.analysing) return;
     if (!force && s.raw.length === s.analysedLen) return;
     s.analysing = true; s.lastAn = Date.now(); const len = s.raw.length;
     const b = $('#scrAn'); if (b) b.disabled = true;
@@ -117,19 +132,20 @@
     finally { s.analysing = false; if (b) b.disabled = false; }
   }
 
-  async function finish() {
-    const s = S; if (!s || !s.stream) return;
+  async function finish(s = S) {
+    if (!s || !s.stream) return;
     const rec = s.rec; const st = s.stream; s.stream = null;
     if (rec && rec.state === 'recording') { await new Promise(r => { rec.addEventListener('stop', r, { once: true }); rec.stop(); }); }
     st.getTracks().forEach(t => t.stop()); try { s.ac.close(); } catch (e) { }
-    s.an = null; s.card.classList.remove('on');
-    const el = $('#scrSt'); if (el) el.textContent = 'Stopped — writing the last words…';
-    await s.queue; await analyse(true);
-    if (el) el.textContent = `Stopped · ${mm(s.secs)} heard`;
+    s.an = null; if (s.card) s.card.classList.remove('on');
+    const say = t => { const el = s === S && mine() && $('#scrSt'); if (el) el.textContent = t; };
+    say('Stopped — writing the last words…');
+    await s.queue; await analyse(true, s);
+    say(`Stopped · ${mm(s.secs)} heard`);
   }
 
   function render() {
-    const s = S; if (!s || !$('#scrF')) return;
+    const s = S; if (!mine() || !$('#scrF')) return;
     const T = $('#scrT');
     const heardAfter = s.raw.slice(s.analysedLen).trim();
     T.innerHTML = (s.turns.length ? s.turns.map(t => `<div class="m ${t.who === 'doctor' ? 'd' : t.who === 'patient' ? 'p' : 'o'}"><small>${t.who === 'doctor' ? 'Doctor' : t.who === 'patient' ? 'Patient' : 'Companion'}</small>${esc(t.text)}</div>`).join('')
@@ -171,7 +187,7 @@
   function flash(el) { el.classList.add('scrflash'); setTimeout(() => el.classList.remove('scrflash'), 2500); }
 
   function put(f, where) {
-    if (!f) return;
+    if (!f || !mine()) return;
     const to = where || target(f);
     let ok = false;
     if (to === 'vitals' && f.vitals) {
@@ -190,5 +206,6 @@
 
   new MutationObserver(() => { if (document.querySelector('#vedit .vcolL') && !document.querySelector('#scrCard')) mount(); })
     .observe(document.body, { childList: true, subtree: true });
-  window.addEventListener('hashchange', () => { if (S && S.stream && !location.hash.startsWith('#/p/')) finish(); });
+  // another page or another visit: listening ends (its words and findings stay with its own visit)
+  setInterval(() => { if (S && S.stream && !mine()) finish(S); }, 1500);
 })();
