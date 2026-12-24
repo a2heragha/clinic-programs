@@ -742,9 +742,6 @@ function ptFit() {
   const t = $('.ptabs'); if (!t) return;
   const top = t.getBoundingClientRect().top + window.scrollY, bar = $('.top');
   if (bar) document.documentElement.style.setProperty('--topH', bar.offsetHeight + 'px');
-  const hd = $('.phd');
-  if (hd) { document.documentElement.style.setProperty('--phdH', hd.offsetHeight + 'px');
-    if (!hd._ro && window.ResizeObserver) { hd._ro = new ResizeObserver(() => document.documentElement.style.setProperty('--phdH', hd.offsetHeight + 'px')); hd._ro.observe(hd); } }
   document.documentElement.style.setProperty('--ptop', Math.max(120, Math.round(top + 10)) + 'px'); // kept for the layout of other panels
 }
 window.addEventListener('resize', () => ptFit());
@@ -1504,8 +1501,8 @@ function addLabsDialog(date) {
       changed = true; mark(code, value === '' ? '' : 'ok');
     } catch (e) { mark(code, 'err'); if (tryLater(e)) throw e; toast(e.message, true); }       // (the queue keeps it and tries again)
   };
-  // the suggested tests move to the top, each with its reason
-  try {
+  // the suggested tests move to the top, each with its reason (off unless switched on: Settings → Lab tests)
+  if (L.meta.lab_suggest === '1') try {
     const sug = suggestedLabs();
     sug.forEach(([c, why]) => { const r = $(`#mbox [data-row="${c}"]`); if (!r) return; r.dataset.sug = '1'; r.title = why.join(' · '); $('.ln', r).insertAdjacentHTML('beforeend', ' <small class="sgw">' + esc(why[0]) + '</small>'); $('#lSugList').appendChild(r); });
     $('#lSug').classList.toggle('hidden', !$('#lSugList').children.length);
@@ -2219,6 +2216,7 @@ async function showSetTab(tab) {
   } else if (tab === 'labs') {
     const grps = [...new Set(L.lab_tests.map(t => t.grp || 'Other'))];
     pane.innerHTML = card('Lab tests — names, normal ranges & chart targets', `
+      <label class="chk" style="display:flex;flex-direction:row;align-items:center;gap:8px;margin-bottom:10px"><input type="checkbox" id="ltSug" style="width:18px;height:18px;flex:none"${L.meta.lab_suggest === '1' ? ' checked' : ''}><span>Suggested tests <span class="muted small">— on the visit page the tests that are due for the patient, and in «Add lab results» the tests suggested for him on top (from his conditions, medicines and usual tests). The alerts about abnormal results are always shown</span></span></label>
       <div class="row" style="align-items:flex-end;flex-wrap:wrap;gap:6px;margin-bottom:10px;padding:8px;border-radius:8px;background:var(--accent-2)">
         <label>New test<input id="ltN" data-lang="en" placeholder="e.g. Eosinophil %" style="width:190px"></label>
         <label>Unit<input id="ltU" data-lang="en" style="width:80px"></label>
@@ -2228,6 +2226,7 @@ async function showSetTab(tab) {
       <table class="t"><thead><tr><th>Test</th><th>Unit</th><th>Group</th><th>Low</th><th>High</th><th>Target</th><th></th></tr></thead><tbody>
       ${L.lab_tests.map(t => `<tr data-lt="${t.code}"><td><input data-k="name" data-lang="en" value="${esc(t.name)}" style="width:200px"></td><td><input data-k="unit" data-lang="en" value="${esc(t.unit || '')}" style="width:80px"></td><td><input data-k="grp" data-lang="en" list="ltGl" value="${esc(t.grp || '')}" style="width:110px"></td>${['low', 'high', 'target'].map(k => `<td><input data-k="${k}" data-lang="en" value="${t[k] != null ? t[k] : ''}" style="width:70px" inputmode="decimal"></td>`).join('')}<td>${t.code === 'EGFR' ? '' : `<button class="small danger" data-ltdel="${t.code}" title="Delete this test (only if no patient has a result of it)">✕</button>`}</td></tr>`).join('')}</tbody></table>
       <div class="small muted">Changes save automatically. New tests appear in "Add lab results" and in the charts.</div>`, ' style="max-width:900px"');
+    $('#ltSug').onchange = async e => { const on = e.target.checked; try { await api('PUT', '/api/meta', { lab_suggest: on ? '1' : '0' }); await loadLists(); toast(on ? 'Suggested tests: on' : 'Suggested tests: off'); } catch (x) { e.target.checked = !on; toast(x.message, true); } };
     $$('[data-lt] input').forEach(i => i.addEventListener('change', () => { const code = i.closest('tr').dataset.lt; enqueue(async () => { await api('PUT', '/api/lab_test/' + code, { [i.dataset.k]: i.value }); await loadLists(); }); }));
     $('#ltAdd').onclick = async () => {
       const name = $('#ltN').value.trim(); if (!name) return toast('Type the test name', true);

@@ -108,7 +108,9 @@ function renderDue(vid) {
   const cur = P.visits.find(y => y.id === vid), ref = cur ? cur.date : todayISO(), txt = patientText();
   const items = [];   // [level, text]
   const lab = c => latestLab(c, ref);
-  const due = (code, days, label) => { const l = lab(code); if (!l) items.push(['mid', `${label} — never recorded`]); else { const d = daysAgo(l.date, ref); if (d > days) items.push(['mid', `${label} due — last ${dmy(l.date)} (${Math.round(d / 30)} mo)`]); } };
+  // the tests that are due are suggestions too: only when switched on (Settings → Lab tests). The alerts about results stay
+  const sug = L.meta.lab_suggest === '1';
+  const due = (code, days, label) => { if (!sug) return; const l = lab(code); if (!l) items.push(['mid', `${label} — never recorded`]); else { const d = daysAgo(l.date, ref); if (d > days) items.push(['mid', `${label} due — last ${dmy(l.date)} (${Math.round(d / 30)} mo)`]); } };
   const dm = hasCond('dm', txt), htn = hasCond('htn', txt), ckd = hasCond('ckd', txt), ihd = hasCond('ihd', txt) || hasCond('stroke', txt);
   const statin = /statin|crestor|lipitor|avas\b|atorva|rosuva|simva/i.test((P.patient.long_meds || '') + (P.visits.slice(0, 3).map(v => (v.meds || []).join(' ')).join(' ')));
   if (dm) { due('HBA1C', 100, 'HbA1c'); due('UACR', 400, 'Urine ACR'); due('CREAT', 400, 'Creatinine'); }
@@ -135,7 +137,8 @@ function renderDue(vid) {
   if (prev && prev.follow_up && prev.follow_up < ref) { const late = daysAgo(prev.follow_up, ref); if (late > 14) items.push(['info', `Follow-up was due ${dmy(prev.follow_up)} — came ${late} days late`]); }
   if (prev && prev.plan && /(ogd|endoscop|colonoscop|echo|ct\b|mri|biopsy|refer|ultrasound|\bus\b|doppler|holter|spirometr)/i.test(prev.plan)) items.push(['info', `Planned last time: ${prev.plan.split('\n')[0].slice(0, 120)}`]);
   const cls = { abn: 'd-abn', mid: 'd-mid', info: 'd-info' }, icn = { abn: 'alert', mid: 'alert', info: 'info' };
-  box.innerHTML = `<h3>${ic('check')} Care gaps &amp; alerts</h3>${items.length ? `<ul class="duel">${items.map(([lv, t]) => `<li class="${cls[lv]}">${ic(icn[lv])}<span>${esc(t)}</span></li>`).join('')}</ul>` : '<div class="muted small">Nothing overdue for this patient ✓</div>'}`;
+  box.classList.toggle('hidden', !sug && !items.length);
+  box.innerHTML = `<h3>${ic('check')} ${sug ? 'Care gaps &amp; alerts' : 'Alerts'}</h3>${items.length ? `<ul class="duel">${items.map(([lv, t]) => `<li class="${cls[lv]}">${ic(icn[lv])}<span>${esc(t)}</span></li>`).join('')}</ul>` : '<div class="muted small">Nothing overdue for this patient ✓</div>'}`;
 }
 
 /* ============================================================ prescribing safety */

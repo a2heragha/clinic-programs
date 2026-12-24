@@ -311,6 +311,11 @@ def startup(cfg, db_path, write_lock):
         STATE['offline'] = True
         STATE['error'] = 'No internet'
         print(' No internet - working on the data already on this device.')
+        if cloudsync.is_supabase(link[0]) and not CTX.get('legacy') and os.path.exists(db_path) and get_cursor() is not None:
+            # this device already takes part in the shared list: its work is sent as soon as the line is back (before, a
+            # program opened without internet did not exchange anything until it was closed and opened again)
+            STATE.update(multi=True, holder=True, readonly=False)
+            return ready()
         tell('لا يوجد إنترنت الآن.\nسيعمل البرنامج على البيانات الموجودة في هذا الجهاز.\n\n'
              'تأكد أن الجهاز الآخر لم يُستخدم منذ آخر مرة عُمل هنا، وإلا ستنقسم البيانات.')
     except Exception as e:
@@ -517,17 +522,22 @@ def start_multi(L, db_path):
             c.close()
         print(' Several devices: this device started the shared change list.')
         push_snapshot(force=True)
+    ready()
+    sync_round()
+
+
+def ready():
+    import opsync
+    from common import init_schema
     c = _conn()
     try:
         with CTX['write_lock']:
-            from common import init_schema
             init_schema(c)
             opsync.install(c, META_KEYS)          # new columns since the last start are included
             c.commit()
     finally:
         c.close()
     STATE['opseq'] = get_cursor() or 0
-    sync_round()
 
 
 def startup_legacy(db_path):

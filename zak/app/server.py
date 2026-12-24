@@ -1475,7 +1475,7 @@ def lists(conn, user):
 META_KEYS = ['clinic_name', 'doctor_name', 'doctor_degree', 'clinic_address', 'clinic_phone', 'visit_price',
              'work_from', 'work_to', 'review_days', 'review_price', 'labreq_seeded', 'rx_layout_pre', 'rx_layout_plain', 'ai_key', 'ai_model', 'ai_model_ocr', 'ai_model_sum', 'ai_model_plan', 'ai_model_ref', 'ai_model_rep', 'ai_model_echo', 'ai_model_lab', 'ai_prompt_ocr', 'ai_prompt_sum', 'ai_prompt_plan', 'ai_prompt_ref', 'ai_prompt_rep', 'ai_prompt_echo', 'ai_prompt_lab', 'ai_model_chat', 'ai_prompt_chat', 'ai_key_openai', 'ai_model_stt', 'ai_model_scribe', 'ai_prompt_scribe', 'scribe_mode', 'scribe_vocab', 'theme', 'wa_template', 'hdr_title', 'hdr_name', 'hdr_degree_en', 'hdr_lines', 'hdr_reg', 'hdr_phones', 'hdr_address',
              'rx_header', 'rx_line_mm', 'rx_top_mm', 'rx_bottom_mm', 'rx_side_mm', 'rx_off_x', 'rx_off_y', 'rx_font_pt', 'moved_to', 'img_max_kb', 'img_max_px',
-             'hdr_logo', 'labs_removed', 'dup_ignore']
+             'hdr_logo', 'lab_suggest', 'labs_removed', 'dup_ignore']
 SECRET_META = ('ai_key', 'ai_key_openai', 'sync_token', 'moved_to')          # never sent to a page
 PUT_META = [k for k in META_KEYS if k not in ('moved_to', 'labs_removed', 'dup_ignore')]       # what the settings page may write
 

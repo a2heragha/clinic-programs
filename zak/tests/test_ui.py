@@ -283,6 +283,54 @@ def test_lab_results():
     g.clean()
 
 
+def test_suggested_tests_are_an_option():
+    """off unless switched on in Settings → Lab tests"""
+    g = X['pg']
+    a = new('فحوصات مقترحة')
+    ok(X['c'].put('patient/%d' % a, {'chronic': 'Type 2 diabetes'}))
+    v = visit(a)
+
+    def shown():
+        g.go('#/today')
+        g.go('#/p/%d?v=%d' % (a, v), '#addLabs')
+        due = g.p.is_visible('#dueCard') and 'HbA1c' in g.p.inner_text('#dueCard')
+        g.p.click('#addLabs')
+        g.p.wait_for_selector('#mbox [data-c="HBA1C"]')
+        g.p.wait_for_timeout(200)
+        r = g.p.is_visible('#lSug')
+        assert due is r
+        g.p.keyboard.press('Escape')
+        g.p.wait_for_timeout(200)
+        return r
+    assert not shown()
+    for on in (True, False):
+        g.go('#/settings?tab=labs', '#ltSug')
+        assert g.p.is_checked('#ltSug') is not on
+        g.p.click('#ltSug')
+        wait_for(lambda: val("SELECT v FROM meta WHERE k='lab_suggest'") == ('1' if on else '0'), 5)
+        g.p.wait_for_timeout(300)
+        assert shown() is on
+    g.clean()
+
+
+def bar_scrolls_away(g):
+    """the bar with the patient's name goes up with the page and nothing takes its place"""
+    g.p.evaluate("() => { document.querySelector('.pview').style.minHeight = '3000px'; scrollTo(0, 900); }")
+    g.p.wait_for_timeout(300)
+    y = g.p.evaluate("document.querySelector('.phd').getBoundingClientRect().bottom")
+    assert y < 0, 'the name is still on the screen (%d)' % y
+    assert not g.p.query_selector('#pmini')
+    g.p.evaluate("() => { document.querySelector('.pview').style.minHeight = ''; scrollTo(0, 0); }")
+
+
+def test_patient_bar_scrolls_away():
+    g = X['pg']
+    a = new('شريط الاسم')
+    g.go('#/p/%d?v=%d' % (a, visit(a)), '.phd')
+    bar_scrolls_away(g)
+    g.clean()
+
+
 def test_pictures():
     g = X['pg']
     a, b = new('صاحب الصورة'), new('غيره')
@@ -466,6 +514,8 @@ def test_phone_page():
         g.p.wait_for_timeout(250)
         w = g.p.evaluate('document.documentElement.scrollWidth - document.documentElement.clientWidth')
         assert w <= 1, '#/%s is %d px wider than the phone' % (h, w)
+        if h[0] == 'p':
+            bar_scrolls_away(g)
         g.clean()
     m = Page(X['br'].new_context(viewport={'width': 390, 'height': 800}))
     m.p.goto('http://localhost:%d/m' % PORT)
@@ -501,7 +551,7 @@ def logged(t):
 
 
 TESTS = [logged(t) for t in (test_every_page, test_dialogs_of_a_visit, test_one_file_and_one_visit, test_typing_is_saved_in_the_right_file, test_medicine_lines,
-         test_program_stops_while_typing, test_signed_out_while_typing, test_lab_results, test_pictures, test_number_changed_under_an_open_page, test_today, test_sheet_of_the_clinic,
+         test_program_stops_while_typing, test_signed_out_while_typing, test_lab_results, test_suggested_tests_are_an_option, test_patient_bar_scrolls_away, test_pictures, test_number_changed_under_an_open_page, test_today, test_sheet_of_the_clinic,
          test_timers_do_not_pile_up, test_secretary, test_oncology, test_phone_page)]
 if __name__ == '__main__':
     bad = 1

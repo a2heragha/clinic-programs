@@ -122,7 +122,28 @@ def test_answers_lost():
         assert d.db("SELECT COUNT(*) n FROM patients WHERE name LIKE 'ضائع%'")[0]['n'] == 3
 
 
-TESTS = [test_two_devices, test_numbers_that_change_hands, test_merge_keeps_everything, test_answers_lost]
+def test_opened_without_internet():
+    """the power went, and the program was opened while the line was down: it works, and shares its work when the line is back —
+    without being closed and opened again. A work written while the other PC deletes the patient is kept"""
+    a, b = D['A'], D['B']
+    p = new(C['A'], 'يحذف هناك')
+    ok(C['A'].post('work', {'patient_id': p, 'date': T, 'details': 'قديم', 'price_orig': 1, 'paid': 1}))
+    same()
+    b.stop()
+    fault('off')
+    b.start(90)
+    C['B'] = Client(8842)
+    ok(C['B'].post('work', {'patient_id': new(C['B'], 'بلا انترنت'), 'date': T, 'details': 'بلا انترنت', 'price_orig': 7, 'paid': 7}))
+    ok(C['B'].post('work', {'patient_id': p, 'date': T, 'details': 'كتب اثناء الحذف', 'price_orig': 9, 'paid': 9}))
+    ok(C['A'].delete('patient/%d' % p))
+    fault('')
+    same()
+    for d in D.values():
+        r = d.db("SELECT p.name, w.details, (SELECT SUM(amount) FROM payments y WHERE y.work_id=w.id) paid FROM works w JOIN patients p ON p.id=w.patient_id WHERE w.details IN ('بلا انترنت', 'كتب اثناء الحذف') ORDER BY paid")
+        assert r == [{'name': 'بلا انترنت', 'details': 'بلا انترنت', 'paid': 7}, {'name': 'يحذف هناك', 'details': 'كتب اثناء الحذف', 'paid': 9}], (d.name, r)
+
+
+TESTS = [test_two_devices, test_numbers_that_change_hands, test_merge_keeps_everything, test_answers_lost, test_opened_without_internet]
 if __name__ == '__main__':
     srv = subprocess.Popen([sys.executable, os.path.join(HERE, 'cloud.py'), str(S.PORT)], stdout=subprocess.PIPE)
     assert srv.stdout.readline().strip() == b'ready'

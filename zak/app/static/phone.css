@@ -154,6 +154,5 @@
   body.printing{background:#fff!important}
 }
 @media (max-width:760px){
-  #pmini{top:0;font-size:13px;gap:7px;padding:6px 8px;flex-wrap:wrap}
   .hnote{flex-wrap:wrap}.hnote button{white-space:nowrap}
 }

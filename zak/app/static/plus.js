@@ -196,7 +196,7 @@
     run(new URLSearchParams(q));
   }
 
-  /* ---------- patient page: icons (7), the name kept in view (5), compare (14), dictation (15), medicine card (16) */
+  /* ---------- patient page: icons (7), compare (14), dictation (15), medicine card (16) */
   const NAVIC = { visit: 'steth', hist: 'history', files: 'clip', wt: 'scale', fam: 'family', toCalc: 'calc', pSum: 'note', pRep: 'report', pRef: 'send', pSick: 'bed' };
   function patientExtras() {
     const nav = $('.ptnav');
@@ -207,17 +207,6 @@
         const sick = $('#pSick');
         if (sick) { const c = document.createElement('button'); c.id = 'pCard'; c.title = 'Medicine card for the patient (Arabic, large print)'; c.innerHTML = `<i class="pte">${ic('pill')}</i><span>Med card</span>`; c.onclick = medCard; sick.after(c); }
       }
-    }
-    const phd = $('.phd');
-    if (phd && !phd.dataset.mini && (typeof P !== 'undefined' && P) && P.patient) {
-      phd.dataset.mini = 1;
-      let bar = $('#pmini'); if (!bar) { bar = document.createElement('div'); bar.id = 'pmini'; document.body.appendChild(bar); }
-      const p = P.patient, al = (p.allergies || '').split('\n').map(s => s.trim()).filter(Boolean);
-      bar.innerHTML = `${avatar(p.name)}<b class="ar">${esc(p.name)}</b>${p.age != null ? `<span>${p.age} y</span>` : ''}${p.gender ? `<span>${p.gender === 'F' ? '♀' : '♂'}</span>` : ''}
-        ${al.length ? `<span class="mal">⚠️ ${al.map(esc).join(', ')}</span>` : '<span class="mok">No known allergies</span>'}`;
-      bar.onclick = () => scrollTo({ top: 0, behavior: 'smooth' });
-      const io = new IntersectionObserver(es => es.forEach(en => bar.classList.toggle('on', !en.isIntersecting && !!document.querySelector('.phd'))), { rootMargin: '-60px 0px 0px 0px' });
-      io.observe(phd);
     }
     const vl = $('#vlist');
     if (vl && !$('#cmpBtn') && (typeof P !== 'undefined' && P) && P.visits && P.visits.length > 1) {
@@ -233,7 +222,6 @@
       });
     }
   }
-  function clearMini() { if (!$('.phd')) { const b = $('#pmini'); if (b) b.classList.remove('on'); } }
 
   let REC = null;
   function dictate(ta, btn) {
@@ -312,7 +300,7 @@
   let busy = false;
   const mo = new MutationObserver(() => {
     if (busy) return; busy = true;
-    requestAnimationFrame(() => { busy = false; try { topButtons(); patientExtras(); clearMini(); } catch (e) { console.error(e); } });
+    requestAnimationFrame(() => { busy = false; try { topButtons(); patientExtras(); } catch (e) { console.error(e); } });
   });
   const start = () => { const v = document.body; if (v) mo.observe(v, { childList: true, subtree: true }); };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
