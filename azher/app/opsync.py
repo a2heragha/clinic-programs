@@ -22,7 +22,7 @@ Rules when the changes of two devices meet
 Not copied this way: appointments (they have their own sync, by uid), the duplicate-check list, the local sync
 bookkeeping and per-device settings (sync link, X-ray program path).
 """
-import json, sqlite3, time, uuid
+import json, random, sqlite3, time, uuid
 
 # tables whose rows are identified by their number (id), and the columns that point to another of them
 ID_TABLES = ['patients', 'works', 'payments', 'links', 'expenses', 'prescriptions', 'lab_works', 'rx_templates']
@@ -43,6 +43,8 @@ WRITTEN = {'patients': ['medical', 'private_note'], 'works': None, 'payments': N
 # tables whose rows nothing points to, and the columns by which one of their rows is known (compare)
 LEAVES = {'payments': ['patient_id', 'payer_id', 'date', 'amount', 'note', 'created_at'], 'expenses': ['date', 'item', 'amount', 'created_at'],
           'prescriptions': ['patient_id', 'date', 'drugs', 'created_at'], 'lab_works': ['date', 'patient', 'amount', 'created_at']}
+OWN = set()                                               # tables whose rows get their number on the device itself
+LATE = []                                                 # tables that came with a later version (the clinics' program has some)
 PUSH_MAX = 400
 PARENTS = [t for t in ID_TABLES if any(pt == t and (ct, c) not in SOFT for ct, m in FK.items() for c, pt in m.items())]      # rows that take others with them
 
@@ -133,11 +135,16 @@ def pending(conn):
         return 0
 
 
+def new_id():
+    """the number of a new row of the tables OWN (it fits a page's numbers: below 2^53)"""
+    return random.SystemRandom().getrandbits(49) + (1 << 49)
+
+
 def id_max(conn, synced_only=False):
     """highest row number per table. synced_only: leave out this device's new rows not sent yet (the floor for the script)"""
     have, out = _tables(conn), {}
     for t in ID_TABLES:
-        if t not in have:
+        if t not in have or t in OWN:
             continue
         q = 'SELECT COALESCE(MAX(id),0) FROM %s' % t
         if synced_only:
@@ -154,11 +161,16 @@ def _diff(new, old):
 def outgoing(conn, limit=PUSH_MAX, upto=None, merge=True):
     """the waiting changes, ready to send: [{lid, tbl, k, op, data}] — an update carries only the changed columns.
     upto: only the changes up to this number (a batch sent again must be exactly the same one)"""
-    out = []
+    out, fresh = [], set()
     for r in conn.execute('SELECT * FROM oplog WHERE lid<=? ORDER BY lid LIMIT ?', (upto if upto is not None else 1 << 62, limit)).fetchall():
         new = json.loads(r['new']) if r['new'] else None
         old = json.loads(r['old']) if r['old'] else None
         t, op, k = r['tbl'], r['op'], r['k']
+        if t in OWN:                                          # it points to a new patient or visit whose number is not final yet: in the
+            if new and any((pt, str(new.get(c))) in fresh for c, pt in FK.get(t, {}).items()):      # next batch, after the answer (renumber)
+                break
+        elif op == 'i' and t in ID_TABLES:
+            fresh.add((t, k))
         if op == 'u':
             if t in KEY_TABLES and old is not None:
                 ok = _key_of(t, old)
@@ -257,7 +269,7 @@ def push(conn, call, write_lock, device):
         return 0
     batch = prev[0]
     sent = [o for o in ops if o['op'] != 'n']
-    r = call('ops_push', timeout=180, batch=batch, device=device, floor=floor, idt=ID_TABLES, fk=FK,
+    r = call('ops_push', timeout=180, batch=batch, device=device, floor=floor, idt=[t for t in ID_TABLES if t not in OWN], fk=FK,
              ops=[{'tbl': o['tbl'], 'k': o['k'], 'op': o['op'], 'data': o['data']} for o in sent]) if sent else {'remap': []}
     last = max(o['lid'] for o in ops)
     with write_lock:
@@ -395,7 +407,7 @@ def _make_room(conn, ops):
     got the free number 22 on this device"""
     come = {}
     for o in ops:
-        if o['tbl'] in ID_TABLES:
+        if o['tbl'] in ID_TABLES and o['tbl'] not in OWN:
             come.setdefault(o['tbl'], set()).add(int(o['k']))
         d = o.get('data')
         d = json.loads(d) if isinstance(d, str) and d else d
@@ -512,7 +524,7 @@ def _with_it(conn, t, k, back):
 
 
 def _put(conn, t, k, d, back=False):
-    if _own_insert(conn, t, str(k)):                             # a new row of this device has that number for the time being
+    if t not in OWN and _own_insert(conn, t, str(k)):            # a new row of this device has that number for the time being
         renumber(conn, t, {}, {int(k)})
     d = dict(d, id=int(k))
     if t in UNIQUE:                                              # the same row written on two devices: the lower number stays, everywhere
@@ -639,7 +651,7 @@ def _write_again(conn, x, top, new, gone, log):
         two = [r[c] for c in FK.get(ct, {}) if (ct, c) not in SOFT]
         if not ok or len(two) > 1 and len(set(two)) < len(two) and len(set(FK[ct].values())) == 1:       # (a link of a patient with himself)
             continue
-        old, r['id'] = r['id'], top[ct] + 1
+        old, r['id'] = r['id'], new_id() if ct in OWN else top[ct] + 1
         if conn.execute('INSERT OR IGNORE INTO %s(%s) VALUES(%s)' % (ct, ','.join(r), ','.join('?' * len(r))), list(r.values())).rowcount:
             new[(ct, old)] = top[ct] = r['id']                   # (the number it had goes with it: for the pages open on the other devices)
             conn.execute("UPDATE oplog SET new=json_set(new, '$._was', ?) WHERE lid=(SELECT MAX(lid) FROM oplog) AND tbl=? AND k=? AND op='i'", (old, ct, str(r['id'])))
@@ -668,7 +680,7 @@ def apply(conn, o, log=None):
     if isinstance(data, str):
         data = json.loads(data) if data else None
     cols = set(_cols(conn, t))
-    if t in ID_TABLES and _own_insert(conn, t, k):
+    if t in ID_TABLES and t not in OWN and _own_insert(conn, t, k):
         # a new row of this device has the same number as the incoming one: ours moves aside (it gets its final number
         # from the script when it is sent)
         renumber(conn, t, {}, {int(k)})
@@ -870,6 +882,26 @@ def number_now(conn, t, i, since, born=None):
 
 
 # ------------------------------------------------------------------ once: the numbers compared with the change list
+def _put_late(conn, state, lists):
+    """the rows of the tables that this device's program did not know when they came"""
+    n, have = 0, _tables(conn)
+    for t in LATE:
+        if t not in have:
+            continue
+        cols = set(_cols(conn, t))
+        if t in lists:
+            for d in lists[t].values():
+                d = {c: v for c, v in (d or {}).items() if c in cols}
+                if d and all(c in d for c in KEY_TABLES[t]):
+                    n += conn.execute('INSERT OR IGNORE INTO %s(%s) VALUES(%s)' % (t, ','.join(d), ','.join('?' * len(d))), list(d.values())).rowcount
+            continue
+        here = {r[0] for r in conn.execute('SELECT id FROM %s' % t)}
+        for k, d in sorted(state[t].items()):
+            if d and k not in here and _alive(conn, t, d):
+                n += bool(_put(conn, t, k, d))
+    return n
+
+
 def compare(conn, call, write_lock, cursor, log=None):
     """Until 24/12/2026 rows could stay under another number here than on the other devices (see renumber): a line removed
     here then stayed there. Everything ever sent is in the server's list, so the rows nothing points to (LEAVES) are put
@@ -886,8 +918,12 @@ def compare(conn, call, write_lock, cursor, log=None):
     if not ops:
         return {}
     state, born = {t: {} for t in ID_TABLES}, {t: set() for t in ID_TABLES}         # the rows as every device should have them
+    lists = {t: {} for t in LATE if t in KEY_TABLES}
     for o in ops:
         t = o['tbl']
+        if t in lists:
+            d = json.loads(o['data']) if isinstance(o.get('data'), str) and o['data'] else o.get('data')
+            lists[t][o['k']] = None if o['op'] == 'd' else dict(lists[t].get(o['k']) or {}, **(d or {}))
         if t not in state:
             continue
         k, d = int(o['k']), o.get('data')
@@ -921,8 +957,11 @@ def compare(conn, call, write_lock, cursor, log=None):
         conn.execute('UPDATE sync_ctl SET v=1')
         conn.execute('PRAGMA defer_foreign_keys=ON')
         try:
+            put = _put_late(conn, state, lists)
+            if put and log:
+                log('sync', '%d rows of the newer tables fetched from the change list' % put)
             for t in ID_TABLES:
-                if not born[t]:
+                if not born[t] or t in OWN:                # (their numbers never change)
                     continue
                 cols = LEAVES.get(t) or ['created_at']     # (the time a row was made does not change)
                 there = {k: tuple(num(r.get(c)) for c in cols) for k, r in state[t].items() if r is not None and k in born[t]}

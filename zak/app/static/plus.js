@@ -119,6 +119,7 @@
       </div>
       ${usbOld || !usb.path ? `<div class="card hnote">${ic('usb')} ${!usb.path ? 'No USB backup is set. A weekly copy on a flash drive protects the files if this PC fails.' : usb.present ? 'The last copy on the USB flash drive is more than a week old.' : 'The USB flash drive for the backup is not plugged in.'}
         <button class="small" id="hUsb">${usb.path ? 'Copy to the USB now' : 'Set it up'}</button></div>` : ''}
+      ${window.NEW ? NEW.home(d) : ''}
       <div class="sgrid">
         <div class="card"><h3>${ic('clip')} New result sheets <span class="cnt">${d.new_files.length}</span></h3>
           ${d.new_files.length ? d.new_files.map(f => `<div class="hrow">${avatar(f.name)}<a href="#/p/${f.patient_id}" class="ar">${esc(f.name)}</a><span class="muted small">${f.n} sheet${f.n > 1 ? 's' : ''} · ${dmy(f.t)}</span></div>`).join('') : '<div class="muted small">None waiting.</div>'}</div>
@@ -129,6 +130,7 @@
             ${r.phone ? `<a class="small" href="tel:${esc(r.phone)}">${esc(r.phone)}</a> <button class="small wa" data-wa="${esc(r.phone)}" data-n="${esc(r.name)}">${ic('wa')}</button>` : ''}
             <button class="small" data-book="${r.patient_id}" data-n="${esc(r.name)}" data-ph="${esc(r.phone || '')}">Book</button></div>`).join('') : '<div class="muted small">Nobody overdue. 🎉</div>'}</div>
       </div>`;
+    if (window.NEW) NEW.homeBind(v);
     const hu = $('#hUsb'); if (hu) hu.onclick = usbDialog;
     v.onclick = async e => {
       const w = e.target.closest('[data-wa]');

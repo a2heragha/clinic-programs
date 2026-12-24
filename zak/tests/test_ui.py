@@ -109,8 +109,9 @@ def test_every_page():
             g.clean()
         except AssertionError as e:
             raise AssertionError('page #/%s: %s' % (h, e))
-    n = g.p.evaluate('SET_TABS.map(t => t[0])')
     g.go('#/settings')
+    n = g.p.evaluate('[...document.querySelectorAll(".vtabs [data-tab]")].map(b => b.dataset.tab)')
+    assert 'news' in n and 'trash' not in n and len(n) >= 18, n                    # (the new features are off)
     for k in n:
         g.p.evaluate('k => document.querySelector(`.vtabs [data-tab="${k}"]`).click()', k)
         g.p.wait_for_timeout(350)
@@ -467,6 +468,186 @@ def test_secretary():
     g.pin()
 
 
+NEWF = 'trash history secperm bktest likelast shortcuts timeline waits orders medchart vaccines pair homebp rxqr waafter monthly'.split()
+
+
+def features_used(g, wide):
+    """every feature of «What's new», as a doctor finds and uses it"""
+    p, c = g.p, X['c']
+    a = new('مريض الميزات', phone='07701112222')
+    ok(c.put('patient/%d' % a, {'chronic': 'Type 2 diabetes\nHypertension'}))
+    for i, (m, hb) in enumerate(((['METFORMIN 500 MG 1*2'], 9.1), (['METFORMIN 1000 MG 1*2', 'AMLODIPINE 5 MG 1*1'], 8), (['METFORMIN 1000 MG 1*2 بعد الأكل', 'VALSARTAN 160 MG 1*1'], 7.2))):
+        v = visit(a, date=day(-270 + 90 * i), diagnosis='Type 2 diabetes', plan='Old plan %d' % i, bp_sys=150 - i * 8, bp_dia=90)
+        ok(c.put('visit/%d' % v, {'meds': m, 'commit_meds': 1}))
+        ok(c.post('lab', {'patient_id': a, 'date': day(-268 + 90 * i), 'items': [{'code': 'HBA1C', 'value': hb}]}))
+    import base64
+    for i in range(2):
+        ok(c.post('file', {'patient_id': a, 'date': day(-60 + 50 * i), 'title': 'Foot', 'mime': 'image/png', 'data': base64.b64encode(png()).decode()}))
+    v = visit(a, complaint='Follow up', follow_up=day(30))
+    g.go('#/p/%d?v=%d' % (a, v), '#pRx')
+    assert not p.query_selector('#pLike, #pWaA, #nf_timeline, #fPair, #ordS'), 'something shows while it is off'
+    g.go('#/home', '.kpis')
+    assert p.query_selector('#nav .hasnews') and p.query_selector('.nwh')
+    p.click('.nwh [data-go]')
+    p.wait_for_selector('.nw')
+    assert len(p.query_selector_all('.nw .swt')) >= 17 and not p.query_selector('.swt[aria-checked=true]') and not p.query_selector('#nav .hasnews')
+    for f in NEWF:
+        p.click('.swt[data-f=%s]' % f)
+        p.wait_for_selector('.swt[data-f=%s][aria-checked=true]' % f, timeout=8000)
+    assert val("SELECT COUNT(*) FROM meta WHERE k LIKE 'f\\_%' ESCAPE '\\' AND v='1'") == len(NEWF)
+    g.clean()
+    # shortcuts: written in the settings, used in the visit
+    p.click('[data-open=shortcuts]')
+    p.wait_for_selector('#scE')
+    p.click('#scE')
+    p.click('#scS')
+    wait_for(lambda: 'dm1' in (val("SELECT v FROM meta WHERE k='shortcuts'") or ''), 8)
+    g.go('#/p/%d?v=%d' % (a, v), '#pLike')
+    p.click('[data-k=plan]')
+    p.keyboard.type('now dm1 then')
+    assert p.input_value('[data-k=plan]').startswith('now Diet: no sugar') and p.input_value('[data-k=plan]').endswith('Review after 3 months. then'), p.input_value('[data-k=plan]')
+    p.keyboard.type(' xdm1 ')
+    assert p.input_value('[data-k=plan]').endswith('then xdm1 ')
+    saved()
+    assert 'Diet: no sugar' in val('SELECT plan FROM visits WHERE id=?', v)
+    # like the last visit: only what is empty is filled
+    p.click('#pLike')
+    saved()
+    wait_for(lambda: len(X['prog'].db('SELECT 1 FROM visit_meds WHERE visit_id=?', v)) == 2, 8)
+    assert val('SELECT diagnosis FROM visits WHERE id=?', v) == 'Type 2 diabetes' and 'Old plan' not in val('SELECT plan FROM visits WHERE id=?', v)
+    # prescription with the code; lab request noted; WhatsApp
+    p.evaluate("() => { window.CAP = []; const f = printDoc; window.printDoc = (d, b, o) => CAP.push(b); }")
+    p.click('#pRx')
+    p.wait_for_function('() => CAP.length === 1')
+    assert 'rxqr' in p.evaluate('CAP[0]') and 'مريض الميزات' not in p.evaluate('CAP[0]')
+    p.click('#pLab')
+    p.fill('#lrList input', 'TSH')
+    p.click('#lrPrint')
+    wait_for(lambda: val('SELECT item FROM orders WHERE patient_id=?', a) == 'TSH', 8)
+    p.click('#pWaA')
+    p.wait_for_selector('#waX')
+    t = p.input_value('#waX')
+    assert 'METFORMIN 1000 MG' in t and '/rx/#A' in t and 'موعد المراجعة' in t, t
+    p.click('#waG')
+    assert 'wa.me/9647701112222' in p.evaluate('OPENED.pop()')
+    # the patient's pages
+    g.go('#/p/%d' % a, '#ordS')
+    p.click('#nf_timeline')
+    p.wait_for_selector('.tli')
+    assert 'METFORMIN 500 MG 1*2 → 1000 MG 1*2' in p.inner_text('#tlB').replace('METFORMIN  ', 'METFORMIN ') and len(p.query_selector_all('.tli.k-v')) == 4, p.inner_text('#tlB')
+    p.click('.tlf [data-k=v]')
+    assert not p.query_selector('.tli.k-v')
+    p.keyboard.press('Escape')
+    p.click('#nf_medchart')
+    p.wait_for_selector('svg.mdc')
+    assert len(p.query_selector_all('.mdc .mn')) == 2 and p.query_selector('.mdc .l1'), 'the chart is not drawn'
+    p.select_option('#mcS', 'BP')
+    p.check('#mcA')
+    p.wait_for_timeout(200)
+    assert len(p.query_selector_all('.mdc .mn')) == 3 and p.query_selector('.mdc .l2')
+    p.keyboard.press('Escape')
+    p.click('#nf_vaccines')
+    p.wait_for_selector('.vxd')
+    p.click('.vxd [data-n=Influenza]')
+    p.click('#vxA')
+    wait_for(lambda: val('SELECT name FROM vaccines WHERE patient_id=?', a) == 'Influenza', 8)
+    p.wait_for_function("() => document.querySelector('.vxd') && !document.querySelector('.vxd [data-n=Influenza]')")
+    p.keyboard.press('Escape')
+    p.click('#nf_homebp')
+    p.click('#hmT')
+    p.wait_for_selector('.hmt')
+    p.fill('.hmt tr:first-child [data-c=am]', '١٤٥/٩٢')
+    p.fill('.hmt tr:first-child [data-c=fast]', 'abc')
+    p.click('#hmS')
+    p.wait_for_selector('.hmt .abn')
+    p.fill('.hmt tr:first-child [data-c=fast]', '126')
+    p.click('#hmS')
+    wait_for(lambda: val('SELECT COUNT(*) FROM home WHERE patient_id=?', a) == 2, 8)
+    p.wait_for_selector('.kpi:has-text("145/92")')
+    p.click('#hmP')
+    p.wait_for_timeout(600)
+    p.click('#mbox [data-close]')                                                       # (the keys belong to the printed frame for a moment)
+    p.evaluate("ptShow('files')")
+    p.click('#fPair')
+    p.wait_for_selector('.pair img')
+    p.click('#mbox [data-z="1"]')
+    p.click('#prX')
+    p.keyboard.press('Escape')
+    g.clean()
+    # a change, put back; a visit deleted, restored
+    p.evaluate("ptShow('visit')")
+    ok(c.put('patient/%d' % a, {'phone': '07709998888'}))
+    p.click('#nf_history')
+    p.click('.hsr:has-text("07701112222") [data-back]')
+    wait_for(lambda: val('SELECT phone FROM patients WHERE id=?', a) == '07701112222', 8)
+    g.go('#/p/%d?v=%d' % (a, v), '#delV')
+    p.click('#delV')
+    wait_for(lambda: not val('SELECT 1 FROM visits WHERE id=?', v) and val('SELECT 1 FROM trash') == 1, 8)
+    g.go('#/settings?tab=trash', '.trr')
+    p.click('.trr [data-back]')
+    wait_for(lambda: val('SELECT COUNT(*) FROM visits WHERE patient_id=?', a) == 4, 8)
+    p.wait_for_selector('.pview')
+    g.clean()
+    # today: the waiting time; the reports; the health page
+    ok(c.post('appt', {'patient_id': a, 'name': 'مريض الميزات', 'date': T}))
+    g.go('#/today', '#wAvg')
+    p.click('#tb tr[data-id] [data-st=waiting]')
+    p.wait_for_selector('.wtm.live')
+    p.click('#wAvg')
+    p.wait_for_selector('#modal:not(.hidden)')
+    p.keyboard.press('Escape')
+    g.go('#/settings?tab=monthly', '#setPane [data-m]')
+    p.click('#setPane [data-m]')
+    p.wait_for_selector('#mrI')
+    p.click('#mrP')
+    p.wait_for_timeout(600)
+    p.click('#mbox [data-close]')
+    g.go('#/settings?tab=health', '#hlT')
+    assert 'Test of the backup' in p.inner_text('#hlT')
+    if not wide:                                                                        # nothing is wider than the phone
+        for h in ('settings?tab=news', 'settings?tab=secperm', 'settings?tab=trash', 'p/%d' % a, 'home'):
+            g.go('#/' + h)
+            p.wait_for_timeout(250)
+            assert p.evaluate('document.documentElement.scrollWidth - innerWidth') <= 1, h
+    # switched off again: gone from the pages, the data stay
+    for f in NEWF:
+        ok(c.put('meta', {'f_' + f: '0'}))
+    p.reload()
+    p.wait_for_selector('#top:not(.hidden)')
+    g.go('#/p/%d' % a, '.pview')
+    assert not p.query_selector('#nf_timeline, #pLike') and val('SELECT COUNT(*) FROM vaccines') == 1
+    g.go('#/settings?tab=trash', '.nw')
+    g.clean()
+
+
+def test_new_features():
+    features_used(start()[1], True)
+
+
+def test_new_features_on_a_phone():
+    features_used(start(wide=False)[1], False)
+
+
+def test_what_the_secretary_may():
+    P, g = start()
+    p, c = g.p, X['c']
+    a = new('مريض مخفي الهاتف', phone='07705556666')
+    visit(a, diagnosis='Seen by her', price=30)
+    ok(c.post('appt', {'patient_id': a, 'name': 'مريض مخفي الهاتف', 'date': T}))
+    ok(c.put('meta', {'f_secperm': '1', 'f_waits': '1', 'sec_perm': json.dumps({'phone': 0, 'appt_del': 0, 'add': 0, 'edit': 0, 'family': 0, 'upload': 0, 'visits': 1, 'money': 1})}))
+    p.click('#who')
+    g.pin('3333')
+    g.go('#/today', '#secMoney')
+    assert '30,000' in p.inner_text('#secMoney') and '07705556666' not in p.content()
+    assert not p.is_visible('#tb [data-del]') and not p.is_visible('#nav [data-go="#/new"]')
+    p.click('#tb tr[data-id] [data-st=waiting]')
+    p.wait_for_selector('.wtm.live')
+    assert 'دقيقة' in p.inner_text('.wtm.live') and 'معدل الانتظار' in p.inner_text('#wAvg')
+    g.go('#/p/%d' % a, '#pWt')
+    assert 'Seen by her' in p.content() and '07705556666' not in p.content() and not any(p.is_visible(s) for s in ('#ed', '#famLine', '#sCamB'))
+    g.clean()
+
+
 def test_oncology():
     P, g = start('oncology')
     a = new('ورم تجريبي', referred_by='د. محول')
@@ -559,7 +740,7 @@ def logged(t):
 
 TESTS = [logged(t) for t in (test_every_page, test_dialogs_of_a_visit, test_one_file_and_one_visit, test_typing_is_saved_in_the_right_file, test_medicine_lines,
          test_program_stops_while_typing, test_signed_out_while_typing, test_lab_results, test_suggested_tests_are_an_option, test_patient_bar_scrolls_away, test_pictures, test_number_changed_under_an_open_page, test_today, test_sheet_of_the_clinic,
-         test_timers_do_not_pile_up, test_secretary, test_oncology, test_phone_page)]
+         test_timers_do_not_pile_up, test_secretary, test_new_features, test_new_features_on_a_phone, test_what_the_secretary_may, test_oncology, test_phone_page)]
 if __name__ == '__main__':
     bad = 1
     with sync_playwright() as pw:

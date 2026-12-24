@@ -22,6 +22,7 @@ class Cloud:
         if batch in self.batches:
             return self.batches[batch]
         mx, mp, remap = self.mx, {}, []
+        NUM = [t for t in opsync.ID_TABLES if t not in opsync.OWN]              # the tables whose numbers the server gives
         for t, v in floor.items():
             mx[t] = max(mx.get(t, 0), int(v or 0))
         top = dict(mx)
@@ -29,11 +30,11 @@ class Cloud:
         used = dict(mx)
         if self.above:                  # the numbers given lie above every number of this list
             for o in ops:
-                if o['op'] == 'i' and o['tbl'] in opsync.ID_TABLES:
+                if o['op'] == 'i' and o['tbl'] in NUM:
                     top[o['tbl']] = max(top.get(o['tbl'], 0), int(o['k']))
         for o in ops:
             t, k, d = o['tbl'], o['k'], o['data'] and dict(o['data'])
-            if t in opsync.ID_TABLES:
+            if t in NUM:
                 k0, k = k, mp.get(t, {}).get(k, k)
                 if o['op'] == 'i':
                     # a number is given once: also not again to a row written after the first one with it was deleted
@@ -92,13 +93,13 @@ class SqlCloud:
         self.ask(action='ops_init', floor=v)
 
     def push(self, device, batch, floor, ops):
-        return self.ask(action='ops_push', device=device, batch=batch, floor=floor, ops=ops, idt=opsync.ID_TABLES, fk=opsync.FK)
+        return self.ask(action='ops_push', device=device, batch=batch, floor=floor, ops=ops, idt=[t for t in opsync.ID_TABLES if t not in opsync.OWN], fk=opsync.FK)
 
     def pull(self, since, n):
         return self.ask(action='ops_pull', since=since)
 
 
-ALL = ('SELECT name FROM patients', 'SELECT complaint FROM visits', 'SELECT text FROM labs', 'SELECT line FROM visit_meds')
+ALL = ('SELECT name FROM patients', 'SELECT complaint FROM visits', 'SELECT text FROM labs', 'SELECT line FROM visit_meds', 'SELECT name FROM vaccines')
 
 
 LOST = []
@@ -140,7 +141,7 @@ class Device:
 
     def deleted(self, t, i):
         """row i is about to be deleted here: with it goes everything this device knows to be in it"""
-        q = {'patients': ['SELECT name FROM patients WHERE id=?', 'SELECT complaint FROM visits WHERE patient_id=?', 'SELECT text FROM labs WHERE patient_id=?',
+        q = {'patients': ['SELECT name FROM patients WHERE id=?', 'SELECT complaint FROM visits WHERE patient_id=?', 'SELECT text FROM labs WHERE patient_id=?', 'SELECT name FROM vaccines WHERE patient_id=?',
                           'SELECT line FROM visit_meds WHERE visit_id IN (SELECT id FROM visits WHERE patient_id=?)'],
              'visits': ['SELECT complaint FROM visits WHERE id=?', 'SELECT line FROM visit_meds WHERE visit_id=?'],
              'lines': ['SELECT line FROM visit_meds WHERE visit_id=?'], 'labs': ['SELECT text FROM labs WHERE id=?']}
@@ -171,6 +172,8 @@ class Device:
             c.execute('UPDATE visits SET plan=? WHERE id=?', (vtag(vid) + '/plan' + tag, vid))
         elif z < .66:
             c.execute('UPDATE patients SET chronic=? WHERE id=?', (name(pid) + '/c' + tag, pid))
+        elif z < .69:
+            c.execute('INSERT INTO vaccines(patient_id, name) VALUES(?,?)', (pid, name(pid) + '/X' + tag))
         elif z < .76:
             c.execute('INSERT INTO labs(patient_id, visit_id, date, code, text) VALUES(?,?,?,?,?)',
                       (pid, self.one('SELECT id FROM visits WHERE patient_id=? LIMIT 1', pid), '2026-12-24', 'HB', name(pid) + '/L' + tag))
@@ -190,7 +193,7 @@ class Device:
         elif z < .93:
             q = self.any('patients', but=pid)
             if q and self.merges and r.random() < .5:                 # two files of one patient become one
-                for t in ('visits', 'labs', 'files'):
+                for t in ('visits', 'labs', 'files', 'vaccines'):
                     c.execute('UPDATE %s SET patient_id=? WHERE patient_id=?' % t, (q, pid))
                 c.execute('UPDATE links SET a_id=? WHERE a_id=?', (q, pid))
                 c.execute('UPDATE links SET b_id=? WHERE b_id=?', (q, pid))
@@ -320,9 +323,10 @@ def mixed(d):
          'note of another patient': "SELECT chronic, name FROM patients WHERE chronic NOT LIKE name || '/%'",
          'line of another visit': "SELECT m.line, v.complaint FROM visit_meds m JOIN visits v ON v.id=m.visit_id WHERE m.line NOT LIKE v.complaint || '/%'",
          'result of another patient': "SELECT l.text, p.name FROM labs l JOIN patients p ON p.id=l.patient_id WHERE l.text NOT LIKE p.name || '/%'",
+         'vaccine of another patient': "SELECT x.name, p.name FROM vaccines x JOIN patients p ON p.id=x.patient_id WHERE x.name NOT LIKE p.name || '/%'",
          'link of others': "SELECT l.relation, a.name, b.name FROM links l JOIN patients a ON a.id=l.a_id JOIN patients b ON b.id=l.b_id WHERE l.relation <> a.name || '+' || b.name"}
     if Device.merges:
-        for k in ('visit of another patient', 'result of another patient', 'link of others', 'note of another patient'):
+        for k in ('visit of another patient', 'result of another patient', 'vaccine of another patient', 'link of others', 'note of another patient'):
             q.pop(k, None)
     for what, s in q.items():
         r = d.c.execute(s).fetchall()
@@ -365,7 +369,8 @@ def one(seed, above=True, kind=Cloud):
     # the released program left rows under other numbers on one device: put back by the change list, nothing else is touched
     d = rnd.choice(ds)
     ask = lambda action, timeout=0, since=0, **kw: cloud.pull(since, 1000)
-    assert opsync.compare(d.c, ask, d.lock, lambda: d.cur) == {}, 'compare finds something where nothing is wrong'
+    r = opsync.compare(d.c, ask, d.lock, lambda: d.cur)
+    assert r == {}, 'compare finds something where nothing is wrong: %s' % r
     d.c.execute('UPDATE sync_ctl SET v=1')
     first = {t: min([int(o['k']) for o in cloud.ops if o['tbl'] == t and o['op'] == 'i'] or [1 << 40]) for t in opsync.LEAVES} if hasattr(cloud, 'ops') else {}
     for t, lo in first.items():

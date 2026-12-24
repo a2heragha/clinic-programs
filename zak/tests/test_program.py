@@ -186,6 +186,212 @@ def test_lab_tests_stay_deleted():
     assert codes[0] in [r['code'] for r in P.db('SELECT code FROM lab_tests')]
 
 
+def switch(*names, v='1'):
+    ok(C['d'].put('meta', {'f_' + n: v for n in names}))
+
+
+def test_new_features_are_off():
+    n = ok(C['d'].get('news'))
+    assert len(n['features']) >= 17 and not any(f['on'] for f in n['features']), n['features']
+    assert all(f['ar'] and f['text'] and f['en'] and f['date'] for f in n['features']) and n['fixes']
+    assert C['s'].get('news')[0] == 403
+    p = new('ميزات مطفأة', phone='07701110000')
+    v = ok(C['d'].post('visit', {'patient_id': p, 'complaint': 'first text', 'plan': 'x'}))['id']
+    ok(C['d'].put('patient/%d' % p, {'phone': '07702220000'}))
+    ok(C['d'].post('orders', {'patient_id': p, 'kind': 'lab', 'items': ['TSH']}))
+    a = ok(C['d'].post('appt', {'patient_id': p, 'name': 'ميزات مطفأة', 'date': T}))['id']
+    ok(C['d'].put('appt/%d' % a, {'status': 'waiting'}))
+    ok(C['d'].delete('visit/%d' % v))
+    for t in ('trash', 'history', 'orders', 'appt_times'):
+        assert not P.db('SELECT 1 FROM ' + t), t
+    d = ok(C['d'].get('dash'))
+    assert d['orders'] is None and d['report'] is None
+    ok(C['d'].delete('patient/%d' % p))
+    assert not P.db('SELECT 1 FROM trash')
+
+
+def test_recycle_bin():
+    switch('trash')
+    p, q = new('مريض السلة', phone='07701234999'), new('قريب السلة')
+    ok(C['d'].post('link', {'a_id': q, 'b_id': p, 'relation': 'Son'}))
+    v = ok(C['d'].post('visit', {'patient_id': p, 'date': day(-20), 'complaint': 'cough', 'diagnosis': 'Pneumonia', 'follow_up': day(5), 'meds': ['AMOXIL 500 MG', 'PANADOL'], 'commit_meds': 1}))['id']
+    lab = ok(C['d'].post('lab', {'patient_id': p, 'visit_id': v, 'code': 'HBA1C', 'value': 8.1}))['ids'][0]
+    f = ok(C['d'].post('file', {'patient_id': p, 'visit_id': v, 'mime': 'image/jpeg', 'data': JPG}))['id']
+    ok(C['d'].post('appt', {'patient_id': p, 'name': 'مريض السلة', 'date': day(9)}))
+    ok(C['d'].delete('visit/%d' % v))
+    d = ok(C['d'].get('patient/%d' % p))
+    assert not d['visits'] and d['labs'][0]['visit_id'] is None and [a['date'] for a in d['appointments']] == [day(9)], d
+    t = ok(C['d'].get('trash'))
+    assert len(t) == 1 and t[0]['kind'] == 'visit' and t[0]['text'] == 'Pneumonia' and t[0]['left'] == 30, t
+    assert C['s'].get('trash')[0] == 403 and C['s'].post('trash/%d' % t[0]['id'])[0] == 403
+    r = ok(C['d'].post('trash/%d' % t[0]['id']))
+    d = ok(C['d'].get('patient/%d' % p))
+    assert d['visits'][0]['id'] == r['visit_id'] and d['visits'][0]['meds'] == ['AMOXIL 500 MG', 'PANADOL'] and d['labs'][0]['visit_id'] == r['visit_id'] and d['files'][0]['visit_id'] == r['visit_id'], d
+    assert sorted(a['date'] for a in d['appointments']) == [day(5), day(9)]
+    ok(C['d'].delete('patient/%d' % p))
+    assert not C['d'].get('patient/%d' % p)[1] or C['d'].get('patient/%d' % p)[0] != 200
+    t = ok(C['d'].get('trash'))[0]
+    n = ok(C['d'].post('trash/%d' % t['id']))['patient_id']
+    d = ok(C['d'].get('patient/%d' % n))
+    assert d['patient']['phone'] == '07701234999' and d['visits'][0]['complaint'] == 'cough' and d['labs'][0]['value'] == 8.1 and [x['name'] for x in d['family']] == ['قريب السلة'], d
+    assert sorted(a['date'] for a in d['appointments']) == [day(5), day(9)], d['appointments']
+    assert C['d'].get('file/%d' % d['files'][0]['id'], raw=True)[1] == base64.b64decode(JPG)          # his picture opens
+    assert C['d'].post('trash/%d' % t['id'])[0] == 404
+    # the visit of a patient who is gone; and what is older than a month
+    v = d['visits'][0]['id']
+    ok(C['d'].delete('visit/%d' % v))
+    ok(C['d'].delete('patient/%d' % n))
+    t = {x['kind']: x['id'] for x in ok(C['d'].get('trash'))}
+    assert C['d'].post('trash/%d' % t['visit'])[0] == 409
+    ok(C['d'].post('trash/%d' % t['patient']))
+    ok(C['d'].post('trash/%d' % t['visit']))
+    ok(C['d'].delete('trash'))
+    assert not ok(C['d'].get('trash'))
+
+
+def test_record_of_changes():
+    switch('history')
+    p = new('مريض التعديلات', phone='07701230001')
+    v = ok(C['d'].post('visit', {'patient_id': p}))['id']
+    for t in ('Fev', 'Fever', 'Fever for three days', 'Fever for three days, cough'):                  # typing is one sitting, not four changes
+        ok(C['d'].put('visit/%d' % v, {'complaint': t}))
+    assert not ok(C['d'].get('history/%d' % p))
+    ok(C['d'].put('visit/%d' % v, {'complaint': 'x'}))                                                 # the text is wiped
+    ok(C['d'].put('patient/%d' % p, {'phone': '07701230002'}))
+    lab = ok(C['d'].post('lab', {'patient_id': p, 'visit_id': v, 'code': 'HB', 'value': 11}))['ids'][0]
+    ok(C['d'].put('lab/%d' % lab, {'value': 12}))
+    ok(C['d'].delete('lab/%d' % lab))
+    h = ok(C['d'].get('history/%d' % p))
+    assert [(r['field'], r['old']) for r in h] == [('value', '12'), ('value', '11'), ('phone', '07701230001'), ('complaint', 'Fever for three days, cough')], h
+    assert h[0]['by'] and h[3]['visit'] == T
+    ok(C['s'].put('patient/%d' % p, {'phone': '07701230003'}))
+    assert ok(C['d'].get('history/%d' % p))[0]['by'] != h[0]['by']
+    for r in h:
+        ok(C['d'].post('history/%d' % r['id']))
+    d = ok(C['d'].get('patient/%d' % p))
+    assert d['visits'][0]['complaint'] == 'Fever for three days, cough' and d['patient']['phone'] == '07701230001' and d['labs'][0]['value'] == 11, d
+    assert 'x' in [r['old'] for r in ok(C['d'].get('history/%d' % p))]                                 # what was there before the old text came back
+
+
+def test_secretary_permissions():
+    import json
+    p = new('مريض السكرتيرة', phone='07701239999', address='الزهور')
+    v = ok(C['d'].post('visit', {'patient_id': p, 'diagnosis': 'Hidden diagnosis', 'price': 25}))['id']
+    f = ok(C['d'].post('file', {'patient_id': p, 'mime': 'image/jpeg', 'data': JPG}))['id']
+    a = ok(C['s'].post('appt', {'patient_id': p, 'name': 'مريض السكرتيرة', 'date': day(3)}))['id']
+    d = ok(C['s'].get('patient/%d' % p))
+    assert d['patient']['phone'] == '07701239999' and 'visit_list' not in d and C['s'].get('file/%d' % f)[0] == 403 and C['s'].get('sec_money')[0] == 403
+    ok(C['d'].put('meta', {'sec_perm': json.dumps({'phone': 0, 'address': 0, 'family': 0, 'edit': 0, 'appt_del': 0, 'add': 0, 'upload': 0, 'visits': 1, 'files': 1, 'money': 1})}))
+    assert ok(C['s'].get('patient/%d' % p))['patient']['phone'], 'not switched on: nothing may change'
+    switch('secperm')
+    d = ok(C['s'].get('patient/%d' % p))
+    assert not d['patient']['phone'] and not d['patient']['address'] and d['visit_list'][0]['diagnosis'] == 'Hidden diagnosis' and d['files'][0]['id'] == f, d
+    assert '07701239999' not in str([C['s'].get(x)[1] for x in ('appts?date=' + day(3), 'search?q=%D8%A7%D9%84%D8%B3%D9%83', 'mboot', 'mday?date=' + day(3), 'recall')])
+    assert any(r['price'] == 25 for r in ok(C['s'].get('sec_money'))['rows']) and C['s'].get('file/%d' % f, raw=True)[0] == 200
+    for r in (C['s'].delete('appt/%d' % a), C['s'].put('patient/%d' % p, {'name': 'y'}), C['s'].post('patient', {'name': 'y'}), C['s'].post('file', {'patient_id': p, 'mime': 'image/jpeg', 'data': JPG}), C['s'].get('family_suggest/%d' % p)):
+        assert r[0] == 403, r
+    ok(C['d'].put('meta', {'sec_perm': json.dumps({'phone': 0})}))
+    ok(C['s'].put('patient/%d' % p, {'name': 'مريض السكرتيرة', 'phone': '', 'gender': 'F'}))         # her form had no phone to show
+    assert ok(C['d'].get('patient/%d' % p))['patient']['phone'] == '07701239999'
+    ok(C['s'].delete('appt/%d' % a))
+    assert C['s'].put('meta', {'sec_perm': '{}'})[0] == 403 and ok(C['d'].get('patient/%d' % p))['patient']['phone']
+    switch('secperm', v='0')
+    assert ok(C['s'].get('patient/%d' % p))['patient']['phone']
+
+
+def test_requests_without_a_result():
+    switch('orders')
+    p = new('مريض الطلبات')
+    r = ok(C['d'].post('orders', {'patient_id': p, 'kind': 'lab', 'items': ['HbA1c', 'Lipid profile', 'GUE', 'TSH']}))
+    assert len(r['ids']) == 4 and not ok(C['d'].post('orders', {'patient_id': p, 'kind': 'lab', 'items': ['TSH']}))['ids']          # printed twice
+    ok(C['d'].post('orders', {'patient_id': p, 'kind': 'img', 'items': ['MRI — Brain (with contrast)', 'Ultrasound — Abdomen']}))
+    left = lambda: [o['item'] for o in ok(C['d'].get('patient/%d' % p))['orders']]
+    assert len(left()) == 6 and not ok(C['d'].get('orders_late'))
+    P.db('UPDATE orders SET date=?', day(-15))
+    late = ok(C['d'].get('orders_late'))
+    assert late[0]['patient_id'] == p and late[0]['days'] == 15 and len(late[0]['items']) == 6, late
+    ok(C['d'].post('lab', {'patient_id': p, 'date': day(-2), 'items': [{'code': 'HBA1C', 'value': 7}, {'code': 'LDL', 'value': 90}]}))
+    assert left() == ['GUE', 'TSH', 'MRI — Brain (with contrast)', 'Ultrasound — Abdomen']
+    f = ok(C['d'].post('file', {'patient_id': p, 'mime': 'image/jpeg', 'data': JPG, 'title': 'brain mri'}))['id']
+    ok(C['d'].put('file/%d' % f, {'kind': 'MRI'}))
+    assert left() == ['GUE', 'TSH', 'Ultrasound — Abdomen'], left()
+    ok(C['d'].put('orders', {'ids': [o['id'] for o in ok(C['d'].get('patient/%d' % p))['orders']][:1]}))
+    assert left() == ['TSH', 'Ultrasound — Abdomen']
+
+
+def test_waiting_time_and_home_readings():
+    switch('waits', 'vaccines', 'homebp')
+    p = new('مريض الانتظار')
+    a = ok(C['d'].post('appt', {'patient_id': p, 'name': 'مريض الانتظار', 'date': T}))['id']
+    ok(C['s'].put('appt/%d' % a, {'status': 'waiting'}))
+    P.db('UPDATE appt_times SET at=at-1500000')
+    ok(C['s'].put('appt/%d' % a, {'status': 'waiting'}))                                              # pressed twice: the first counts
+    ok(C['d'].put('appt/%d' % a, {'status': 'in'}))
+    w = ok(C['d'].get('waits'))
+    assert w[0]['day'] == T and w[0]['n'] == 1 and w[0]['avg'] == 25, w
+    assert ok(C['s'].get('appts?date=' + T)) and ok(C['s'].get('waits'))[0]['avg'] == 25
+    ok(C['d'].put('appt/%d' % a, {'status': ''}))
+    assert not ok(C['d'].get('waits'))
+    ok(C['d'].post('home', {'patient_id': p, 'rows': [{'date': T, 'kind': 'bp', 'slot': 'am', 'v1': 140, 'v2': 90}, {'date': T, 'kind': 'bp', 'slot': 'pm', 'v1': 13, 'v2': 8}]}))
+    ok(C['d'].post('home', {'patient_id': p, 'rows': [{'date': T, 'kind': 'bp', 'slot': 'am', 'v1': 150, 'v2': 95}]}))
+    h = ok(C['d'].get('home/%d' % p))
+    assert [(r['v1'], r['v2']) for r in h] == [(150, 95)], h
+    x = ok(C['d'].post('vaccine', {'patient_id': p, 'name': 'Influenza', 'date': day(-3)}))['id']
+    ok(C['d'].put('vaccine/%d' % x, {'patient_id': p, 'name': 'Influenza', 'date': day(-4)}))
+    assert ok(C['d'].get('vaccines/%d' % p))[0]['date'] == day(-4)
+    q = new('نفس المريض')
+    ok(C['d'].post('merge', {'keep': q, 'drop': p}))
+    assert ok(C['d'].get('vaccines/%d' % q)) and ok(C['d'].get('home/%d' % q))
+    ok(C['d'].delete('vaccine/%d' % x))
+    assert not ok(C['d'].get('vaccines/%d' % q))
+
+
+def test_monthly_report_and_backup_test():
+    switch('monthly', 'bktest')
+    m = (datetime.date.today().replace(day=1) - datetime.timedelta(days=1)).isoformat()
+    p = new('مريض الشهر الماضي')
+    ok(C['d'].post('visit', {'patient_id': p, 'date': m, 'diagnosis': 'Migraine <b>\nAnaemia', 'price': 25}))
+    d = ok(C['d'].get('dash'))
+    assert d['report']['m'] == m[:7], d['report']
+    h = ok(C['d'].get('month_html?m=' + m[:7]))['html']
+    assert 'Migraine &lt;b&gt;' in h and 'مريض الشهر الماضي' not in h
+    assert C['d'].get('month_html?m=2026-13')[0] == 400 and C['s'].get('months')[0] == 403
+    ok(C['d'].post('report_seen'))
+    assert ok(C['d'].get('dash'))['report'] is None
+    ok(C['d'].post('backup'))
+    wait_for(lambda: [f for f in os.listdir(P.path('backups')) if f.endswith('_manual.db')], 20)
+    r = ok(C['d'].post('backup_test'))
+    assert r['ok'] and r['patients'] == r['now_patients'] > 0, r
+    assert ok(C['d'].get('health'))['bktest']['ok']
+    f = max((os.path.join(P.path('backups'), f) for f in os.listdir(P.path('backups')) if f.endswith('.db')), key=os.path.getmtime)
+    with open(f, 'r+b') as x:                                                     # a damaged copy is noticed
+        x.seek(5000)
+        x.write(b'\x55' * 60000)
+    r = ok(C['d'].post('backup_test'))
+    assert not r['ok'] and r['error'], r
+    os.remove(f)
+
+
+def test_prescription_code():
+    import re, zlib
+    here = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    lines = ['METFORMIN 850 MG TAB 1*2 بعد الأكل', 'VITAMIN D 50000 IU كبسولة اسبوعيا']
+    u = ok(C['d'].post('rx_link', {'clinic': 'عيادة', 'date': T, 'follow_up': day(30), 'lines': lines}))['url']
+    with open(os.path.join(here, 'zak', 'app', 'newfeats.py'), encoding='utf-8') as f:
+        s = f.read()
+    d = eval(re.search(r"RX_DICT = (\(.*?'\))\n", s, re.S).group(1))
+    data = u.split('#A')[1]
+    z = zlib.decompressobj(-15, zdict=d.encode('utf-8'))
+    assert z.decompress(base64.urlsafe_b64decode(data + '=' * (-len(data) % 4))).decode('utf-8').split('\n') == ['عيادة', T, day(30)] + lines
+    import hashlib                                                                 # the codes already printed need the same dictionary for ever
+    assert hashlib.md5(d.encode('utf-8')).hexdigest() == '7be21b961f7b8cb35649730372f6bd07'
+    p = os.path.join(here, 'rx', 'index.html')
+    if os.path.exists(p):
+        with open(p, encoding='utf-8') as f:
+            import json
+            assert json.loads(re.search(r'var DICT = (".*?");', f.read()).group(1)) == d
+
+
 def test_every_page_answers():
     pid = new('صفحات اختبار')
     v = ok(C['d'].post('visit', {'patient_id': pid, 'complaint': 'x', 'diagnosis': 'HTN'}))['id']
@@ -294,7 +500,8 @@ def test_no_errors_were_logged():
 
 
 TESTS = [test_first_start, test_localhost_both_addresses, test_patient_and_numbers, test_visit_saves_only_changes, test_sugar_in_the_lab_chart_once,
-         test_follow_up_and_delete, test_appointments, test_deleted_patient, test_merge, test_files, test_lab_tests_stay_deleted, test_every_page_answers,
+         test_follow_up_and_delete, test_appointments, test_deleted_patient, test_merge, test_files, test_lab_tests_stay_deleted, test_new_features_are_off, test_recycle_bin, test_record_of_changes, test_secretary_permissions,
+         test_requests_without_a_result, test_waiting_time_and_home_readings, test_monthly_report_and_backup_test, test_prescription_code, test_every_page_answers,
          test_many_at_once, test_closed_page_is_not_an_error, test_icon_clicked_twice, test_restart_itself, test_damaged_settings_file, test_backup,
          test_no_errors_were_logged]
 if __name__ == '__main__':

@@ -648,9 +648,11 @@ def open_here(db_path):
         if not os.path.exists(db_path) or get_cursor() is None:
             return False
         import opsync
+        from common import init_schema
         c = _conn()
         try:
             with CTX['write_lock']:
+                init_schema(c)                        # (before: what an update adds used to be exchanged from the second start only)
                 opsync.install(c, META_KEYS)          # new columns since the last start are included
                 c.commit()
         finally:
@@ -1258,13 +1260,13 @@ def compare_once():
     CTX['compare_t'] = time.time() + 300                   # (not finished: in five minutes)
     c = _conn()
     try:
-        if not c.execute("SELECT 1 FROM meta WHERE k='numbers_compared' AND v='1'").fetchone():
+        if not c.execute("SELECT 1 FROM meta WHERE k='numbers_compared' AND v=?", (opsync.COMPARE,)).fetchone():
             with _round:
                 r = opsync.compare(c, lambda a, **kw: _call(a, **kw), CTX['write_lock'], lambda: get_cursor(c) or 0, _log_fn)
                 if r is None:
                     return
             with CTX['write_lock']:
-                c.execute("INSERT OR REPLACE INTO meta(k, v) VALUES('numbers_compared', '1')")
+                c.execute("INSERT OR REPLACE INTO meta(k, v) VALUES('numbers_compared', ?)", (opsync.COMPARE,))
                 c.execute("INSERT OR REPLACE INTO meta(k, v) VALUES('numbers_result', ?)", (' '.join('%s %s' % (t, '/'.join(map(str, n))) for t, n in r.items()) or 'same',))
                 c.commit()
         CTX['compared'] = True

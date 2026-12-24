@@ -26,6 +26,7 @@ import cloudsync
 import features
 import handoff
 import opsync
+import newfeats         # the features of Settings → «What's new»
 
 CONFIG_PATH = os.path.join(ROOT, 'config.json')
 DEFAULT_CONFIG = {'port': 8080, 'db': 'data/clinic.db', 'backup_dir': 'backups', 'backup_dir2': '', 'backup_keep': 30}
@@ -408,6 +409,7 @@ def save_patient(conn, pid, b, user):
     if 'phone' in f:
         f['phone_norm'] = norm_phone(f['phone'])
     if f:
+        newfeats.note_row(conn, pid, None, 'patients', conn.execute('SELECT * FROM patients WHERE id=?', (pid,)).fetchone(), f)
         conn.execute("UPDATE patients SET %s, updated_at=datetime('now','localtime') WHERE id=?" % ', '.join('%s=?' % k for k in f),
                      list(f.values()) + [pid])
     if f.get('occupation'):
@@ -817,12 +819,12 @@ def patient_full(conn, pid, user):
         fam = [{k: f[k] for k in ('id', 'name', 'relation', 'direct', 'link_id', 'phone')} for f in family(conn, pid)]
         wts = [list(r) for r in conn.execute('SELECT date, weight FROM visits WHERE patient_id=? AND weight IS NOT NULL ORDER BY date DESC LIMIT 8', (pid,))]
         tw = conn.execute('SELECT weight FROM appointments WHERE patient_id=? AND date=? AND weight IS NOT NULL AND COALESCE(deleted,0)=0 ORDER BY id DESC', (pid, today())).fetchone()
-        return {'patient': basic, 'visit_count': n[0], 'last_visit': n[1], 'appointments': appts, 'file_count': nf, 'family': fam,
-                'weights': wts, 'today_weight': tw[0] if tw else None}
+        return newfeats.sec_patient(conn, pid, {'patient': basic, 'visit_count': n[0], 'last_visit': n[1], 'appointments': appts, 'file_count': nf, 'family': fam,
+                                                'weights': wts, 'today_weight': tw[0] if tw else None})
     visits = [visit_dict(conn, r) for r in conn.execute('SELECT * FROM visits WHERE patient_id=? ORDER BY date DESC, id DESC', (pid,))]
     labs = [dict(r) for r in conn.execute('SELECT * FROM labs WHERE patient_id=? ORDER BY date, id', (pid,))]
     files = [dict(r) for r in conn.execute('SELECT id,visit_id,date,name,title,mime,size,created_by,COALESCE(seen,1) seen,kind,findings,conclusion FROM files WHERE patient_id=? ORDER BY date DESC, id DESC', (pid,))]
-    return {'patient': p, 'visits': visits, 'labs': labs, 'files': files, 'appointments': appts, 'family': family(conn, pid)}
+    return {'patient': p, 'visits': visits, 'labs': labs, 'files': files, 'appointments': appts, 'family': family(conn, pid), 'orders': newfeats.open_orders(conn, pid)}
 
 
 # ------------------------------------------------------------------ visits
@@ -855,6 +857,7 @@ def save_meds(conn, vid, lines, final):
     want = [x for x in (drug_caps(l).strip() for l in (lines or [])) if x]
     have = conn.execute('SELECT id, seq, line FROM visit_meds WHERE visit_id=? ORDER BY seq, id', (vid,)).fetchall()
     before = {r['line'] for r in have}
+    newfeats.note_meds(conn, vid, [r['line'] for r in have], want)
     free = list(have)
     slots = [None] * len(want)
     for i, line in enumerate(want):                      # the same text keeps its row
@@ -1020,7 +1023,8 @@ def dashboard(conn):
         ORDER BY v.follow_up DESC LIMIT 100""", (t, t))]
     month = t[:7]
     m = conn.execute("SELECT COUNT(*), COUNT(DISTINCT patient_id), COALESCE(SUM(price),0) FROM visits WHERE substr(date,1,7)=?", (month,)).fetchone()
-    return {'today': st, 'new_files': newf, 'overdue': over, 'month': {'visits': m[0], 'patients': m[1], 'income': m[2]}}
+    return {'orders': newfeats.late_patients(conn) if newfeats.on(conn, 'orders') else None, 'report': newfeats.month_notice(conn),
+            'today': st, 'new_files': newf, 'overdue': over, 'month': {'visits': m[0], 'patients': m[1], 'income': m[2]}}
 
 
 def find_patients(conn, qs):
@@ -1170,6 +1174,7 @@ def save_visit(conn, vid, b):
         was = cur['follow_up']
         ch = {k: x for k, x in f.items() if cur[k] != x}        # the same value saved again changes nothing
         if ch:
+            newfeats.note_row(conn, cur['patient_id'], vid, 'visits', cur, ch)
             conn.execute("UPDATE visits SET %s, updated_at=datetime('now','localtime') WHERE id=?" % ', '.join('%s=?' % k for k in ch),
                          list(ch.values()) + [vid])
     v = conn.execute('SELECT * FROM visits WHERE id=?', (vid,)).fetchone()
@@ -1285,6 +1290,8 @@ def save_lab(conn, lid, b):
         pid = int(b['patient_id'])
         lid = conn.execute("INSERT INTO labs(patient_id,visit_id,date,code,source) VALUES(?,?,?,?,?)",
                            (pid, b.get('visit_id') or None, f.get('date') or today(), f.get('code'), b.get('source') or 'manual')).lastrowid
+    elif 'value' in b:
+        newfeats.note_lab(conn, lid, f['value'] if f['value'] is not None else f['text'])
     if f:
         conn.execute('UPDATE labs SET %s WHERE id=?' % ', '.join('%s=?' % k for k in f), list(f.values()) + [lid])
     return lid
@@ -1306,6 +1313,10 @@ def appts(conn, date):
         if d['patient_id']:
             d['age'] = age_of(d) if (d.get('dob') or d.get('birth_year')) else d['age']
         out.append(d)
+    times = newfeats.times_of(conn, date)
+    for d in out:
+        if d['uid'] in times:
+            d['times'] = times[d['uid']]
     return out
 
 
@@ -1364,6 +1375,9 @@ def save_appt(conn, aid, b, user):
     f['updated_at'] = cloudsync.now_ms()        # every change is stamped for the online sync
     if f:
         conn.execute('UPDATE appointments SET %s WHERE id=?' % ', '.join('%s=?' % k for k in f), list(f.values()) + [aid])
+    if 'status' in f:
+        a = conn.execute('SELECT uid, date FROM appointments WHERE id=?', (aid,)).fetchone()
+        newfeats.note_status(conn, a['uid'], a['date'], (cur['status'] or '') if cur else '', f['status'] or '')
     if f.get('weight') or 'patient_id' in f:
         weight_to_visit(conn, aid, old_w)
     if {'bp_sys', 'bp_dia', 'rbs', 'patient_id'} & set(f):
@@ -1468,6 +1482,7 @@ def lists(conn, user):
         out['diagnoses'] = [r[0] for r in conn.execute('SELECT name FROM diagnoses ORDER BY uses DESC, name')]
         out['templates'] = [dict(r, lines=json.loads(r['lines'] or '[]')) for r in conn.execute('SELECT * FROM rx_templates ORDER BY name')]
         out['labreq'] = vocab(conn, 'labreq')
+        out['news'] = max([x.get('date') or '' for x in newfeats.FEATS.values()] or [''])
         out['users'] = [dict(id=r['id'], name=r['name'], role=r['role'], active=r['active']) for r in conn.execute('SELECT * FROM users ORDER BY role, name')]
     return out
 
@@ -1476,6 +1491,7 @@ META_KEYS = ['clinic_name', 'doctor_name', 'doctor_degree', 'clinic_address', 'c
              'work_from', 'work_to', 'review_days', 'review_price', 'labreq_seeded', 'rx_layout_pre', 'rx_layout_plain', 'ai_key', 'ai_model', 'ai_model_ocr', 'ai_model_sum', 'ai_model_plan', 'ai_model_ref', 'ai_model_rep', 'ai_model_echo', 'ai_model_lab', 'ai_prompt_ocr', 'ai_prompt_sum', 'ai_prompt_plan', 'ai_prompt_ref', 'ai_prompt_rep', 'ai_prompt_echo', 'ai_prompt_lab', 'ai_model_chat', 'ai_prompt_chat', 'ai_key_openai', 'ai_model_stt', 'ai_model_scribe', 'ai_prompt_scribe', 'scribe_mode', 'scribe_vocab', 'theme', 'wa_template', 'hdr_title', 'hdr_name', 'hdr_degree_en', 'hdr_lines', 'hdr_reg', 'hdr_phones', 'hdr_address',
              'rx_header', 'rx_line_mm', 'rx_top_mm', 'rx_bottom_mm', 'rx_side_mm', 'rx_off_x', 'rx_off_y', 'rx_font_pt', 'moved_to', 'img_max_kb', 'img_max_px',
              'hdr_logo', 'lab_suggest', 'labs_removed', 'dup_ignore']
+META_KEYS += [k for k in newfeats.META if k not in META_KEYS]                 # the switches of «What's new» and what belongs to them
 SECRET_META = ('ai_key', 'ai_key_openai', 'sync_token', 'moved_to')          # never sent to a page
 PUT_META = [k for k in META_KEYS if k not in ('moved_to', 'labs_removed', 'dup_ignore')]       # what the settings page may write
 
@@ -1719,12 +1735,14 @@ class Handler(BaseHTTPRequestHandler):
                 born = (self.headers.get('X-Born') or '').split(' ', 1)
                 REQ.born = tuple(born) if len(born) == 2 and born[1] else None
                 self._rn = opsync.last_renumbering(conn)           # (read before the data)
-                user = user_from_token(conn, self._token())
+                user = REQ.user = user_from_token(conn, self._token())
                 if (method, p0) not in PUBLIC:
                     if not user:
                         raise ApiError('Please sign in', 401)
-                    if user['role'] != 'doctor' and (method, p0) not in SECRETARY:
-                        raise ApiError('Doctor only', 403)
+                    if user['role'] != 'doctor':
+                        if not newfeats.sec_may(conn, method, p0, (method, p0) in SECRETARY):
+                            raise ApiError('Doctor only', 403)
+                        newfeats.sec_body(conn, method, p0, body)
                 if p0 == 'hello' and method == 'GET':             # the phone app looking for the clinic PC on the Wi-Fi
                     r0 = conn.execute("SELECT v FROM meta WHERE k='clinic_name'").fetchone()
                     return self._send(200, {'app': 'zakclinic', 'clinic': (r0[0] if r0 else '') or '', 'pc': socket.gethostname()})
@@ -1796,10 +1814,12 @@ class Handler(BaseHTTPRequestHandler):
                         res = {'ok': True, 'rows': diag.send_once(connect, DB_PATH, WRITE_LOCK)}
                     except Exception as e:
                         raise ApiError('Not sent: %s' % e)
-                elif p0 in ('restore', 'move_server', 'ai_ocr', 'ai_report', 'ai_summary', 'ai_test', 'ai_plan', 'ai_doc', 'ai_chat', 'ai_chat_apply', 'ai_stt', 'ai_scribe', 'ai_usage', 'relink', 'backup2') and method == 'POST':
+                elif p0 in ('restore', 'move_server', 'ai_ocr', 'ai_report', 'ai_summary', 'ai_test', 'ai_plan', 'ai_doc', 'ai_chat', 'ai_chat_apply', 'ai_stt', 'ai_scribe', 'ai_usage', 'relink', 'backup2', 'ai_home', 'backup_test') and method == 'POST':
                     res = self._special(conn, p0, body, user)
                 elif method == 'GET':
                     res = self._get(conn, parts, qs, user)
+                    if user and user['role'] != 'doctor' and p0 not in ('me', 'lists', 'file'):
+                        res = newfeats.sec_hide(conn, res)
                 else:
                     if not WRITE_LOCK.acquire(timeout=20):       # the page keeps what was typed and sends it again
                         errlog.log('slow', '%s /api/%s waited 20 s to save' % (method, p0), 'held for %d s by %s\n%s' % (
@@ -1882,9 +1902,11 @@ class Handler(BaseHTTPRequestHandler):
             if path:
                 do_backup('usb')
             return {'ok': True, 'usb': usb_state()}
+        if p0 == 'backup_test':   # the rehearsal of a restore, now
+            return newfeats.backup_test()
         m = meta(conn)
         features.set_keys(m)                     # Claude and / or OpenAI: each task goes to the key of its model
-        features.CTX.task = {'ai_ocr': 'ocr', 'ai_report': 'ocr', 'ai_summary': 'sum', 'ai_plan': 'plan', 'ai_chat': 'chat',
+        features.CTX.task = {'ai_ocr': 'ocr', 'ai_home': 'ocr', 'ai_report': 'ocr', 'ai_summary': 'sum', 'ai_plan': 'plan', 'ai_chat': 'chat',
                              'ai_chat_apply': 'chat', 'ai_stt': 'stt', 'ai_scribe': 'scribe', 'ai_test': 'test'}.get(p0) or \
             ((b or {}).get('kind') if p0 == 'ai_doc' else p0)
         if p0 == 'restore':
@@ -1973,6 +1995,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ApiError('Only images or PDF can be read')
                 with open(full, 'rb') as fh:
                     return features.ai_read_report(m.get('ai_key'), m.get('ai_model_ocr') or m.get('ai_model'), fh.read(), r['mime'], m.get('ai_prompt_ocr'))
+            if p0 == 'ai_home':            # the sheet of readings at home, written by the patient
+                return newfeats.ai_read_home(conn, b, m)
             if p0 == 'ai_test':
                 if b.get('provider') == 'openai':
                     return {'text': features.ai_call('', 'gpt-6-luna', 'Reply with the single word OK.', 20)}
@@ -2193,6 +2217,7 @@ class Handler(BaseHTTPRequestHandler):
             res = {'local_last': BACKUP_STATE.get('last'), 'local_error': BACKUP_STATE.get('error'),
                    'drive': bool(url and token) and not (PHONE and cloudsync.is_sb(url)), 'drive_last_ms': int(float(meta(conn).get('sync_backup_t') or 0)), 'sync_error': cloudsync.STATE.get('error')}
             res['usb'] = usb_state()
+            res['bktest'] = newfeats.backup_state(conn)
             if qs.get('full'):
                 import diag
                 st = handoff.STATE
@@ -2217,7 +2242,7 @@ class Handler(BaseHTTPRequestHandler):
                     'visits': conn.execute('SELECT COUNT(*) FROM visits').fetchone()[0],
                     'labs': conn.execute('SELECT COUNT(*) FROM labs').fetchone()[0],
                     'ips': local_ips(), 'port': CFG['port']}
-        return None
+        return newfeats.get(conn, p0, arg, qs, user)
 
     # ---------------------------------------------------------------- writes
     def _write(self, conn, method, parts, b, user):
@@ -2310,6 +2335,7 @@ class Handler(BaseHTTPRequestHandler):
             if method == 'DELETE':
                 if user['role'] != 'doctor':
                     raise ApiError('Doctor only', 403)
+                newfeats.to_trash(conn, 'patient', arg, user)
                 # his coming appointments go too (on every device): an appointment of nobody would stay in the list
                 conn.execute('UPDATE appointments SET deleted=1, updated_at=? WHERE patient_id=? AND date>=? AND COALESCE(deleted,0)=0',
                              (cloudsync.now_ms(), arg, today()))
@@ -2325,7 +2351,7 @@ class Handler(BaseHTTPRequestHandler):
             for i, nm in zip((keep, drop), b.get('names') or []):         # what the page showed is what is merged
                 if nm and norm_name(conn.execute('SELECT name FROM patients WHERE id=?', (i,)).fetchone()[0]) != norm_name(nm):
                     raise ApiError('The list on the page is old — open it again, then merge', 409)
-            for t in ('visits', 'labs', 'files'):
+            for t in ('visits', 'labs', 'files', 'history', 'orders', 'vaccines', 'home'):
                 conn.execute('UPDATE %s SET patient_id=? WHERE patient_id=?' % t, (keep, drop))
             conn.execute('UPDATE appointments SET patient_id=?, updated_at=? WHERE patient_id=?', (keep, cloudsync.now_ms(), drop))
             conn.execute('UPDATE links SET a_id=? WHERE a_id=?', (keep, drop))
@@ -2363,6 +2389,7 @@ class Handler(BaseHTTPRequestHandler):
             if method == 'PUT':
                 return {'id': save_visit(conn, arg, b)}
             if method == 'DELETE':
+                newfeats.to_trash(conn, 'visit', arg, user)
                 drop_auto_appt(conn, arg)
                 conn.execute('DELETE FROM visits WHERE id=?', (arg,))
                 return {'ok': True}
@@ -2378,6 +2405,7 @@ class Handler(BaseHTTPRequestHandler):
             if method == 'PUT':
                 return {'id': save_lab(conn, arg, b)}
             if method == 'DELETE':
+                newfeats.note_lab(conn, arg, None)
                 conn.execute('DELETE FROM labs WHERE id=?', (arg,))
                 return {'ok': True}
         if p0 == 'lab_test' and method == 'DELETE':
@@ -2575,7 +2603,7 @@ class Handler(BaseHTTPRequestHandler):
             conn.commit()
             threading.Thread(target=do_backup, args=('manual',), daemon=True).start()
             return {'ok': True}
-        return None
+        return newfeats.write(conn, method, p0, arg, b, user)
 
     def _static(self, path):
         if path in ('', '/'):
@@ -2883,6 +2911,7 @@ def main():
     if not PHONE:                 # (the phone's pictures stay in its own 500 MB store)
         handoff.CTX['on_gone'] = keep_local      # an image another PC took off Google: this PC keeps its copy too
     threading.Thread(target=watchdog, args=(port,), daemon=True, name='watchdog').start()
+    newfeats.start()
     cloudsync.GATE = handoff.can_sync
     threading.Thread(target=cloudsync.loop, args=(connect, DB_PATH, WRITE_LOCK), daemon=True).start()
     errlog.watch({'sync': cloudsync.STATE, 'handoff': handoff.STATE, 'update': updater.STATE, 'backup': BACKUP_STATE},
@@ -2914,6 +2943,18 @@ def main():
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
+
+
+class _Here:
+    """this program's functions, for newfeats (sys.modules does not know them where the phone app runs this file)"""
+    def __getattr__(self, k):
+        try:
+            return globals()[k]
+        except KeyError:
+            raise AttributeError(k)
+
+
+newfeats.S = _Here()
 
 
 if __name__ == '__main__':

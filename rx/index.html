@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">
+<title>تعليمات الأدوية</title>
+<style>
+:root{--b:#1d4f8a;--bg:#f2f5f9;--c:#fff;--ink:#1a2433;--m:#5f6d7e;--l:#d9e1ea;--ok:#1f7a45;--am:#fff4dc}
+@media (prefers-color-scheme:dark){:root{--b:#8fbcf0;--bg:#11161d;--c:#1b232d;--ink:#e8edf3;--m:#9fb0c2;--l:#2f3b49;--ok:#6fd39a;--am:#3a3016}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:18px/1.75 "Segoe UI",Tahoma,Arial,sans-serif}
+main{max-width:640px;margin:auto;padding:14px 12px 40px}h1{font-size:23px;margin:6px 0 0;color:var(--b)}.m{color:var(--m);font-size:15px}
+.c{background:var(--c);border:1px solid var(--l);border-radius:14px;padding:14px;margin:12px 0}
+.n{font-size:20px;font-weight:700;direction:ltr;text-align:right;overflow-wrap:anywhere}.h{font-size:18px;margin-top:4px}
+.t{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0 4px}.t div{border:1.5px solid var(--l);border-radius:10px;text-align:center;padding:6px 2px;color:var(--m);font-size:15px}.t .on{border-color:var(--ok);color:var(--ok);font-weight:700}
+.t i{display:block;font-style:normal;font-size:23px;line-height:1.3}.u{font-size:16px;margin-top:6px}.w{background:var(--am);border-radius:10px;padding:8px 12px;font-size:16px;margin-top:8px}
+button{font:inherit;border:0;border-radius:12px;background:var(--b);color:var(--c);padding:10px 18px;width:100%;font-weight:700;cursor:pointer}.f{font-size:19px;font-weight:700}
+</style></head><body><main id="a"><p class="m">…</p></main><noscript>افتح الصفحة في متصفح يعمل فيه جافاسكربت.</noscript>
+<script>
+/* The medicines of a prescription, written in the address itself after «#» (that part never leaves the phone: no server gets it).
+   There is no name of the patient in it. The dictionary below is newfeats.RX_DICT of the clinics' program, letter by letter:
+   it must never change, the codes already printed need it. */
+var DICT = "حبة واحدة يوميا مرتين يوميا ثلاث مرات يوميا مرة واحدة يوميا كل 12 ساعة كل 8 ساعات صباحا ومساءا صباحا مساءا ظهرا قبل النوم عند الحاجة اسبوعيا لمدة شهر لمدة اسبوع على معدة فارغة قبل الاكل بنصف ساعة بعد الاكل قبل الأكل بعد الأكل مع الأكل حبة كبسولة ابرة تحت الجلد ملعقة بخاخ قطرة نصف حبة 1*1 1*2 1*3 1X1 1X2 1X3 INSULIN UNITS IU/ML SYRUP CREAM DROP SPRAY INHALER VIAL AMP INJ SUPP SACHET CAPSULE TABLET 1000 MG 850 MG 500 MG 400 MG 250 MG 200 MG 160 MG 150 MG 125 MG 100 MG 80 MG 75 MG 60 MG 50 MG 40 MG 30 MG 25 MG 20 MG 12.5 MG 10 MG 5 MG 2.5 MG 1.25 MG MCG XR SR CAP TAB METFORMIN AMLODIPINE BISOPROLOL ATORVASTATIN ROSUVASTATIN ASPIRIN CLOPIDOGREL VALSARTAN LOSARTAN OMEPRAZOLE ESOMEPRAZOLE PANTOPRAZOLE LEVOTHYROXINE GLIMEPIRIDE GLICLAZIDE EMPAGLIFLOZIN DAPAGLIFLOZIN SITAGLIPTIN VILDAGLIPTIN FUROSEMIDE SPIRONOLACTONE AMOXICILLIN AZITHROMYCIN PARACETAMOL";
+function inflate(src, dict) {
+  var out = Array.prototype.slice.call(dict), p = 0, b = 0, n = 0;
+  function bits(k) { while (n < k) { if (p >= src.length + 4) throw 0; b |= (src[p++] || 0) << n; n += 8; } var v = b & ((1 << k) - 1); b >>>= k; n -= k; return v; }
+  function tree(len) { var c = [], s = [], i; for (i = 0; i < 16; i++) c[i] = 0; len.forEach(function (l) { c[l]++; }); c[0] = 0; var o = [0]; for (i = 1; i < 16; i++) o[i] = o[i - 1] + (i > 1 ? c[i - 1] : 0); len.forEach(function (l, k) { if (l) s[o[l]++] = k; }); return [c, s]; }
+  function sym(t) { var code = 0, first = 0, ix = 0; for (var l = 1; l < 16; l++) { code |= bits(1); var c = t[0][l]; if (code - c < first) return t[1][ix + code - first]; ix += c; first = (first + c) << 1; code <<= 1; } throw 0; }
+  var LB = [3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258], LE = [0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0],
+    DB = [1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577], DE = [0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13];
+  for (var end = 0; !end;) {
+    end = bits(1); var ty = bits(2), lt, dt, i;
+    if (ty === 0) { b = 0; n = 0; var L = src[p] | src[p + 1] << 8; p += 4; while (L--) out.push(src[p++]); continue; }
+    if (ty === 1) { var a = []; for (i = 0; i < 288; i++) a.push(i < 144 ? 8 : i < 256 ? 9 : i < 280 ? 7 : 8); lt = tree(a); a = []; for (i = 0; i < 30; i++) a.push(5); dt = tree(a); }
+    else if (ty === 2) {
+      var hl = bits(5) + 257, hd = bits(5) + 1, hc = bits(4) + 4, cl = [], O = [16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15]; for (i = 0; i < 19; i++) cl[i] = 0; for (i = 0; i < hc; i++) cl[O[i]] = bits(3);
+      var ct = tree(cl), ls = []; while (ls.length < hl + hd) { var s = sym(ct), r, v = 0; if (s < 16) { ls.push(s); continue; } if (s === 16) { v = ls[ls.length - 1]; r = 3 + bits(2); } else r = s === 17 ? 3 + bits(3) : 11 + bits(7); while (r--) ls.push(v); }
+      lt = tree(ls.slice(0, hl)); dt = tree(ls.slice(hl));
+    } else throw 0;
+    for (;;) { var x = sym(lt); if (x < 256) { out.push(x); continue; } if (x === 256) break; x -= 257; var len = LB[x] + bits(LE[x]), d = sym(dt), dist = DB[d] + bits(DE[d]), from = out.length - dist; if (from < 0) throw 0; while (len--) out.push(out[from++]); }
+  }
+  return out.slice(dict.length);
+}
+function read(h) {
+  if (h.charAt(0) !== 'A') throw 0;
+  var s = atob(h.slice(1).replace(/-/g, '+').replace(/_/g, '/')), a = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) a[i] = s.charCodeAt(i);
+  return new TextDecoder().decode(new Uint8Array(inflate(a, new TextEncoder().encode(DICT)))).split('\n');
+}
+/* what a medicine is for, and one thing worth knowing — general information of the leaflets; what the doctor wrote comes first */
+var DRUG = [
+  [/metformin|glucophage/i, 'لعلاج السكري', 'مع الأكل أو بعده مباشرة، فهذا يقلل إزعاج المعدة.'],
+  [/glimepiride|amaryl|gliclazide|diamicron|glibenclamide|daonil/i, 'لعلاج السكري', 'مع وجبة الطعام. لا تترك الوجبة بعده: قد ينخفض السكر (تعرّق، رجفة، جوع شديد) — تناول شيئاً حلواً فوراً.'],
+  [/insulin|lantus|toujeo|tresiba|mixtard|novomix|novorapid|humalog|apidra|actrapid|humulin/i, 'إنسولين لعلاج السكري', 'بدّل مكان الإبرة كل مرة. القلم المستعمل بحرارة الغرفة، والجديد في الثلاجة لا في المجمدة. احمل معك شيئاً حلواً لانخفاض السكر.'],
+  [/gliflozin|jardiance|forxiga|farxiga/i, 'لعلاج السكري وحماية القلب والكلى', 'اشرب ماءً كافياً. أوقفه مؤقتاً واتصل بالطبيب عند القيء الشديد أو الصيام الطويل أو قبل العمليات.'],
+  [/gliptin|januvia|galvus|trajenta/i, 'لعلاج السكري', 'مع الأكل أو بدونه، في الوقت نفسه كل يوم.'],
+  [/semaglutide|ozempic|dulaglutide|trulicity|tirzepatide|mounjaro|liraglutide|victoza|saxenda|wegovy/i, 'لعلاج السكري أو الوزن', 'كُل كميات صغيرة ببطء: الغثيان شائع في البداية. ألم بطن شديد ومستمر: راجع الطبيب.'],
+  [/pioglitazone|\bactos\b/i, 'لعلاج السكري', 'أخبر الطبيب عند تورم القدمين أو ضيق النفس.'],
+  [/amlodipine|norvasc|nifedipine|adalat|lercanidipine/i, 'لعلاج ضغط الدم', 'في الوقت نفسه كل يوم. قد يسبب تورماً بسيطاً في القدمين — أخبر الطبيب.'],
+  [/sartan|atacand|diovan|cozaar|micardis|entresto|(capto|enala|lisino|perindo|rami)pril|coversyl|tritace|zestril/i, 'لضغط الدم وحماية القلب والكلى', 'لا يؤخذ في الحمل. لا تأخذ معه أملاح البوتاسيوم أو المسكنات (مثل البروفين والفولتارين) دون سؤال الطبيب.'],
+  [/bisoprolol|concor|carvedilol|metoprolol|betaloc|atenolol|tenormin|nebivolol|nebilet|propranolol|inderal/i, 'للقلب والضغط وتنظيم النبض', 'لا توقفه فجأة دون سؤال الطبيب. أخبره إن كان عندك ربو.'],
+  [/furosemide|lasix|torasemide|bumetanide/i, 'مدرّ يخرج السوائل الزائدة', 'يُفضّل صباحاً، لأنه يزيد التبول.'],
+  [/spironolactone|aldactone|eplerenone/i, 'مدرّ للقلب والضغط', 'لا تأخذ معه أملاح البوتاسيوم أو بديل الملح.'],
+  [/hydrochlorothiazide|indapamide|natrilix|chlorthalidone|chlortalidone/i, 'مدرّ لعلاج الضغط', 'يُفضّل صباحاً.'],
+  [/(atorva|rosuva|simva|prava|fluva|pitava|lova)statin|lipitor|crestor|zocor/i, 'لخفض الكوليسترول', 'أخبر الطبيب عند ألم عضلات شديد غير مفسَّر. لا يؤخذ في الحمل.'],
+  [/fenofibrate|lipanthyl/i, 'لخفض الدهون الثلاثية', 'مع الأكل.'], [/ezetimibe|ezetrol/i, 'لخفض الكوليسترول', 'مع الأكل أو بدونه.'],
+  [/clopidogrel|plavix|ticagrelor|brilinta|prasugrel/i, 'يمنع تجلط الدم', 'لا توقفه من نفسك، خاصة بعد القسطرة والشبكة. أخبر طبيب الأسنان أنك تأخذه.'],
+  [/aspirin|aspro|aspicot|acetylsalicylic/i, 'مميّع يحمي القلب', 'بعد الأكل. براز أسود أو نزف: راجع الطبيب فوراً.'],
+  [/warfarin|coumadin|marevan/i, 'مميّع للدم', 'في الوقت نفسه كل يوم مع فحص INR المنتظم. لا تأخذ أي دواء أو عشبة جديدة دون سؤال الطبيب. أي نزف: راجع فوراً.'],
+  [/rivaroxaban|xarelto|apixaban|eliquis|dabigatran|pradaxa|edoxaban/i, 'مميّع للدم', 'لا تنسَ أي جرعة ولا توقفه من نفسك. أي نزف: راجع فوراً.'],
+  [/nitroglycerin|glyceryl|nitroderm|isosorbide|isordil|angised|imdur/i, 'للذبحة الصدرية', 'اجلس عند أخذه، فقد يسبب دواراً. لا يؤخذ مع أدوية الضعف الجنسي. ألم صدر لا يزول خلال 5 دقائق: اتصل بالإسعاف.'],
+  [/amiodarone|cordarone/i, 'لتنظيم ضربات القلب', 'احمِ جلدك من الشمس. يحتاج فحص الغدة والكبد دورياً.'], [/digoxin|lanoxin/i, 'للقلب', 'غثيان أو تشوش في الرؤية: راجع الطبيب.'],
+  [/thyroxine|euthyrox|eltroxin/i, 'هرمون الغدة الدرقية', 'على معدة فارغة صباحاً، قبل الفطور بنصف ساعة إلى ساعة، بالماء فقط. أبعده 4 ساعات عن الحديد والكالسيوم.'],
+  [/carbimazole|neo-?mercazole|methimazole|propylthiouracil/i, 'لفرط نشاط الغدة الدرقية', 'حرارة أو ألم شديد في الحلق: أوقفه وراجع الطبيب فوراً لفحص الدم.'],
+  [/(ome|esome|lanso|panto|rabe)prazole|nexium|losec|controloc|pariet/i, 'لحموضة المعدة والارتجاع', 'قبل الأكل بنصف ساعة، ويُفضّل قبل الفطور.'], [/famotidine|ranitidine/i, 'لحموضة المعدة', 'قبل الأكل أو قبل النوم.'],
+  [/domperidone|motilium|metoclopramide|plasil/i, 'للغثيان وحركة المعدة', 'قبل الأكل بربع إلى نصف ساعة.'], [/ondansetron|zofran/i, 'للغثيان والقيء', 'قد يسبب إمساكاً.'],
+  [/amoxicillin|amoxil|augmentin|amoclan|clavulan|cephal|cefix|cefuro|cefpod|suprax|zinnat|ampiclox/i, 'مضاد حيوي', 'أكمل المدة كاملة ولو تحسنت. لا تأخذه إن كانت لديك حساسية من البنسلين. طفح أو تورم أو ضيق نفس: أوقفه وراجع الطوارئ.'],
+  [/azithromycin|zithromax|clarithromycin|klacid|erythromycin/i, 'مضاد حيوي', 'أكمل المدة التي كتبها الطبيب ولو تحسنت.'],
+  [/ciprofloxacin|cipro|levofloxacin|tavanic|moxifloxacin/i, 'مضاد حيوي', 'لا تأخذه مع الحليب أو الحديد أو الكالسيوم. ألم في وتر القدم: أوقفه وراجع الطبيب.'],
+  [/metronidazole|flagyl|tinidazole/i, 'مضاد حيوي', 'بعد الأكل. طعم معدني في الفم أمر معروف ويزول.'], [/doxycycline|vibramycin/i, 'مضاد حيوي', 'مع كوب ماء كامل وأنت جالس، ولا تستلقِ بعده نصف ساعة. احمِ جلدك من الشمس.'],
+  [/nitrofurantoin/i, 'مضاد حيوي للمجاري البولية', 'مع الأكل. يغيّر لون البول.'],
+  [/paracetamol|panadol|acetaminophen|\badol\b/i, 'مسكن وخافض حرارة', 'لا تتجاوز 4 غرامات في اليوم من كل الأدوية التي تحتويه، ومنها أدوية الزكام.'],
+  [/ibuprofen|brufen|diclofenac|voltaren|olfen|naproxen|meloxicam|mobic|celecoxib|celebrex|etoricoxib|arcoxia|indomethacin|ketoprofen/i, 'مسكن ومضاد التهاب', 'بعد الأكل ولأقصر مدة. يرفع الضغط ويؤذي الكلى والمعدة: لا تكرره من نفسك.'],
+  [/tramadol|codeine|solpadeine/i, 'مسكن قوي', 'قد يسبب نعاساً: لا تقُد السيارة. لا تزد الجرعة.'],
+  [/prednisolone|prednisone|dexamethasone|decadron|methylprednisolone|medrol/i, 'كورتيزون', 'صباحاً بعد الأكل. لا توقفه فجأة إذا استعملته أكثر من أسبوعين. يرفع السكر.'],
+  [/allopurinol|zyloric|febuxostat|adenuric/i, 'لخفض حامض اليوريك (النقرس)', 'اشرب ماءً كثيراً. طفح جلدي: أوقفه وراجع الطبيب فوراً.'], [/colchicine/i, 'للنقرس', 'الإسهال يعني أن الجرعة زائدة: أوقفه واتصل بالطبيب.'],
+  [/methotrexate/i, 'للمفاصل أو الجلد', 'مرة واحدة في الأسبوع فقط — لا تأخذه كل يوم أبداً. يحتاج فحص الدم والكبد دورياً. لا يؤخذ في الحمل.'],
+  [/hydroxychloroquine|plaquenil/i, 'للمفاصل والمناعة', 'بعد الأكل. يحتاج فحص العين سنوياً.'], [/alendron|fosamax|risedron|ibandron/i, 'لهشاشة العظام', 'صباحاً على الريق مع كوب ماء كامل، وابقَ واقفاً أو جالساً نصف ساعة قبل الأكل.'],
+  [/ferrous|\biron\b|fefol|ferro|feroglobin/i, 'حديد لفقر الدم', 'يُمتص أفضل على معدة فارغة أو مع عصير حامض، لا مع الشاي أو الحليب. يجعل البراز أسود، وهذا طبيعي.'],
+  [/vit(amin)? ?d|cholecalciferol|devarol/i, 'فيتامين د', 'مع وجبة فيها دهون. التزم بالموعد المكتوب: كبسولات 50000 لا تؤخذ كل يوم.'], [/\bb ?-?12\b|cobalamin|neurobion|neurorubin/i, 'فيتامين ب12 للأعصاب والدم', ''], [/folic/i, 'حامض الفوليك', ''], [/^\W*calcium|calcium carbonate|caltrate/i, 'كالسيوم للعظام', 'مع الأكل، وبعيداً عن دواء الغدة 4 ساعات.'],
+  [/salbutamol|ventolin/i, 'بخاخ يوسّع القصبات عند الضيق', 'للحاجة. إن احتجته أكثر من مرتين في الأسبوع فأخبر الطبيب.'], [/symbicort|seretide|foster|budesonide|fluticasone|pulmicort|beclomet/i, 'بخاخ يمنع نوبات الربو', 'استعمله يومياً كما كُتب ولو كنت بخير، واغسل فمك بالماء بعده.'], [/montelukast|singulair/i, 'للربو والحساسية', 'مساءً. تغيّر في المزاج أو النوم: أخبر الطبيب.'],
+  [/cetirizine|zyrtec|loratadine|claritin|desloratadine|fexofenadine|levocetirizine|chlorphen/i, 'للحساسية', 'قد يسبب نعاساً.'],
+  [/gabapentin|neurontin|pregabalin|lyrica/i, 'لآلام الأعصاب', 'قد يسبب نعاساً ودواراً: لا تقُد السيارة حتى تعرف أثره. لا توقفه فجأة.'], [/amitriptyline|tryptizol|duloxetine|cymbalta/i, 'لآلام الأعصاب أو المزاج', 'لا توقفه فجأة. قد يسبب جفاف الفم.'],
+  [/sertraline|escitalopram|cipralex|citalopram|fluoxetine|prozac|paroxetine|venlafaxine/i, 'للقلق أو الاكتئاب', 'يحتاج أسبوعين إلى أربعة ليظهر أثره. لا توقفه فجأة. إذا ساءت حالتك أو جاءتك أفكار مؤذية فاتصل بالطبيب فوراً.'],
+  [/carbamazepine|tegretol|valpro|depakine|levetiracetam|keppra|lamotrigine|phenytoin/i, 'للصرع', 'لا تنسَ أي جرعة ولا توقفه من نفسك.'], [/tamsulosin|omnic|alfuzosin|doxazosin/i, 'للبروستات', 'انهض ببطء: قد يسبب دواراً.'],
+  [/loperamide|imodium/i, 'للإسهال', 'لا يؤخذ مع الحرارة أو الدم في البراز.'], [/mebeverine|duspatalin|hyoscine|buscopan/i, 'لمغص القولون', 'قبل الأكل بربع ساعة.'], [/lactulose|duphalac|macrogol|bisacodyl/i, 'للإمساك', 'اشرب ماءً كافياً.']
+];
+function E(t, c, x) { var e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; }
+function when(m) {
+  var t = m.replace(/\s+/g, ' '), three = /ثلاث|3\s*مرات|\d\s*[*xX×]\s*3(?!\d)|\btds\b|\btid\b|كل ?8/i.test(t), two = /مرتين|2\s*مرة|\d\s*[*xX×]\s*2(?!\d)|\bbid\b|\bbd\b|كل ?12|صباحا? ?و ?مساء/i.test(t);
+  var prn = /عند الحاجة|عند اللزوم|prn/i.test(t), wk = /[اأ]سبوعي|كل [اأ]سبوع|weekly/i.test(t), am = /صباح|الفطور|فطور/.test(t), no = /ظهر|الغداء|غداء/.test(t), pm = /مساء|ليل|العشاء|عشاء|النوم/.test(t), one = /مرة واحدة|يومي|\d\s*[*xX×]\s*1\b|daily|\bod\b/i.test(t);
+  var txt = wk ? 'مرة في الأسبوع' : three ? 'ثلاث مرات يومياً' : two ? 'مرتين يومياً' : prn ? 'عند الحاجة' : one || am || no || pm ? 'مرة واحدة يومياً' : '';
+  var meal = /فارغ|الريق|قبل/.test(t) && !/قبل النوم/.test(t) ? (/فارغ|الريق/.test(t) ? 'على معدة فارغة' : 'قبل الأكل') : /بعد (ال)?[اأ]كل|بعد الطعام/.test(t) ? 'بعد الأكل' : /مع (ال)?[اأ]كل|مع الطعام/.test(t) ? 'مع الأكل' : /قبل النوم/.test(t) ? 'قبل النوم' : '';
+  var s = wk || prn ? null : three ? [1, 1, 1] : two ? [1, 0, 1] : am || no || pm ? [am, no, pm] : null;
+  return { txt: txt, meal: meal, s: s };
+}
+function day(d) { return new Date(d + 'T12:00:00').toLocaleDateString('ar-IQ', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }); }
+function show() {
+  var A = document.getElementById('a'), d; A.textContent = '';
+  try { d = read(location.hash.slice(1)); } catch (e) { A.appendChild(E('h1', '', 'تعليمات الأدوية')); A.appendChild(E('p', '', 'هذه الصفحة تُفتح من الرمز المطبوع على الوصفة. صوّر الرمز بكاميرا الهاتف مرة أخرى وهو كامل وواضح.')); return; }
+  A.appendChild(E('h1', '', 'تعليمات الأدوية')); A.appendChild(E('div', 'm', [d[0], d[1] && 'وصفة ' + day(d[1])].filter(Boolean).join(' · ')));
+  var say = [], btn = E('button', '', '🔊 اسمع التعليمات'); if (window.speechSynthesis) { var bx = E('div', 'c'); bx.appendChild(btn); A.appendChild(bx); }
+  d.slice(3).forEach(function (m, i) {
+    var c = E('div', 'c'), ar = m.search(/[\u0600-\u06ff]/), name = (ar > 3 ? m.slice(0, ar) : m).trim(), how = ar > 3 ? m.slice(ar).trim() : '', w = when(m), info = DRUG.filter(function (x) { return x[0].test(name); }).slice(0, 3), use = info.map(function (x) { return x[1]; }).filter(function (x, j, l) { return l.indexOf(x) === j; }).join('، '), tips = info.map(function (x) { return x[2]; }).filter(Boolean);
+    c.appendChild(E('div', 'n', (i + 1) + '. ' + name)); if (use) c.appendChild(E('div', 'u', use));
+    var line = [w.txt, w.meal].filter(Boolean).join(' — '); if (line) c.appendChild(E('div', 'h', line)); if (how) c.appendChild(E('div', 'm', 'كما كتبه الطبيب: ' + how));
+    if (w.s) { var t = E('div', 't'); [['🌅', 'صباحاً'], ['☀️', 'ظهراً'], ['🌙', 'مساءً']].forEach(function (x, j) { var q = E('div', w.s[j] ? 'on' : ''); q.appendChild(E('i', '', w.s[j] ? '✔' : x[0])); q.appendChild(document.createTextNode(x[1])); t.appendChild(q); }); c.appendChild(t); }
+    tips.forEach(function (x) { c.appendChild(E('div', 'w', x)); });
+    A.appendChild(c); say.push('الدواء ' + (i + 1) + '، ' + name + '. ' + [use, line || how].concat(tips).filter(Boolean).join('. '));
+  });
+  if (d[2]) { var f = E('div', 'c'); f.appendChild(E('div', 'm', 'موعد المراجعة')); f.appendChild(E('div', 'f', day(d[2]))); A.appendChild(f); say.push('موعد المراجعة ' + day(d[2])); }
+  A.appendChild(E('p', 'm', 'المعتمد هو ما كتبه الطبيب على الوصفة وما قاله لك. المعلومات هنا عامة ومختصرة ولا تذكر كل الآثار الجانبية. إذا نسيت جرعة فلا تضاعف التالية. عند أي أعراض شديدة راجع الطوارئ.'));
+  A.appendChild(E('p', 'm', 'لا يوجد اسمك في هذه الصفحة، وما تراه مكتوب في الرمز نفسه ولم يُرسل إلى أي مكان.'));
+  btn.onclick = function () {
+    if (speechSynthesis.speaking) { speechSynthesis.cancel(); btn.textContent = '🔊 اسمع التعليمات'; return; }
+    var v = speechSynthesis.getVoices().filter(function (x) { return /^ar/i.test(x.lang); })[0];
+    say.forEach(function (s, i) { var u = new SpeechSynthesisUtterance(s); u.lang = v ? v.lang : 'ar-SA'; if (v) u.voice = v; u.rate = .9; if (i === say.length - 1) u.onend = function () { btn.textContent = '🔊 اسمع التعليمات'; }; speechSynthesis.speak(u); }); btn.textContent = '⏹ أوقف القراءة';
+  };
+}
+window.addEventListener('hashchange', show); show();
+</script></body></html>

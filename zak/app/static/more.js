@@ -583,6 +583,7 @@ EXTRA_TABS.health = async (pane, card) => {
       ['Full copy on the server', h.snapshot_t ? ok(Date.now() / 1000 - h.snapshot_t < 6 * 3600, agoMin(h.snapshot_t)) : '<span class="muted">not since the program started</span>'],
       ['Daily backup on Google Drive', h.drive_last_ms ? ok(Date.now() - h.drive_last_ms < 26 * 3600e3, agoMin(h.drive_last_ms / 1000)) : ok(false, 'none')],
       ['Local backup', h.local_error ? ok(false, esc(h.local_error)) : ok(!!h.local_last, esc(h.local_last || 'none'))],
+      ...(window.NEW && NEW.health(h) ? [NEW.health(h)] : []),
       ['Error summary to support (hourly)', h.diag_error ? ok(false, esc(h.diag_error)) : h.diag_last ? ok(true, esc(h.diag_last)) : '<span class="muted">not sent yet</span>'],
       ['Errors today', errs.length ? errs.map(([k, n]) => esc(k) + ' ' + n).join(' · ') + ' — <a href="#/settings?tab=errors">error log</a>' : ok(true, 'none')],
       ['Program', esc(h.pc || '') + ' · version ' + esc(h.ver || '?') + (h.update ? ' · update: ' + esc(h.update) : '')],

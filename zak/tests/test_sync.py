@@ -12,7 +12,8 @@ T = datetime.date.today().isoformat()
 day = lambda n: (datetime.date.today() + datetime.timedelta(days=n)).isoformat()
 D, C = {}, {}                 # devices, their doctor's page
 JPG = base64.b64encode(b'\xff\xd8\xff\xe0' + b'another test picture ' * 500).decode()
-ID_TABLES = ['patients', 'visits', 'visit_meds', 'labs', 'files', 'links', 'rx_templates', 'users']
+ID_TABLES = ['patients', 'visits', 'visit_meds', 'labs', 'files', 'links', 'rx_templates', 'users', 'trash', 'history', 'orders', 'vaccines', 'home']
+FEATS = 'trash history waits orders vaccines homebp monthly bktest'.split()
 LOCAL = {'drugs': {'id'}, 'diagnoses': {'id'}}
 
 
@@ -53,7 +54,7 @@ APPT = 'uid, date, time, seq, patient_id, CASE WHEN patient_id IS NULL THEN name
 def differ(a, b):
     """what the two devices do not have in common"""
     out = []
-    for t in ID_TABLES + ['drugs', 'diagnoses', 'vocab', 'lab_tests']:
+    for t in ID_TABLES + ['drugs', 'diagnoses', 'vocab', 'lab_tests', 'appt_times']:
         x, y = rows(a, t), rows(b, t)
         if x != y:
             out.append('%s: only %s has %s · only %s has %s' % (t, a.name, [i for i in x if i not in y][:3], b.name, [i for i in y if i not in x][:3]))
@@ -101,6 +102,7 @@ def new(c, name, **k):
 def test_new_clinic():
     a = device('A', 8821).start(90)
     C['A'] = a.setup()
+    ok(C['A'].put('meta', {'f_' + f: '1' for f in FEATS}))               # the features of «What's new», switched on by the doctor
     p = new(C['A'], 'اول مريض', phone='07701234567')
     v = ok(C['A'].post('visit', {'patient_id': p, 'complaint': 'Cough', 'meds': ['AMOXIL 500 MG'], 'commit_meds': 1}))['id']
     ok(C['A'].post('lab', {'patient_id': p, 'code': 'HBA1C', 'value': 6.5}))
@@ -115,6 +117,7 @@ def test_second_device():
     C['Bs'] = Client(8822, '3333')
     same('A', 'B')
     assert not differ(D['A'], b)
+    assert [f['id'] for f in ok(C['B'].get('news'))['features'] if f['on']] == [f['id'] for f in ok(C['A'].get('news'))['features'] if f['id'] in FEATS], 'the switches did not reach the second device'
 
 
 def test_both_ways_and_fast():
@@ -127,6 +130,44 @@ def test_both_ways_and_fast():
     wait_for(lambda: D['A'].db('SELECT allergies FROM patients WHERE id=?', pid)[0]['allergies'] == 'Penicillin', 40)
     print('      A → B %.1f s, B → A %.1f s' % (t1 - t0, time.time() - t1))
     same('A', 'B')
+
+
+def test_new_features_on_two_devices():
+    p = new(C['A'], 'مريض الميزات', phone='07700000001')
+    v = ok(C['A'].post('visit', {'patient_id': p, 'complaint': 'old complaint', 'meds': ['ASPIRIN 81 MG'], 'commit_meds': 1, 'follow_up': day(9)}))['id']
+    ok(C['A'].post('lab', {'patient_id': p, 'visit_id': v, 'code': 'HB', 'value': 11}))
+    ok(C['A'].post('vaccine', {'patient_id': p, 'name': 'Influenza'}))
+    ok(C['A'].post('home', {'patient_id': p, 'rows': [{'date': T, 'kind': 'bp', 'slot': 'am', 'v1': 140, 'v2': 90}]}))
+    ok(C['A'].post('orders', {'patient_id': p, 'visit_id': v, 'kind': 'lab', 'items': ['TSH', 'GUE']}))
+    x = ok(C['A'].post('appt', {'patient_id': p, 'name': 'مريض الميزات', 'date': T}))['id']
+    ok(C['A'].put('appt/%d' % x, {'status': 'waiting'}))
+    same('A', 'B')
+    find = lambda n: D[n].db("SELECT id FROM patients WHERE name='مريض الميزات' ORDER BY id DESC")[0]['id']
+    q = find('B')
+    ok(C['Bs'].put('appt/%d' % D['B'].db("SELECT id FROM appointments WHERE patient_id=? AND date=?", q, T)[0]['id'], {'status': 'in'}))
+    w = ok(C['B'].get('patient/%d' % q))['visits'][0]['id']
+    ok(C['B'].put('visit/%d' % w, {'complaint': 'another text by B'}))                        # another device: another sitting
+    ok(C['B'].put('patient/%d' % q, {'phone': '07700000002'}))
+    same('A', 'B')
+    h = ok(C['A'].get('history/%d' % p))
+    assert {(r['field'], r['old']) for r in h} == {('complaint', 'old complaint'), ('phone', '07700000001')}, h
+    assert set(D['A'].db('SELECT st FROM appt_times ORDER BY st')[i]['st'] for i in range(2)) == {'waiting', 'in'}
+    ok(C['A'].post('history/%d' % next(r['id'] for r in h if r['field'] == 'complaint')))
+    same('A', 'B')
+    assert ok(C['B'].get('patient/%d' % q))['visits'][0]['complaint'] == 'old complaint'
+    # deleted on one device, brought back on the other
+    ok(C['A'].delete('patient/%d' % p))
+    same('A', 'B')
+    assert not D['B'].db("SELECT 1 FROM patients WHERE name='مريض الميزات'")
+    t = ok(C['B'].get('trash'))
+    ok(C['B'].post('trash/%d' % next(r['id'] for r in t if r['title'] == 'مريض الميزات')))
+    same('A', 'B')
+    p = find('A')
+    d = ok(C['A'].get('patient/%d' % p))
+    assert d['visits'][0]['meds'] == ['ASPIRIN 81 MG'] and d['visits'][0]['complaint'] == 'old complaint' and d['labs'][0]['visit_id'] == d['visits'][0]['id'], d
+    assert [o['item'] for o in d['orders']] == ['TSH', 'GUE'] and ok(C['A'].get('vaccines/%d' % p))[0]['name'] == 'Influenza' and ok(C['A'].get('home/%d' % p))[0]['v1'] == 140
+    assert {a['date'] for a in d['appointments']} == {T, day(9)}, d['appointments']
+    assert len(ok(C['A'].get('history/%d' % p))) == 3 and not ok(C['A'].get('trash'))
 
 
 def test_same_numbers_without_internet():
@@ -452,11 +493,19 @@ def test_everything_at_once():
                 elif z < .92:
                     a = d.db('SELECT id FROM appointments WHERE deleted=0 ORDER BY RANDOM() LIMIT 1')
                     a and c.put('appt/%d' % a[0]['id'], {'status': r.choice(['waiting', 'in', 'done', '']), 'weight': r.randrange(40, 120)})
-                elif z < .94:
+                elif z < .925:
+                    c.post('vaccine', {'patient_id': r.choice(ps), 'name': 'V%d' % k})
+                    c.post('orders', {'patient_id': r.choice(ps), 'visit_id': r.choice(vs), 'kind': 'lab', 'items': ['T%d' % k]})
+                elif z < .932:
+                    c.post('home', {'patient_id': r.choice(ps), 'rows': [{'date': day(-r.randrange(9)), 'kind': 'glu', 'slot': 'fast', 'v1': 90 + r.randrange(90)}]})
+                elif z < .937:
+                    t = d.db('SELECT id FROM trash ORDER BY RANDOM() LIMIT 1')
+                    t and c.post('trash/%d' % t[0]['id'])
+                elif z < .95:
                     c.delete('visit/%d' % r.choice(vs))
-                elif z < .95 and len(ps) > 8:
+                elif z < .96 and len(ps) > 8:
                     c.delete('patient/%d' % r.choice(ps))
-                elif z < .97 and len(ps) > 8:
+                elif z < .975 and len(ps) > 8:
                     c.post('merge', {'keep': ps[0], 'drop': ps[1]})
                 else:
                     c.put('patient/%d' % r.choice(ps), {'chronic': '%s%d' % (n, k)})
@@ -508,7 +557,7 @@ def clean(t):
     return f
 
 
-TESTS = [clean(t) for t in (test_new_clinic, test_second_device, test_both_ways_and_fast, test_same_numbers_without_internet, test_numbers_that_change_hands,
+TESTS = [clean(t) for t in (test_new_clinic, test_second_device, test_both_ways_and_fast, test_new_features_on_two_devices, test_same_numbers_without_internet, test_numbers_that_change_hands,
          test_written_while_deleted_elsewhere, test_empty_visit_left, test_answers_lost_on_the_way,
          test_follow_up_changed_elsewhere, test_two_bookings_same_day, test_secretary_measures, test_clock_ahead,
          test_power_cut_and_start_without_internet, test_damaged_database, test_older_backup_put_back, test_folder_copied, test_pictures, test_sync_code_renewed, test_third_device_later,

@@ -324,6 +324,7 @@ async function loadLists() {
     await api('POST', '/api/vocab', { kind: 'labreq', items: LAB_REQ }); await api('PUT', '/api/meta', { labreq_seeded: '2' });
     L = await api('GET', '/api/lists');
   }
+  if (window.NEW) NEW.lists();
 }
 function showSetup(me) {
   $('#top').classList.add('hidden');
@@ -395,6 +396,7 @@ function startApp() {
   if (dr()) { cloudDot(); healthCheck(); } else $('#cloud').classList.add('hidden');
   decorateNav();
   document.body.classList.toggle('sec', ME.role !== 'doctor');
+  if (window.NEW) NEW.lists();
   if (window.pcCheck) pcCheck();
   $('#who').textContent = ME.name + ' ⏻';
   $('#who').onclick = async () => {
@@ -514,7 +516,7 @@ async function viewToday(v, date, quiet) {
   const counts = {}; rows.forEach(r => counts[r.status || ''] = (counts[r.status || ''] || 0) + 1);
   v.innerHTML = `<div class="card"><h3>Appointments &amp; waiting list
 
-      <span class="sp"></span><span class="muted small" style="text-transform:none">${rows.length} patients · ${Object.entries(counts).map(([k, n]) => ST[k] + ' ' + n).join(' · ')}</span></h3>
+      <span class="sp"></span>${window.NEW ? NEW.waitAvg(rows) : ''}<span class="muted small" style="text-transform:none">${rows.length} patients · ${Object.entries(counts).map(([k, n]) => ST[k] + ' ' + n).join(' · ')}</span></h3>
     ${dayBar(date)}
     <div class="row" style="margin-bottom:10px">
       <label class="grow" style="max-width:420px">Patient (search existing, or type a new name)<input id="ap_name" data-lang="ar" dir="rtl" autocomplete="off"></label>
@@ -528,7 +530,7 @@ async function viewToday(v, date, quiet) {
       <td class="muted">${i + 1}</td><td style="white-space:nowrap">${esc(fmtTime(r.time))}</td>
       <td>${apptBadges(r)}${r.patient_id ? `${avatar(r.pname)}<a href="#/p/${r.patient_id}" class="ar">${esc(r.pname)}</a>${r.nvisits ? ` <small class="muted">${r.nvisits} visits</small>` : ' <small class="muted">new</small>'}${r.new_files && ME.role === 'doctor' ? `<span class="appt-new" title="Result sheets brought by the secretary, not opened yet">📎 ${r.new_files} new result${r.new_files > 1 ? 's' : ''}</span>` : ''}` : `<span class="ar">${esc(r.name || '')}</span> <button class="link small" data-reg="${r.id}">register</button>`}</td>
       <td>${esc(r.age != null ? r.age : '')}</td><td class="vtd"><input class="wt" data-wt inputmode="decimal" data-lang="en" value="${r.weight != null ? r.weight : ''}" placeholder="kg" style="width:60px"><input class="wt" data-vt="bp" inputmode="numeric" data-lang="en" value="${r.bp_sys ? r.bp_sys + '/' + (r.bp_dia || '') : ''}" placeholder="BP" title="Blood pressure, e.g. 130/80 — goes into the visit" style="width:74px"><input class="wt" data-vt="rbs" inputmode="decimal" data-lang="en" value="${r.rbs != null ? r.rbs : ''}" placeholder="RBS" title="Random blood sugar (mg/dL) — goes into the visit" style="width:58px"></td><td>${esc(r.pphone || r.phone || '')}</td><td dir="auto">${esc(r.note || '')}</td>
-      <td><span class="status st-${r.status || ''}">${ST[r.status || '']}</span></td>
+      <td><span class="status st-${r.status || ''}">${ST[r.status || '']}</span>${window.NEW ? NEW.wait(r) : ''}</td>
       <td class="stbtns" style="white-space:nowrap">
         ${r.status !== 'waiting' && r.status !== 'in' && r.status !== 'done' ? `<button data-st="waiting">Arrived</button>` : ''}
         ${ME.role === 'doctor' && r.patient_id && r.status !== 'done' ? `<button data-st="in" class="primary">Start visit</button>` : ''}
@@ -554,6 +556,7 @@ async function viewToday(v, date, quiet) {
   $('#ap_add').onclick = add;
   $('#waTom').onclick = () => waTomorrow(addDays(date, 1));
   renderRecall(v, date);
+  if (window.NEW) NEW.today(date);
   $$('#ap_name,#ap_phone,#ap_time,#ap_note').forEach(i => i.addEventListener('keydown', e => { if (e.key === 'Enter' && $('#combo').classList.contains('hidden')) add(); }));
   $('#tb').addEventListener('change', async e => {
     const vt = e.target.dataset.vt;
@@ -687,7 +690,7 @@ async function viewPatientForm(v, pid, params = {}) {
   });
   $('#save').onclick = () => save(false);
   const sb = $('#saveBook'); if (sb) sb.onclick = () => save(true);
-  const del = $('#del'); if (del) del.onclick = async () => { if (confirm('Delete this patient and ALL his visits and labs? This cannot be undone.')) { await api('DELETE', '/api/patient/' + pid); location.hash = '#/today'; } };
+  const del = $('#del'); if (del) del.onclick = async () => { if (confirm('Delete this patient and ALL his visits and labs?' + (window.NEW && NEW.on('trash') ? ' (He stays 30 days in the recycle bin.)' : ' This cannot be undone.'))) { await api('DELETE', '/api/patient/' + pid); if (window.NEW) NEW.deleted(); location.hash = '#/today'; } };
 }
 function addLine(sel, text) { const t = $(sel); const ls = t.value.split('\n').map(x => x.trim()).filter(Boolean); if (!ls.includes(text)) ls.push(text); t.value = ls.join('\n'); }
 function replaceLastLine(sel, text) { const t = $(sel); const ls = t.value.split('\n'); ls[ls.length - 1] = text; t.value = ls.join('\n') + '\n'; t.focus(); }
@@ -841,6 +844,7 @@ async function viewPatient(v, pid, params) {
   renderFiles();
   renderWeight(); renderFamHx();
   if (vid) openVisit(vid); else $('#vedit').innerHTML = '<div class="card vempty">🩺 No visits yet.<br>Press <b>➕ New visit</b> to start.</div>';
+  if (window.NEW) NEW.patient();
   ptFit(); setTimeout(ptFit, 300);
   const paste = e => {   // Ctrl+V of a screenshot / scanned image attaches it to the file
     if ($('#modal').classList.contains('hidden') === false) return;
@@ -995,9 +999,10 @@ function openVisit(vid) {
   $('#pRx').onclick = printRx; $('#pLab').onclick = labRequestDialog; $('#pEcho').onclick = echoDialog; $('#pImg').onclick = () => imagingDialog(); $('#pFree').onclick = freeLetterDialog; $('#pRep').onclick = reportDialog; $('#pRef').onclick = referralDialog; $('#pSick').onclick = sickDialog; $('#pSum').onclick = printSummaryAr; $('#pAi').onclick = aiPlan; $('#pChat').onclick = aiChatOpen;
   $('#addLabs').onclick = () => addLabsDialog(x.date);
   $('#toCalc').onclick = () => location.hash = '#/calc?p=' + p.id + '&v=' + x.id;
-  $('#delV').onclick = async () => { if (!confirm('Delete this visit (' + dmy(x.date) + ')?')) return; await saveVisitNow(); await api('DELETE', '/api/visit/' + x.id); location.hash = '#/p/' + p.id; };
+  $('#delV').onclick = async () => { if (!confirm('Delete this visit (' + dmy(x.date) + ')?')) return; await saveVisitNow(); await api('DELETE', '/api/visit/' + x.id); if (window.NEW) NEW.deleted(); location.hash = '#/p/' + p.id; };
   const tn = $('#togNotes', root);
   if (tn) tn.onclick = () => { const ta = $('#notesTa', root); const show = ta.style.display === 'none'; ta.style.display = show ? '' : 'none'; tn.textContent = show ? 'Hide original old note' : 'Show original old note'; };
+  if (window.NEW) NEW.visit();
   if (today && !x.complaint && !x.legacy) setTimeout(() => { const f = $('[data-k=bp_sys]', root); f && f.focus(); }, 50);
 }
 // the file again from the program (a picture or a result was added). pid: only if this patient is still the one on the screen
@@ -1054,6 +1059,7 @@ function renderFiles() {
       <div>${f.kind ? `<span class="kd">${esc(f.kind)}</span>` : ''}<b>${esc(f.title || f.name || '')}</b> <span class="muted small">${dmy(f.date)}</span></div>
       ${f.conclusion ? `<div class="oc">${esc(f.conclusion)}</div>` : `<div class="small">${esc(f.findings.slice(0, 220))}${f.findings.length > 220 ? '…' : ''}</div>`}</div>`).join('')}</div>` : ''}`;
   $$('.freps [data-f]').forEach(t => t.onclick = () => fileDialog(fs.find(f => f.id === +t.dataset.f)));
+  if (window.NEW) NEW.files();
   $('#fUp').onchange = e => { uploadFiles(Array.from(e.target.files)); e.target.value = ''; };
   if ($('#fCam')) $('#fCam').onclick = () => { const at = nowOpen(); if (window.A4Cam) A4Cam.open(f => f && uploadFiles([f], at)); };
   const d = $('#fDrop');
@@ -1629,6 +1635,7 @@ function viewPatientBasic(v, d) {
   $('#sUp').onchange = $('#sCam').onchange = e => { const fs = Array.from(e.target.files); if (e.target.value) e.target.value = ''; return sendPics(fs); };
   $('#sCamB').onclick = () => window.A4Cam ? A4Cam.open(f => f && sendPics([f])) : $('#sCam').click();
   $('#bk').onclick = () => once('appt', async () => { const day = $('#bd').value; await api('POST', '/api/appt', { date: day, time: $('#bt').value, note: $('#bn').value, patient_id: p.id, name: p.name, phone: p.phone }, 30); toast('Booked'); location.hash = '#/today?date=' + day; });
+  if (window.NEW) NEW.basic(d);
 }
 
 /* ============================================================ printing
@@ -1777,8 +1784,9 @@ async function printRx() {
   await saveVisitNow();
   const x = curVisit(), meds = currentMeds(); if (!x) return;
   if (!meds.length) return toast('No medications to print', true);
-  printDoc(x.date, `<ol>${meds.map(m => `<li dir="auto">${esc(m)}</li>`).join('')}</ol>
-    ${x.follow_up ? `<p style="margin-top:5mm;text-align:right" class="ar">موعد المراجعة: ${dmy(x.follow_up)}</p>` : ''}`, { rx: true });
+  const here = onPage(), qr = window.NEW ? await NEW.rxQr(x, meds) : ''; if (!here()) return;
+  printDoc(x.date, `<ol${meds.length > 9 ? ' style="padding-left:8.5mm"' : ''}>${meds.map(m => `<li dir="auto">${esc(m)}</li>`).join('')}</ol>
+    ${x.follow_up ? `<p style="margin-top:5mm;text-align:right" class="ar">موعد المراجعة: ${dmy(x.follow_up)}</p>` : ''}${qr}`, { rx: true });
 }
 const LAB_REQ = ['CBC', 'ESR', 'CRP', 'FBS', 'RBS', 'HbA1c', 'Lipid profile', 'Blood urea', 'S. creatinine', 'Electrolytes (Na, K)', 'Liver function tests', 'AST', 'ALT', 'ALP', 'GGT', 'S. bilirubin', 'S. albumin', 'Uric acid', 'S. calcium',
   'TSH', 'Free T4', 'Ferritin', 'Serum iron / TIBC', 'Vitamin D', 'Vitamin B12', 'Urine albumin/creatinine ratio', 'GUE', 'GSE', 'H. pylori stool antigen', 'Urea breath test',
@@ -1819,6 +1827,7 @@ function labRequestDialog(pre) {
     if (!sel.length) return toast('Type at least one test', true);
     api('POST', '/api/vocab', { kind: 'labreq', items: sel }).then(loadLists).catch(() => { });
     localStorageSet('lrDx', $('#lrDx').checked ? '1' : '0');
+    if (window.NEW) NEW.ordered('lab', sel);
     printDoc(x.date, `<h1>Laboratory request</h1><p>Kindly do the following investigations:</p>
       <ol style="columns:${sel.length > 8 ? 2 : 1}">${sel.map(t => `<li>${esc(t)}</li>`).join('')}</ol>
       ${$('#lrDx').checked && x.diagnosis ? `<p style="margin-top:3mm"><b>Clinical information:</b> ${esc(x.diagnosis.replace(/\n/g, ', '))}</p>` : ''}${sig(false)}`);
@@ -1874,6 +1883,7 @@ function letterDialog(kind) {
   $('#lgP').onclick = async () => {
     await saveVisitNow();
     const ar = $('#lgL').value === 'ar', to = $('#lgTo').value.trim(), dir = ar ? 'rtl' : 'ltr', al = ar ? 'right' : 'left';
+    if (kind === 'echo' && window.NEW) NEW.ordered('img', ['Echocardiography']);
     const ttl = kind === 'free' ? ($('#lgTitle').value.trim() || (ar ? titles.free[1] : titles.free[2])) : (ar ? titles[kind][1] : titles[kind][2]);
     if (kind === 'free') localStorageSet('lgTitle', $('#lgTitle').value.trim());
     printDoc(curVisit().date, `<h1>${esc(ttl)}</h1>${to ? `<p dir="${dir}" style="text-align:${al}"><b>${ar ? 'إلى: ' : 'To: '}${esc(to)}</b></p>` : ''}
@@ -1915,6 +1925,7 @@ function imagingDialog(kind) {
     if (!area) return toast('Choose the area / study', true);
     const con = k !== 'us' && $('#imC').checked, q = $('#imQ').value.trim(), inf = $('#imI').value.trim();
     const study = `${IMG_KINDS[k][0]} — ${area}${k !== 'us' ? (con ? ' (with contrast)' : ' (without contrast)') : ''}`;
+    if (window.NEW) NEW.ordered('img', [study]);
     printDoc(x.date, `<h1>${esc(IMG_KINDS[k][0])} request${$('#imU').checked ? ' — URGENT' : ''}</h1><p>Kindly perform: <b>${esc(study)}</b></p>
       ${inf ? `<p><b>Clinical information:</b> ${esc(inf)}</p>` : ''}${q ? `<p><b>Question:</b> ${esc(q)}</p>` : ''}
       ${con && cr ? `<p>Creatinine ${esc(cr.value)} mg/dL (${dmy(cr.date)})${eg ? ', eGFR ' + Math.round(eg) : ''}${p.allergies ? ' · Allergies: ' + esc(p.allergies) : ''}</p>` : ''}${sig(false)}`);
@@ -2059,8 +2070,9 @@ async function viewSettings(v, params = {}) {
     v.innerHTML = `<div class="card" style="max-width:500px"><h3>My PIN</h3>${pinBox()}</div>`;
     return bindPin();
   }
-  const tab = SET_TABS.some(t => t[0] === params.tab) ? params.tab : (localStorageGet('setTab') || 'clinic');
-  v.innerHTML = `<div class="tabsview"><nav class="vtabs card">${SET_TABS.map(([k, l]) => `<button data-tab="${k}">${ic(TAB_ICON[k] || 'dot')}<span>${l}</span></button>`).join('')}</nav><div id="setPane"></div></div>`;
+  let tab = SET_TABS.some(t => t[0] === params.tab) ? params.tab : (localStorageGet('setTab') || 'clinic');
+  if (window.NEW && !NEW.tab(tab)) tab = 'news';                  // (its feature is off)
+  v.innerHTML = `<div class="tabsview"><nav class="vtabs card">${SET_TABS.filter(t => !window.NEW || NEW.tab(t[0])).map(([k, l]) => `<button data-tab="${k}">${ic(TAB_ICON[k] || 'dot')}<span>${l}</span></button>`).join('')}</nav><div id="setPane"></div></div>`;
   $$('.vtabs [data-tab]').forEach(b => b.onclick = () => { history.replaceState(null, '', '#/settings?tab=' + b.dataset.tab); showSetTab(b.dataset.tab); });
   showSetTab(SET_TABS.some(t => t[0] === tab) ? tab : 'clinic');
 }

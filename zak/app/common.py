@@ -304,6 +304,22 @@ def init_schema(conn):
     conn.execute('CREATE INDEX IF NOT EXISTS ix_pat_online ON patients(online_uid)')
     conn.execute('CREATE TABLE IF NOT EXISTS sync_clinical (patient_id INTEGER PRIMARY KEY, h TEXT)')
     conn.execute('CREATE TABLE IF NOT EXISTS to_tidy (visit_id INTEGER, t INTEGER)')      # empty visits to remove later (server.tidy_visit)
+    # the features of 25/12/2026 (newfeats.py). A new table that the devices exchange goes into opsync.ID_TABLES and OWN
+    # (or KEY_TABLES), FK, and LATE
+    now = "created_at TEXT DEFAULT (datetime('now','localtime'))"
+    rid = 'id INT PRIMARY KEY NOT NULL DEFAULT (abs(random()) % 562949953421312 + 562949953421312)'         # (opsync.new_id)
+    conn.execute('CREATE TABLE IF NOT EXISTS trash (%s, kind TEXT, title TEXT, data TEXT, by TEXT, %s)' % (rid, now))
+    conn.execute('''CREATE TABLE IF NOT EXISTS history (%s, patient_id INTEGER NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+                    visit_id INTEGER REFERENCES visits(id) ON DELETE SET NULL, tbl TEXT, field TEXT, item TEXT, old TEXT, by TEXT, %s)''' % (rid, now))
+    conn.execute('''CREATE TABLE IF NOT EXISTS orders (%s, patient_id INTEGER NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+                    visit_id INTEGER REFERENCES visits(id) ON DELETE SET NULL, date TEXT, kind TEXT, item TEXT, done TEXT, by TEXT, %s)''' % (rid, now))
+    conn.execute('''CREATE TABLE IF NOT EXISTS vaccines (%s, patient_id INTEGER NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+                    date TEXT, name TEXT, dose TEXT, note TEXT, next TEXT, by TEXT, %s)''' % (rid, now))
+    conn.execute('''CREATE TABLE IF NOT EXISTS home (%s, patient_id INTEGER NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+                    date TEXT, kind TEXT, slot TEXT, v1 REAL, v2 REAL, source TEXT, by TEXT, %s)''' % (rid, now))
+    conn.execute('CREATE TABLE IF NOT EXISTS appt_times (uid TEXT NOT NULL, st TEXT NOT NULL, at INTEGER, day TEXT, PRIMARY KEY (uid, st))')
+    for t, cols in (('history', 'patient_id'), ('orders', 'patient_id'), ('vaccines', 'patient_id'), ('home', 'patient_id, date'), ('appt_times', 'day')):
+        conn.execute('CREATE INDEX IF NOT EXISTS ix_%s ON %s(%s)' % (t, t, cols))
     import uuid, time
     for (aid,) in conn.execute('SELECT id FROM appointments WHERE uid IS NULL').fetchall():
         conn.execute('UPDATE appointments SET uid=?, updated_at=? WHERE id=?', (uuid.uuid4().hex, int(time.time() * 1000), aid))
