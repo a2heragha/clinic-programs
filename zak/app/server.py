@@ -12,12 +12,16 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import errlog         # error log in data/logs and in the database
 errlog.setup(ROOT)
+import single          # one running program per folder: a second start only opens the browser
+if __name__ == '__main__':
+    single.take(ROOT)
 import updater          # silent update from GitHub before the program's own modules load
 if updater.boot(HERE, os.path.join(ROOT, 'config.json')) and __name__ == '__main__' and not os.environ.get('CLINIC_PHONE'):
     import subprocess
+    single.leave()
     sys.exit(subprocess.call([sys.executable] + sys.argv))      # run the updated program
 import relink
-from common import norm_name, norm_phone, connect, init_schema, hash_pin, check_pin, drug_caps
+from common import norm_name, norm_phone, connect, init_schema, hash_pin, check_pin, drug_caps, read_json, write_json
 import cloudsync
 import features
 import handoff
@@ -28,12 +32,11 @@ DEFAULT_CONFIG = {'port': 8080, 'db': 'data/clinic.db', 'backup_dir': 'backups',
 
 def load_config():
     cfg = dict(DEFAULT_CONFIG)
-    if os.path.exists(CONFIG_PATH):
-        with open(CONFIG_PATH, encoding='utf-8') as f:
-            cfg.update(json.load(f))
+    have = read_json(CONFIG_PATH)              # (a file damaged by a power cut: its spare copy, not a program that stops)
+    if have:
+        cfg.update(have)
     else:
-        with open(CONFIG_PATH, 'w', encoding='utf-8') as f:
-            json.dump(cfg, f, ensure_ascii=False, indent=2)
+        write_json(CONFIG_PATH, cfg, indent=2)
     return cfg
 
 
@@ -75,51 +78,107 @@ def usb_state():
     return {'path': d, 'present': True, 'last': last}
 
 
+PHONE = 'ANDROID_ROOT' in os.environ
+_backup_lock = threading.Lock()
+
+
+def backup_files(d):
+    """attached files not yet in the backup folder. One that cannot be copied is passed over (and tried next time): it
+    must not stop the others, nor the tidying of old backups. The phone keeps no second copy of its pictures: they are
+    on the clinic's PCs, and its room is limited."""
+    bad = []
+    if PHONE:                              # (second copies made by older versions: taken away where the picture itself is here)
+        for dp, _, fns in os.walk(os.path.join(d, 'files')):
+            for fn in fns:
+                rel = os.path.relpath(os.path.join(dp, fn), os.path.join(d, 'files'))
+                if os.path.isfile(os.path.join(FILES_DIR, rel)):
+                    try:
+                        os.remove(os.path.join(dp, fn))
+                    except OSError:
+                        pass
+        return bad
+    if not os.path.isdir(FILES_DIR):
+        return bad
+    for dp, _, fns in os.walk(FILES_DIR):
+        for fn in fns:
+            if fn.endswith('.part'):
+                continue
+            src_f = os.path.join(dp, fn)
+            dst_f = os.path.join(d, 'files', os.path.relpath(src_f, FILES_DIR))
+            try:
+                if not os.path.exists(dst_f):
+                    os.makedirs(os.path.dirname(dst_f), exist_ok=True)
+                    shutil.copyfile(src_f, dst_f + '.part')      # the content only: some disks refuse the file's marks
+                    os.replace(dst_f + '.part', dst_f)
+            except Exception as e:
+                bad.append('%s: %s' % (fn, e))
+    return bad
+
+
 def do_backup(tag='auto'):
     stamp = datetime.datetime.now().strftime('%Y-%m-%d_%H%M')
-    made = []
-    try:
-        src = db()
+    made, errs = [], []
+    with _backup_lock:                                  # (the button pressed while the automatic one runs)
         for d in (CFG['backup_dir'], CFG.get('backup_dir2') or ''):
             if not d:
                 continue
             d = d if os.path.isabs(d) else os.path.join(ROOT, d)
             try:
+                if d != (CFG['backup_dir'] if os.path.isabs(CFG['backup_dir']) else os.path.join(ROOT, CFG['backup_dir'])) \
+                        and not PHONE and not os.path.isdir(os.path.dirname(d) if os.path.dirname(d) else d):
+                    continue                            # the flash drive is not plugged in: not an error (usb_state says so)
                 os.makedirs(d, exist_ok=True)
                 path = os.path.join(d, 'clinic_%s_%s.db' % (stamp, tag))
                 part = path + '.part'                   # written under a temporary name: a power cut never leaves a broken backup
-                dst = sqlite3.connect(part)
-                src.backup(dst)
-                dst.execute('PRAGMA journal_mode=DELETE')   # one self-contained file
-                dst.close()
+                if os.path.exists(part):
+                    os.remove(part)
+                src, dst = db(), sqlite3.connect(part)
+                try:
+                    src.backup(dst)
+                    dst.execute('PRAGMA journal_mode=DELETE')   # one self-contained file
+                finally:
+                    dst.close()
+                    src.close()
                 os.replace(part, path)
                 made.append(path)
-                if os.path.isdir(FILES_DIR):              # attached files: copy the ones not yet in the backup folder
-                    for dp, _, fns in os.walk(FILES_DIR):
-                        for fn in fns:
-                            src_f = os.path.join(dp, fn)
-                            dst_f = os.path.join(d, 'files', os.path.relpath(src_f, FILES_DIR))
-                            if not os.path.exists(dst_f):
-                                os.makedirs(os.path.dirname(dst_f), exist_ok=True)
-                                shutil.copy2(src_f, dst_f)
-                files = sorted(f for f in os.listdir(d) if f.startswith('clinic_') and f.endswith('.db'))
-                for old in files[:-int(CFG.get('backup_keep', 30))]:
-                    os.remove(os.path.join(d, old))
-                BACKUP_STATE['error'] = None
+                bad = backup_files(d)
+                if bad:
+                    errs.append('%d attached file(s) not copied (%s)' % (len(bad), bad[0]))
             except Exception as e:
-                BACKUP_STATE['error'] = '%s: %s' % (d, e)
-        src.close()
-        BACKUP_STATE['last'] = datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
-    except Exception as e:
-        BACKUP_STATE['error'] = str(e)
+                errs.append('%s: %s' % (d, e))
+            try:                                        # old copies go, also when something above failed (the disk may be full)
+                files = sorted(f for f in os.listdir(d) if f.startswith('clinic_') and f.endswith('.db'))
+                for old in files[:-max(3, int(CFG.get('backup_keep', 30) if not PHONE else 5))]:
+                    os.remove(os.path.join(d, old))
+                for f in os.listdir(d):
+                    if f.endswith('.part') and time.time() - os.path.getmtime(os.path.join(d, f)) > 3600:
+                        os.remove(os.path.join(d, f))
+            except OSError:
+                pass
+        BACKUP_STATE['error'] = ' · '.join(errs) or None
+        if made:
+            BACKUP_STATE['last'] = datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
     return made
 
 
+def last_backup():
+    """the newest backup already in the folder — so the page does not warn «no backup» in the first moments of a start"""
+    try:
+        d = CFG['backup_dir'] if os.path.isabs(CFG['backup_dir']) else os.path.join(ROOT, CFG['backup_dir'])
+        t = max(os.path.getmtime(os.path.join(d, f)) for f in os.listdir(d) if f.startswith('clinic_') and f.endswith('.db'))
+        return datetime.datetime.fromtimestamp(t).strftime('%Y-%m-%d %H:%M')
+    except (OSError, ValueError):
+        return None
+
+
 def backup_loop():
-    do_backup('start')
+    BACKUP_STATE['last'] = BACKUP_STATE.get('last') or last_backup()
+    time.sleep(20)                      # after the page has opened: the start itself stays quick
+    tag = 'start'
     while True:
+        do_backup(tag)
+        tag = 'auto'
         time.sleep(6 * 3600)
-        do_backup('auto')
 
 
 def desktop_shortcut():
@@ -147,21 +206,24 @@ def desktop_shortcut():
 def profile_loop():
     """the clinic's name, doctors and PINs as the administrator set them (shared server only), every 10 minutes"""
     import activate
+    from common import move_referrals
     while True:
         try:
+            r = activate.ask_server(CFG)         # the question to the server first: nobody waits for the internet to save
             c = connect(DB_PATH)
             try:
                 with WRITE_LOCK:
-                    from common import move_referrals
                     if move_referrals(c):        # rows imported on another PC before the «Referred by» field
                         c.commit()
-                    activate.refresh(c, CFG, CONFIG_PATH)
+                    if r:
+                        activate.refresh(c, CFG, CONFIG_PATH, r)
             finally:
                 c.close()
+        except (OSError, RuntimeError):          # no internet, or the server said no (the red bar tells): the next time
+            pass
         except Exception as e:
-            if 'urlopen' not in str(e) and 'timed out' not in str(e):
-                print(' Clinic profile / PINs:', e)
-        time.sleep(600)
+            print(' Clinic profile / PINs:', e)
+        time.sleep(600 if not PHONE else 1800)
 
 
 def cleanup_loop():
@@ -172,7 +234,7 @@ def cleanup_loop():
         except Exception as e:
             errlog.log('files', 'Phone picture cache: %s' % e)
         try:
-            if 'ANDROID_ROOT' not in os.environ:
+            if not PHONE:
                 mirror_files()
         except Exception as e:
             errlog.log('files', 'Copying images under the patient names: %s' % e)
@@ -186,6 +248,10 @@ def cleanup_loop():
 
 
 # ------------------------------------------------------------------ helpers
+NUM_AR = str.maketrans({**{c: str(i) for i, c in enumerate('٠١٢٣٤٥٦٧٨٩')}, **{c: str(i) for i, c in enumerate('۰۱۲۳۴۵۶۷۸۹')},
+                        '٫': '.', '٬': ',', '،': ',', '\u200f': '', '\u200e': '', '\u202b': '', '\u202c': ''})
+
+
 def meta(conn):
     return dict(conn.execute('SELECT k, v FROM meta').fetchall())
 
@@ -193,19 +259,32 @@ def meta(conn):
 def num(v, kind=float):
     if v is None or v == '':
         return None
-    try:
-        x = float(str(v).replace(',', '').strip().translate(str.maketrans('٠١٢٣٤٥٦٧٨٩', '0123456789')))
-        return int(round(x)) if kind is int else x
-    except ValueError:
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        x = float(v)
+    else:
+        t = re.sub(r'\s+', '', str(v).translate(NUM_AR))
+        if t.count(',') == 1 and '.' not in t and not re.fullmatch(r'[-+]?[1-9]\d{0,2},\d{3}', t):
+            t = t.replace(',', '.')            # 5,6 is five point six (typed on an Arabic or European keyboard); 1,250 stays a thousand
+        t = t.replace(',', '')
+        try:
+            x = float(t)
+        except ValueError:
+            raise ApiError('Invalid number: %s' % v)
+    if x != x or x in (float('inf'), float('-inf')):
         raise ApiError('Invalid number: %s' % v)
+    return int(round(x)) if kind is int else x
 
 
 def s(v):
     return (str(v).strip() if v is not None else '') or None
 
 
+def gone(what='patient'):
+    return ApiError('This %s no longer exists (deleted or merged on another device) — search for the patient and open him again.' % what, 410)
+
+
 def iso(v):
-    v = (v or '').strip()
+    v = str(v or '').strip()
     if v and not re.match(r'^\d{4}-\d{2}-\d{2}$', v):
         raise ApiError('Invalid date: ' + v)
     return v or None
@@ -236,15 +315,15 @@ def search(conn, q, limit=40):
         rows = conn.execute('SELECT %s FROM patients ORDER BY updated_at DESC, id DESC LIMIT ?' % cols, (limit,)).fetchall()
     else:
         qn = norm_name(q)
-        digits = re.sub(r'\D', '', q.translate(str.maketrans('٠١٢٣٤٥٦٧٨٩', '0123456789')))
+        digits = re.sub(r'\D', '', q.translate(NUM_AR))
         where, args = [], []
         words = [w for w in qn.split(' ') if w and not w.isdigit()]
         if words:
             where.append('(' + ' AND '.join(['name_norm LIKE ?'] * len(words)) + ')')
             args += ['%' + w + '%' for w in words]
         if len(digits) >= 3:
-            where.append('phone_norm LIKE ?')
-            args.append('%' + digits + '%')
+            where.append('phone_norm LIKE ?')          # (kept without the first 0: 0770… typed in full used to find nobody)
+            args.append('%' + (norm_phone(digits) or digits.lstrip('0') or digits) + '%')
         if digits and len(digits) < 6:
             where.append('id = ?')
             args.append(int(digits))
@@ -281,6 +360,9 @@ def similar(conn, name, phone, exclude=None):
 
 
 def save_patient(conn, pid, b, user):
+    if pid is not None and not conn.execute('SELECT 1 FROM patients WHERE id=?', (pid,)).fetchone():
+        errlog.log('lost', 'a change of patient %s was not saved: the file no longer exists' % pid, json.dumps(b, ensure_ascii=False)[:20000])
+        raise gone()
     allowed = PAT_BASIC + (PAT_CLINICAL if user['role'] == 'doctor' else [])
     f = {}
     for k in allowed:
@@ -308,7 +390,7 @@ def save_patient(conn, pid, b, user):
         if not 1900 < f['birth_year'] <= datetime.date.today().year:
             raise ApiError('Birth year must be 4 digits, e.g. 1975')
         if pid and 'dob' not in f:
-            conn.execute('UPDATE patients SET dob=NULL WHERE id=? AND substr(COALESCE(dob,""),1,4)<>?', (pid, str(f['birth_year'])))
+            conn.execute('UPDATE patients SET dob=NULL WHERE id=? AND substr(COALESCE(dob,\'\'),1,4)<>?', (pid, str(f['birth_year'])))
     if pid is None:
         if not f.get('name'):
             raise ApiError('Patient name is required')
@@ -556,8 +638,10 @@ def phone_cache():
 
 def cloud_cleanup():
     """images already read by AI and older than 2 days: kept on this PC, taken off Google (less space there)"""
-    if not handoff.STATE.get('multi') or handoff.STATE.get('readonly') or 'ANDROID_ROOT' in os.environ:
+    if not handoff.STATE.get('multi') or handoff.STATE.get('readonly') or PHONE:
         return 0
+    if cloudsync.is_sb((handoff.CTX.get('link') or ('',))[0]):
+        return 0                            # the shared server lets every picture go by itself after 7 days
     c = connect(DB_PATH)
     try:
         rows = c.execute("SELECT path FROM files WHERE ocr IS NOT NULL AND ocr != '' AND (mime LIKE 'image/%' OR mime='application/pdf') "
@@ -591,8 +675,10 @@ def save_file(conn, b, user):
     rel = os.path.join(str(pid), '%s_%s%s' % (datetime.datetime.now().strftime('%Y%m%d_%H%M%S'), secrets.token_hex(3), ext))
     full = os.path.join(FILES_DIR, rel)
     os.makedirs(os.path.dirname(full), exist_ok=True)
-    with open(full, 'wb') as fh:
+    with open(full + '.part', 'wb') as fh:
         fh.write(data)
+    os.replace(full + '.part', full)
+    handoff.files_changed()
     return conn.execute('INSERT INTO files(patient_id,visit_id,date,name,title,mime,path,size,created_by,seen) VALUES(?,?,?,?,?,?,?,?,?,?)',
                         (pid, b.get('visit_id') or None, iso(b.get('date')) or today(), s(b.get('name')), s(b.get('title')) or
                          ('Result from the secretary' if user['role'] != 'doctor' else None), mime,
@@ -604,10 +690,11 @@ def ai_usage_note(task, model, tin, tout, secs):
     try:
         c = connect(DB_PATH)
         try:
-            c.execute('''INSERT INTO ai_usage(day, task, model, calls, tin, tout, secs) VALUES(date('now','localtime'),?,?,1,?,?,?)
-                         ON CONFLICT(day, task, model) DO UPDATE SET calls=calls+1, tin=tin+excluded.tin, tout=tout+excluded.tout,
-                         secs=secs+excluded.secs''', (task, model, tin, tout, secs))
-            c.commit()
+            with WRITE_LOCK:
+                c.execute('''INSERT INTO ai_usage(day, task, model, calls, tin, tout, secs) VALUES(date('now','localtime'),?,?,1,?,?,?)
+                             ON CONFLICT(day, task, model) DO UPDATE SET calls=calls+1, tin=tin+excluded.tin, tout=tout+excluded.tout,
+                             secs=secs+excluded.secs''', (task, model, tin, tout, secs))
+                c.commit()
         finally:
             c.close()
     except Exception:
@@ -662,7 +749,7 @@ def auto_read(fid):
                     return
                 with open(full, 'rb') as fh:
                     data = fh.read()
-                tests = [dict(t) for t in c.execute('SELECT code, name, unit FROM lab_tests WHERE code != "EGFR"')]
+                tests = [dict(t) for t in c.execute("SELECT code, name, unit FROM lab_tests WHERE code != 'EGFR'")]
             finally:
                 c.close()
             out = features.ai_read_labs(m.get('ai_key'), m.get('ai_model_ocr') or m.get('ai_model'), data, r['mime'], tests, m.get('ai_prompt_ocr'))
@@ -693,8 +780,8 @@ def auto_read(fid):
 
 
 class Raw:
-    def __init__(self, data, mime, name=None):
-        self.data, self.mime, self.name = data, mime, name
+    def __init__(self, data, mime, tag=None):
+        self.data, self.mime, self.tag = data, mime, tag
 
 
 def visit_dict(conn, r):
@@ -716,7 +803,7 @@ def patient_full(conn, pid, user):
     p['age'] = age_of(p)
     appts = [dict(r) for r in conn.execute("SELECT * FROM appointments WHERE patient_id=? AND date>=? AND COALESCE(deleted,0)=0 ORDER BY date, time", (pid, today()))]
     if user['role'] != 'doctor':
-        basic = {k: p.get(k) for k in ['id', 'name', 'gender', 'birth_year', 'dob', 'phone', 'address', 'occupation', 'marital', 'age']}
+        basic = {k: p.get(k) for k in ['id', 'name', 'gender', 'birth_year', 'dob', 'phone', 'address', 'occupation', 'marital', 'age', 'doctor', 'referred_by']}
         n = conn.execute('SELECT COUNT(*), MAX(date) FROM visits WHERE patient_id=?', (pid,)).fetchone()
         nf = conn.execute('SELECT COUNT(*) FROM files WHERE patient_id=?', (pid,)).fetchone()[0]
         fam = [{k: f[k] for k in ('id', 'name', 'relation', 'direct', 'link_id', 'phone')} for f in family(conn, pid)]
@@ -734,6 +821,84 @@ def patient_full(conn, pid, user):
 VISIT_TEXT = ['complaint', 'exam', 'diagnosis', 'plan', 'imaging', 'notes', 'onc', 'referral']
 VISIT_INT = ['bp_sys', 'bp_dia', 'hr', 'rr', 'spo2']
 VISIT_REAL = ['temp', 'weight', 'height', 'rbs', 'price', 'waist']
+
+
+COUNTED = {}        # visit → its lines / diagnoses already counted in the suggestions (this run of the program)
+
+
+def remember_once(conn, vid, table, col, value):
+    """a medicine or a diagnosis is counted once per visit, however often the visit is saved"""
+    value = re.sub(r'\s+', ' ', (value or '')).strip()
+    if not value:
+        return
+    seen = COUNTED.setdefault(vid, set())
+    if (table, value) in seen:
+        return
+    seen.add((table, value))
+    while len(COUNTED) > 500:
+        COUNTED.pop(next(iter(COUNTED)))
+    remember(conn, table, col, value)
+
+
+def save_meds(conn, vid, lines, final):
+    """the medicines of a visit: only what changed is written (every save used to delete all the lines and write them
+    again — hundreds of needless changes for the other devices, and the source of repeated lines).
+    final: the line is finished (its box was left, or the prescription printed): it joins the suggestions"""
+    want = [x for x in (drug_caps(l).strip() for l in (lines or [])) if x]
+    have = conn.execute('SELECT id, seq, line FROM visit_meds WHERE visit_id=? ORDER BY seq, id', (vid,)).fetchall()
+    before = {r['line'] for r in have}
+    free = list(have)
+    slots = [None] * len(want)
+    for i, line in enumerate(want):                      # the same text keeps its row
+        for r in free:
+            if r['line'] == line:
+                slots[i] = r
+                free.remove(r)
+                break
+    for i, line in enumerate(want):
+        r = slots[i]
+        if r is None and free:                           # a line being typed / corrected: its row takes the new text
+            r = next((x for x in free if x['seq'] == i), None)
+            if r is not None:
+                free.remove(r)
+        if r is None:
+            conn.execute('INSERT INTO visit_meds(visit_id,seq,line) VALUES(?,?,?)', (vid, i, line))
+        elif r['line'] != line or r['seq'] != i:
+            conn.execute('UPDATE visit_meds SET seq=?, line=? WHERE id=?', (i, line, r['id']))
+    for r in free:
+        conn.execute('DELETE FROM visit_meds WHERE id=?', (r['id'],))
+    if final:
+        for line in want:
+            remember_once(conn, vid, 'drugs', 'line', line)
+    elif final is None:                                  # an older page (it does not say): as before
+        for line in want:
+            if line not in before:
+                remember(conn, 'drugs', 'line', line)
+
+
+def save_rbs(conn, v, val):
+    """random sugar typed in the vitals is also kept in the lab chart — one row, changed in place"""
+    rows = conn.execute("SELECT id, value, date FROM labs WHERE visit_id=? AND code='RBS' AND source='vitals' ORDER BY id", (v['id'],)).fetchall()
+    twin = val and conn.execute("SELECT 1 FROM labs WHERE patient_id=? AND date=? AND code='RBS' AND value=? AND NOT (COALESCE(visit_id,0)=? AND source='vitals')",
+                                (v['patient_id'], v['date'], val, v['id'])).fetchone()      # the same result is in the chart already
+    if not val or twin:
+        for r in rows:
+            conn.execute('DELETE FROM labs WHERE id=?', (r['id'],))
+        return
+    if not rows:
+        conn.execute("INSERT INTO labs(patient_id,visit_id,date,code,value,source) VALUES(?,?,?,?,?,'vitals')",
+                     (v['patient_id'], v['id'], v['date'], 'RBS', val))
+        return
+    if rows[0]['value'] != val or rows[0]['date'] != v['date']:
+        conn.execute('UPDATE labs SET value=?, date=? WHERE id=?', (val, v['date'], rows[0]['id']))
+    for r in rows[1:]:
+        conn.execute('DELETE FROM labs WHERE id=?', (r['id'],))
+
+
+def touch_patient(conn, pid):
+    """the file was used now (the order of the search list): written once in ten minutes, not at every key pressed"""
+    conn.execute("UPDATE patients SET updated_at=datetime('now','localtime') WHERE id=? AND "
+                 "COALESCE(updated_at,'') < datetime('now','localtime','-10 minutes')", (pid,))
 
 
 def remember(conn, table, col, value):
@@ -761,7 +926,7 @@ def visit_empty(conn, vid):
     v = conn.execute('SELECT * FROM visits WHERE id=?', (vid,)).fetchone()
     if not v:
         return None
-    if any(str(v[k] or '').strip() for k in VISIT_TEXT) or any(v[k] not in (None, '') for k in VISIT_INT + ['temp', 'weight', 'rbs', 'waist']):
+    if any(str(v[k] or '').strip() not in ('', 'null', '[]', '{}') for k in VISIT_TEXT + ['ai_chat', 'ai_plan']) or any(v[k] not in (None, '') for k in VISIT_INT + ['temp', 'weight', 'rbs', 'waist']):
         return False
     if (v['follow_up'] or '').strip():
         return False
@@ -779,6 +944,7 @@ def tidy_visit(conn, vid):
         return False
     twin = conn.execute('SELECT 1 FROM visits WHERE patient_id=? AND date=? AND id<>?', (v['patient_id'], v['date'], vid)).fetchone()
     if twin or not (v['price'] or 0):
+        drop_auto_appt(conn, vid)
         conn.execute('DELETE FROM visits WHERE id=?', (vid,))
         return True
     return False
@@ -918,6 +1084,9 @@ def save_visit(conn, vid, b):
     for k in ('date', 'follow_up'):
         if k in b:
             f[k] = iso(b[k])
+    for k in ('date', 'follow_up'):            # a year half typed (0002-12-25), or the date box emptied while a new date is typed
+        if (f.get(k) and f[k] < '1900') or (k == 'date' and vid is not None and k in f and not f[k]):
+            f.pop(k)
     if 'fee_type' in b:
         f['fee_type'] = b['fee_type'] if b['fee_type'] in ('review', 'free') else ''
         if f['fee_type'] == 'free':
@@ -926,11 +1095,13 @@ def save_visit(conn, vid, b):
         pid = int(b['patient_id'])
         price = num(meta(conn).get('visit_price'))
         last_h = conn.execute('SELECT height FROM patients WHERE id=?', (pid,)).fetchone()
+        if not last_h:
+            raise gone()
         m = meta(conn)
         fee = ''
         rd = num(m.get('review_days'), int) if str(m.get('review_days') or '').strip() else 0
         if rd:      # a visit soon after the last one counts as a review (مراجعة)
-            prev = conn.execute('SELECT MAX(date) FROM visits WHERE patient_id=? AND COALESCE(fee_type,"")<>"review"', (pid,)).fetchone()[0]
+            prev = conn.execute('SELECT MAX(date) FROM visits WHERE patient_id=? AND COALESCE(fee_type,\'\')<>\'review\'', (pid,)).fetchone()[0]
             d0 = f.get('date') or today()
             if prev and (datetime.date.fromisoformat(d0) - datetime.date.fromisoformat(prev)).days <= rd:
                 fee = 'review'
@@ -940,41 +1111,50 @@ def save_visit(conn, vid, b):
         if b.get('_doctor'):     # a patient the secretary registered becomes the patient of the first doctor who sees him
             conn.execute("UPDATE patients SET doctor=? WHERE id=? AND COALESCE(doctor,'')=''", (b['_doctor'], pid))
         f.pop('date', None) if not f.get('date') else None
+    was = None
     if f:
-        conn.execute("UPDATE visits SET %s, updated_at=datetime('now','localtime') WHERE id=?" % ', '.join('%s=?' % k for k in f),
-                     list(f.values()) + [vid])
+        cur = conn.execute('SELECT * FROM visits WHERE id=?', (vid,)).fetchone()
+        if not cur:
+            raise ApiError('This visit no longer exists — reopen the patient', 410)
+        was = cur['follow_up']
+        ch = {k: x for k, x in f.items() if cur[k] != x}        # the same value saved again changes nothing
+        if ch:
+            conn.execute("UPDATE visits SET %s, updated_at=datetime('now','localtime') WHERE id=?" % ', '.join('%s=?' % k for k in ch),
+                         list(ch.values()) + [vid])
     v = conn.execute('SELECT * FROM visits WHERE id=?', (vid,)).fetchone()
+    if not v:
+        raise ApiError('This visit no longer exists — reopen the patient', 410)
     if 'meds' in b:
-        old = set(r[0] for r in conn.execute('SELECT line FROM visit_meds WHERE visit_id=?', (vid,)))
-        conn.execute('DELETE FROM visit_meds WHERE visit_id=?', (vid,))
-        for i, line in enumerate(drug_caps(x).strip() for x in (b.get('meds') or [])):
-            if line:
-                conn.execute('INSERT INTO visit_meds(visit_id,seq,line) VALUES(?,?,?)', (vid, i, line))
-                if line not in old:
-                    remember(conn, 'drugs', 'line', line)
+        save_meds(conn, vid, b.get('meds'), bool(b['commit_meds']) if 'commit_meds' in b else None)
     if b.get('diagnosis') is not None and b.get('commit_dx'):
         for d in (b.get('diagnosis') or '').split('\n'):
-            remember(conn, 'diagnoses', 'name', d)
+            remember_once(conn, vid, 'diagnoses', 'name', d)
     if 'height' in f and f['height']:
-        conn.execute('UPDATE patients SET height=? WHERE id=?', (f['height'], v['patient_id']))
-    # random sugar typed in the vitals is also kept in the lab chart
-    if 'rbs' in f:
-        conn.execute("DELETE FROM labs WHERE visit_id=? AND code='RBS' AND source='vitals'", (vid,))
-        if f['rbs']:
-            conn.execute("INSERT INTO labs(patient_id,visit_id,date,code,value,source) VALUES(?,?,?,?,?,'vitals')",
-                         (v['patient_id'], vid, v['date'], 'RBS', f['rbs']))
-    conn.execute("UPDATE patients SET updated_at=datetime('now','localtime') WHERE id=?", (v['patient_id'],))
+        conn.execute('UPDATE patients SET height=? WHERE id=? AND height IS NOT ?', (f['height'], v['patient_id'], f['height']))
+    if 'rbs' in f or 'date' in f:
+        save_rbs(conn, v, v['rbs'])
+    touch_patient(conn, v['patient_id'])
     if 'follow_up' in f:
-        auto_appt(conn, vid)
+        auto_appt(conn, vid, was)
     return vid
 
 
-def auto_appt(conn, vid):
+def auto_of(conn, vid, pid, day):
+    """the appointment made from this visit's follow-up date. Made on another device it knows its visit there only: here it
+    is found by the patient and the day"""
+    ex = conn.execute("SELECT * FROM appointments WHERE visit_id=? AND kind='auto' AND COALESCE(deleted,0)=0", (vid,)).fetchone()
+    if not ex and day:
+        ex = conn.execute("SELECT * FROM appointments WHERE patient_id=? AND date=? AND kind='auto' AND visit_id IS NULL AND COALESCE(deleted,0)=0",
+                          (pid, day)).fetchone()
+    return ex
+
+
+def auto_appt(conn, vid, was=None):
     """The follow-up date of a visit becomes an appointment marked 'auto' for the secretary to confirm by phone."""
     v = conn.execute('SELECT v.id, v.patient_id, v.follow_up, p.name, p.phone FROM visits v JOIN patients p ON p.id=v.patient_id WHERE v.id=?', (vid,)).fetchone()
     if not v:
         return
-    ex = conn.execute("SELECT * FROM appointments WHERE visit_id=? AND kind='auto' AND COALESCE(deleted,0)=0", (vid,)).fetchone()
+    ex = auto_of(conn, vid, v['patient_id'], was)
     fu = v['follow_up']
     now = cloudsync.now_ms()
     if not fu or fu < today():
@@ -990,6 +1170,15 @@ def auto_appt(conn, vid):
     seq = conn.execute('SELECT COALESCE(MAX(seq),0)+1 FROM appointments WHERE date=?', (fu,)).fetchone()[0]
     conn.execute('''INSERT INTO appointments(date,seq,patient_id,name,phone,note,status,kind,call,hold,visit_id,created_by,uid,deleted,updated_at)
                     VALUES(?,?,?,?,?,?,'','auto','',0,?,'auto',?,0,?)''', (fu, seq, v['patient_id'], v['name'], v['phone'], 'موعد تلقائي', vid, cloudsync.new_uid(), now))
+
+
+def drop_auto_appt(conn, vid):
+    """the visit is deleted: the appointment made from its follow-up date goes with it (unless the patient was already
+    phoned, or it was booked by hand)"""
+    v = conn.execute('SELECT patient_id, follow_up FROM visits WHERE id=?', (vid,)).fetchone()
+    a = v and auto_of(conn, vid, v['patient_id'], v['follow_up'])
+    if a and not a['call'] and not a['status'] and a['date'] >= today():
+        conn.execute('UPDATE appointments SET deleted=1, updated_at=? WHERE id=?', (cloudsync.now_ms(), a['id']))
 
 
 def recall(conn):
@@ -1039,6 +1228,8 @@ def save_lab(conn, lid, b):
             f['value'], f['text'] = num(raw), None
         except ApiError:
             f['value'], f['text'] = None, raw
+    if lid is not None and not conn.execute('SELECT 1 FROM labs WHERE id=?', (lid,)).fetchone():
+        raise gone('result')
     if lid is None:
         pid = int(b['patient_id'])
         lid = conn.execute("INSERT INTO labs(patient_id,visit_id,date,code,source) VALUES(?,?,?,?,?)",
@@ -1098,8 +1289,10 @@ def save_appt(conn, aid, b, user):
             else:
                 v = s(v)
             f[k] = v
-    old_w = conn.execute('SELECT weight FROM appointments WHERE id=?', (aid,)).fetchone()[0] if aid is not None and 'weight' in f else None
     cur = conn.execute('SELECT * FROM appointments WHERE id=?', (aid,)).fetchone() if aid is not None else None
+    if aid is not None and not cur:
+        raise gone('appointment')
+    old_w = cur['weight'] if cur and 'weight' in f else None
     d0 = f.get('date') or (cur['date'] if cur else today())
     pid0 = f['patient_id'] if 'patient_id' in f else (cur['patient_id'] if cur else None)
     nm0 = f['name'] if 'name' in f else (cur['name'] if cur else '')
@@ -1115,6 +1308,8 @@ def save_appt(conn, aid, b, user):
         aid = conn.execute('INSERT INTO appointments(date,seq,created_by,uid,deleted) VALUES(?,?,?,?,0)', (d, seq, user['name'], cloudsync.new_uid())).lastrowid
         f.pop('date', None)
         f.pop('seq', None)
+    if 'patient_id' in f:
+        f['wait_pid'] = None
     f['updated_at'] = cloudsync.now_ms()        # every change is stamped for the online sync
     if f:
         conn.execute('UPDATE appointments SET %s WHERE id=?' % ', '.join('%s=?' % k for k in f), list(f.values()) + [aid])
@@ -1209,8 +1404,10 @@ def lists(conn, user):
     out['meta']['ai_has_claude'] = '1' if out['meta'].get('ai_key') else ''
     out['meta']['ai_has_openai'] = '1' if out['meta'].get('ai_key_openai') else ''
     out['meta']['ai_has_key'] = '1' if (out['meta']['ai_has_claude'] or out['meta']['ai_has_openai']) else ''
-    for k in ('ai_key', 'ai_key_openai', 'sync_token'):
+    for k in SECRET_META:
         out['meta'].pop(k, None)
+    # Dr. Zakaria's own sheet (qualifications, registration number, name in the logo) is the built-in one for his clinic only
+    out['meta']['hdr_own'] = '1' if (CFG.get('clinic_code') or ('zak' if not cloudsync.is_sb(CFG.get('sync_url') or '') else '')) == 'zak' else ''
     out['occupations'] = vocab(conn, 'occupation')
     out['referrers'] = [r[0] for r in conn.execute("SELECT referred_by FROM patients WHERE COALESCE(referred_by,'')<>'' GROUP BY referred_by ORDER BY COUNT(*) DESC LIMIT 300")]
     out['areas'] = vocab(conn, 'area')
@@ -1226,7 +1423,10 @@ def lists(conn, user):
 
 META_KEYS = ['clinic_name', 'doctor_name', 'doctor_degree', 'clinic_address', 'clinic_phone', 'visit_price',
              'work_from', 'work_to', 'review_days', 'review_price', 'labreq_seeded', 'rx_layout_pre', 'rx_layout_plain', 'ai_key', 'ai_model', 'ai_model_ocr', 'ai_model_sum', 'ai_model_plan', 'ai_model_ref', 'ai_model_rep', 'ai_model_echo', 'ai_model_lab', 'ai_prompt_ocr', 'ai_prompt_sum', 'ai_prompt_plan', 'ai_prompt_ref', 'ai_prompt_rep', 'ai_prompt_echo', 'ai_prompt_lab', 'ai_model_chat', 'ai_prompt_chat', 'ai_key_openai', 'ai_model_stt', 'ai_model_scribe', 'ai_prompt_scribe', 'scribe_mode', 'scribe_vocab', 'theme', 'wa_template', 'hdr_title', 'hdr_name', 'hdr_degree_en', 'hdr_lines', 'hdr_reg', 'hdr_phones', 'hdr_address',
-             'rx_header', 'rx_line_mm', 'rx_top_mm', 'rx_bottom_mm', 'rx_side_mm', 'rx_off_x', 'rx_off_y', 'rx_font_pt', 'moved_to', 'img_max_kb', 'img_max_px']
+             'rx_header', 'rx_line_mm', 'rx_top_mm', 'rx_bottom_mm', 'rx_side_mm', 'rx_off_x', 'rx_off_y', 'rx_font_pt', 'moved_to', 'img_max_kb', 'img_max_px',
+             'hdr_logo', 'labs_removed', 'dup_ignore']
+SECRET_META = ('ai_key', 'ai_key_openai', 'sync_token', 'moved_to')          # never sent to a page
+PUT_META = [k for k in META_KEYS if k not in ('moved_to', 'labs_removed', 'dup_ignore')]       # what the settings page may write
 
 
 # ------------------------------------------------------------------ auth
@@ -1284,6 +1484,11 @@ def phone_restart():
     """the phone app: the program runs inside it — start the app again (Android opens it after a moment)"""
     from java import jclass, cast
     Bridge = jclass('iq.zak.clinic.Bridge')
+    try:
+        Bridge.restart()                        # the app knows how to open itself again (apps built since 24/12/2026)
+        return
+    except Exception:
+        pass
     act = Bridge.INSTANCE.getActivity().get()
     Intent, PI, Sys = jclass('android.content.Intent'), jclass('android.app.PendingIntent'), jclass('java.lang.System')
     i = act.getPackageManager().getLaunchIntentForPackage(act.getPackageName())
@@ -1429,8 +1634,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def _route(self, method):
         t0 = time.time()
+        if self.path.startswith('/api/') and not self.path.startswith(('/api/version', '/api/peer_file', '/api/hello')):
+            handoff.ui_used()
         try:
             return self._route2(method)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            self.close_connection = True        # the page was closed or moved on before its answer: nothing is wrong
         finally:
             dt = time.time() - t0
             if dt > 0.3 and '/api/ai_' not in self.path:        # every slow answer, for finding what to speed up next
@@ -1498,21 +1707,29 @@ class Handler(BaseHTTPRequestHandler):
                             raise ApiError('أغلق التطبيق وافتحه لاستعمال النسخة الجديدة')
 
                     def _upd():
-                        if handoff.STATE.get('multi'):
-                            try:
-                                handoff.sync_round()           # the last changes to the server first (kept on this device anyway)
-                            except Exception as e:
-                                errlog.log('update', 'before update: %s' % e)
+                        if handoff.STATE.get('multi') and not handoff.NET['fails']:
+                            # the last changes to the server first — ten seconds at most: they are kept on this device anyway
+                            def last():
+                                try:
+                                    handoff.sync_round(wait=5)
+                                except Exception as e:
+                                    errlog.log('update', 'before update: %s' % e)
+                            t = threading.Thread(target=last, daemon=True)
+                            t.start()
+                            t.join(10)
                         time.sleep(0.5)
                         errlog.log('update', 'Update button: restarting')
-                        if phone:
-                            try:
-                                handoff.final_push()
-                            except Exception:
-                                pass
-                            phone_restart()
-                        else:
-                            self_restart('update button')
+                        got = WRITE_LOCK.acquire(timeout=10)          # not in the middle of a save
+                        try:
+                            if phone:
+                                phone_restart()
+                                time.sleep(20)                        # (the app ends during this)
+                            else:
+                                self_restart('update button')
+                        except Exception as e:
+                            errlog.log('update', 'restart: %s' % e)
+                        if got:                                       # still here: the program goes on as it is
+                            WRITE_LOCK.release()
                     threading.Thread(target=_upd, daemon=True).start()
                     res = {'ok': True}
                 elif p0 == 'diag_now' and method == 'POST':
@@ -1521,12 +1738,16 @@ class Handler(BaseHTTPRequestHandler):
                         res = {'ok': True, 'rows': diag.send_once(connect, DB_PATH, WRITE_LOCK)}
                     except Exception as e:
                         raise ApiError('Not sent: %s' % e)
-                elif p0 in ('restore', 'move_server', 'ai_ocr', 'ai_report', 'ai_summary', 'ai_test', 'ai_plan', 'ai_doc', 'ai_chat', 'ai_chat_apply', 'ai_stt', 'ai_scribe', 'ai_usage', 'relink') and method == 'POST':
+                elif p0 in ('restore', 'move_server', 'ai_ocr', 'ai_report', 'ai_summary', 'ai_test', 'ai_plan', 'ai_doc', 'ai_chat', 'ai_chat_apply', 'ai_stt', 'ai_scribe', 'ai_usage', 'relink', 'backup2') and method == 'POST':
                     res = self._special(conn, p0, body, user)
                 elif method == 'GET':
                     res = self._get(conn, parts, qs, user)
                 else:
-                    with WRITE_LOCK:
+                    if not WRITE_LOCK.acquire(timeout=20):       # the page keeps what was typed and sends it again
+                        errlog.log('slow', '%s /api/%s waited 20 s to save' % (method, p0), 'held for %d s by %s\n%s' % (
+                            time.time() - (WRITE_LOCK.since or time.time()), WRITE_LOCK.owner or '-', thread_stacks()))
+                        raise ApiError('The program is busy for a moment — it is saved as soon as it is free', 503)
+                    try:
                         conn.execute('BEGIN IMMEDIATE')
                         try:
                             res = self._write(conn, method, parts, body, user)
@@ -1534,25 +1755,74 @@ class Handler(BaseHTTPRequestHandler):
                         except Exception:
                             conn.rollback()
                             raise
-                    handoff.wake()                 # to the other devices now, not at the next round
+                    finally:
+                        WRITE_LOCK.release()
+                    if p0 not in ('login', 'logout'):
+                        handoff.wake()             # to the other devices now, not at the next round
+                        if p0 in ('appt', 'appt_order', 'weight', 'visit', 'patient', 'merge', 'sync_now'):
+                            cloudsync.wake()
             finally:
                 conn.close()
             if res is None:
                 return self._send(404, {'error': 'Not found'})
             if isinstance(res, Raw):
-                return self._send(200, res.data, res.mime)
+                return self._raw(res)
             self._send(200, res, cookie=self._cookie)
         except ApiError as e:
-            if e.code >= 500 or p0.startswith('ai_'):
+            if (e.code >= 500 and e.code != 503) or p0.startswith('ai_'):
                 errlog.log('api', '%s /api/%s → %s' % (method, '/'.join(parts), e))
             self._send(e.code, {'error': str(e)})
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            raise
+        except sqlite3.IntegrityError as e:                  # the patient or visit it belongs to is not here any more
+            errlog.log('server', '%s /api/%s → %s' % (method, '/'.join(parts), e), traceback.format_exc())
+            self._send(410, {'error': str(gone('file') if 'FOREIGN' in str(e) else ApiError('Not saved: %s' % e))})
+        except sqlite3.OperationalError as e:
+            if 'locked' not in str(e) and 'busy' not in str(e):
+                errlog.log('server', '%s /api/%s → %s' % (method, '/'.join(parts), e), traceback.format_exc())
+                return self._send(500, {'error': 'Server error: %s' % e})
+            self._send(503, {'error': 'The program is busy for a moment — it is saved as soon as it is free'})
         except Exception as e:
             traceback.print_exc()
             errlog.log('server', '%s /api/%s → %s: %s' % (method, '/'.join(parts), type(e).__name__, e), traceback.format_exc())
             self._send(500, {'error': 'Server error: %s' % e})
 
+    def _raw(self, res):
+        """a picture / PDF. The browser keeps it and asks «changed?» the next time (the mark is the file's own name, not its
+        number: a number can pass to another file)"""
+        tag = '"%s"' % res.tag if res.tag else None
+        if tag and self.headers.get('If-None-Match') == tag:
+            self.send_response(304)
+            self.send_header('ETag', tag)
+            self.send_header('Cache-Control', 'private, no-cache')
+            self.end_headers()
+            return
+        self.send_response(200)
+        self.send_header('Content-Type', res.mime)
+        self.send_header('Content-Length', str(len(res.data)))
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        if tag:
+            self.send_header('ETag', tag)
+        self.send_header('Cache-Control', 'private, no-cache' if tag else 'no-store')
+        self.end_headers()
+        self.wfile.write(res.data)
+
     # ---------------------------------------------------------------- long jobs (no write lock held)
     def _special(self, conn, p0, b, user):
+        for k, t in (('patient_id', 'patients'), ('visit_id', 'visits'), ('file_id', 'files')):
+            if str(b.get(k) or '').isdigit():              # a page opened before the sync gave the row its number
+                b[k] = follow(conn, t, int(b[k]))
+        if p0 == 'backup2':       # the second backup folder (a USB flash drive): set it and copy now
+            path = (b.get('path') or '').strip()
+            if path and not os.path.isdir(path):
+                raise ApiError('Folder not found: %s — plug the flash drive in, or check the letter (e.g. E:\\)' % path)
+            CFG['backup_dir2'] = path
+            c = read_json(CONFIG_PATH, {}) or {}
+            c['backup_dir2'] = path
+            write_json(CONFIG_PATH, c, indent=2)
+            if path:
+                do_backup('usb')
+            return {'ok': True, 'usb': usb_state()}
         m = meta(conn)
         features.set_keys(m)                     # Claude and / or OpenAI: each task goes to the key of its model
         features.CTX.task = {'ai_ocr': 'ocr', 'ai_report': 'ocr', 'ai_summary': 'sum', 'ai_plan': 'plan', 'ai_chat': 'chat',
@@ -1578,7 +1848,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ApiError('Only images or PDF can be read')
                 with open(full, 'rb') as fh:
                     data = fh.read()
-                tests = [dict(t) for t in conn.execute('SELECT code, name, unit FROM lab_tests WHERE code != "EGFR"')]
+                tests = [dict(t) for t in conn.execute("SELECT code, name, unit FROM lab_tests WHERE code != 'EGFR'")]
                 out = features.ai_read_labs(m.get('ai_key'), m.get('ai_model_ocr') or m.get('ai_model'), data, r['mime'], tests, m.get('ai_prompt_ocr'))
                 out['file_date'] = r['date']
                 return out
@@ -1592,12 +1862,16 @@ class Handler(BaseHTTPRequestHandler):
                 mine = CFG.get('clinic_code') or ''
                 if mine and r.get('clinic') and r['clinic'] != mine:
                     raise ApiError('هذا الرمز لعيادة أخرى (%s)' % r.get('name'))
-                cloudsync.meta_set(conn, 'sync_url', cloudsync.SB_URL)
-                cloudsync.meta_set(conn, 'sync_token', r['token'])
-                conn.commit()
+                with WRITE_LOCK:
+                    cloudsync.meta_set(conn, 'sync_url', cloudsync.SB_URL)
+                    cloudsync.meta_set(conn, 'sync_token', r['token'])
+                    conn.commit()
                 activate.save(CONFIG_PATH, r)
                 CFG.update(sync_url=cloudsync.SB_URL, sync_token=r['token'], clinic_code=r.get('clinic'))
                 handoff.CTX['link'] = (cloudsync.SB_URL, r['token'])
+                handoff.STATE['enabled'] = True
+                if not handoff.STATE.get('multi'):              # started with the old code: it joins the exchange now
+                    handoff.open_here(DB_PATH)
                 for st in (handoff.STATE, cloudsync.STATE):
                     if 'Wrong sync token' in str(st.get('error') or ''):
                         st['error'] = None
@@ -1817,7 +2091,7 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 pass
             with open(full, 'rb') as fh:
-                return Raw(fh.read(), r['mime'] or 'application/octet-stream')
+                return Raw(fh.read(), r['mime'] or 'application/octet-stream', hashlib.md5((r['path'] or '').encode('utf-8')).hexdigest())
         if p0 == 'visits':
             return day_list(conn, qs.get('from') or today(), qs.get('to') or qs.get('from') or today())
         if p0 == 'sync':
@@ -1842,7 +2116,7 @@ class Handler(BaseHTTPRequestHandler):
         if p0 == 'health':                       # backup monitor for the top bar + the "System health" page
             url, token = cloudsync.config(conn)
             res = {'local_last': BACKUP_STATE.get('last'), 'local_error': BACKUP_STATE.get('error'),
-                   'drive': bool(url and token), 'drive_last_ms': int(float(meta(conn).get('sync_backup_t') or 0)), 'sync_error': cloudsync.STATE.get('error')}
+                   'drive': bool(url and token) and not (PHONE and cloudsync.is_sb(url)), 'drive_last_ms': int(float(meta(conn).get('sync_backup_t') or 0)), 'sync_error': cloudsync.STATE.get('error')}
             res['usb'] = usb_state()
             if qs.get('full'):
                 import diag
@@ -1875,7 +2149,8 @@ class Handler(BaseHTTPRequestHandler):
         p0 = parts[0] if parts else ''
         arg = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else None
         # a page opened before the sync gave a new row a new number still sends the old one: follow it
-        tb = {'visit': 'visits', 'patient': 'patients', 'lab': 'labs', 'file': 'files'}.get(p0)
+        tb = {'visit': 'visits', 'visit_ai': 'visits', 'patient': 'patients', 'lab': 'labs', 'file': 'files', 'link': 'links',
+              'template': 'rx_templates'}.get(p0)
         if arg and tb:
             arg = follow(conn, tb, arg)
         if isinstance(b, dict):
@@ -1959,14 +2234,21 @@ class Handler(BaseHTTPRequestHandler):
             if method == 'DELETE':
                 if user['role'] != 'doctor':
                     raise ApiError('Doctor only', 403)
+                # his coming appointments go too (on every device): an appointment of nobody would stay in the list
+                conn.execute('UPDATE appointments SET deleted=1, updated_at=? WHERE patient_id=? AND date>=? AND COALESCE(deleted,0)=0',
+                             (cloudsync.now_ms(), arg, today()))
                 conn.execute('DELETE FROM patients WHERE id=?', (arg,))
                 return {'ok': True}
         if p0 == 'merge' and method == 'POST':          # keep ← drop
-            keep, drop = int(b['keep']), int(b['drop'])
+            keep, drop = follow(conn, 'patients', int(b['keep'])), follow(conn, 'patients', int(b['drop']))
             if keep == drop:
                 raise ApiError('Same patient')
-            for t in ('visits', 'labs', 'appointments', 'files'):
+            for i in (keep, drop):
+                if not conn.execute('SELECT 1 FROM patients WHERE id=?', (i,)).fetchone():
+                    raise ApiError('One of the two files no longer exists — search again', 404)
+            for t in ('visits', 'labs', 'files'):
                 conn.execute('UPDATE %s SET patient_id=? WHERE patient_id=?' % t, (keep, drop))
+            conn.execute('UPDATE appointments SET patient_id=?, updated_at=? WHERE patient_id=?', (keep, cloudsync.now_ms(), drop))
             conn.execute('UPDATE links SET a_id=? WHERE a_id=?', (keep, drop))
             conn.execute('UPDATE links SET b_id=? WHERE b_id=?', (keep, drop))
             conn.execute('DELETE FROM links WHERE a_id=b_id')
@@ -2001,6 +2283,7 @@ class Handler(BaseHTTPRequestHandler):
             if method == 'PUT':
                 return {'id': save_visit(conn, arg, b)}
             if method == 'DELETE':
+                drop_auto_appt(conn, arg)
                 conn.execute('DELETE FROM visits WHERE id=?', (arg,))
                 return {'ok': True}
         if p0 == 'lab':
@@ -2023,6 +2306,11 @@ class Handler(BaseHTTPRequestHandler):
             if n:
                 raise ApiError('%d result(s) of this test are saved in patient files - it cannot be deleted' % n)
             conn.execute('DELETE FROM lab_tests WHERE code=?', (code,))
+            try:                                       # a built-in test stays deleted (it used to come back at the next start)
+                off = set(json.loads(meta(conn).get('labs_removed') or '[]'))
+            except ValueError:
+                off = set()
+            conn.execute("INSERT OR REPLACE INTO meta(k,v) VALUES('labs_removed',?)", (json.dumps(sorted(off | {code})),))
             return {'ok': True}
         if p0 == 'lab_test' and method == 'PUT':
             code = parts[1].upper()
@@ -2032,6 +2320,12 @@ class Handler(BaseHTTPRequestHandler):
                     f[k] = s(b[k])
             if not conn.execute('SELECT 1 FROM lab_tests WHERE code=?', (code,)).fetchone():
                 conn.execute('INSERT INTO lab_tests(code,name,seq) VALUES(?,?,999)', (code, b.get('name') or code))
+                if code in (meta(conn).get('labs_removed') or ''):          # added again by hand
+                    try:
+                        conn.execute("INSERT OR REPLACE INTO meta(k,v) VALUES('labs_removed',?)",
+                                     (json.dumps(sorted(set(json.loads(meta(conn)['labs_removed'])) - {code})),))
+                    except ValueError:
+                        pass
             if f:
                 conn.execute('UPDATE lab_tests SET %s WHERE code=?' % ', '.join('%s=?' % k for k in f), list(f.values()) + [code])
             return {'ok': True}
@@ -2045,7 +2339,7 @@ class Handler(BaseHTTPRequestHandler):
                 return {'ok': True}
         if p0 == 'link':
             if method == 'POST':
-                a, c = int(b['a_id']), int(b['b_id'])
+                a, c = follow(conn, 'patients', int(b['a_id'])), follow(conn, 'patients', int(b['b_id']))
                 if a == c:
                     raise ApiError('Cannot link a patient to himself')
                 if conn.execute('SELECT 1 FROM links WHERE (a_id=? AND b_id=?) OR (a_id=? AND b_id=?)', (a, c, c, a)).fetchone():
@@ -2067,6 +2361,8 @@ class Handler(BaseHTTPRequestHandler):
                 conn.execute('UPDATE visits SET weight=? WHERE patient_id=? AND date=?', (w, pid, d))
                 return {'visit': True}
             p = conn.execute('SELECT name, phone FROM patients WHERE id=?', (pid,)).fetchone()
+            if not p:
+                raise gone()
             return {'appt': save_appt(conn, None, {'date': d, 'patient_id': pid, 'name': p['name'], 'phone': p['phone'], 'status': 'waiting', 'weight': w}, user), 'created': True}
         if p0 == 'appt_order' and method == 'PUT':
             for i, aid in enumerate(b.get('ids') or []):
@@ -2099,7 +2395,7 @@ class Handler(BaseHTTPRequestHandler):
                 conn.execute('DELETE FROM diagnoses WHERE name=?', (b.get('value'),))
             return {'ok': True}
         if p0 == 'meta' and method == 'PUT':
-            for k in META_KEYS:
+            for k in PUT_META:
                 if k in b:
                     conn.execute('INSERT OR REPLACE INTO meta VALUES(?,?)', (k, str(b[k] if b[k] is not None else '')))
             return {'ok': True}
@@ -2191,6 +2487,7 @@ class Handler(BaseHTTPRequestHandler):
             return {'ok': True}
         if p0 == 'sync_now' and method == 'POST':
             conn.commit()
+            handoff.CTX['up_t'] = handoff.CTX['files_t'] = 0        # pictures too (the exchange starts after this answer)
             threading.Thread(target=cloudsync.sync_once, args=(connect, DB_PATH, WRITE_LOCK),
                              kwargs={'backup': bool(b.get('backup'))}, daemon=True).start()
             return {'ok': True}
@@ -2198,23 +2495,6 @@ class Handler(BaseHTTPRequestHandler):
             conn.commit()
             threading.Thread(target=do_backup, args=('manual',), daemon=True).start()
             return {'ok': True}
-        if p0 == 'backup2' and method == 'POST':       # the second backup folder (a USB flash drive): set it and copy now
-            path = (b.get('path') or '').strip()
-            if path and not os.path.isdir(path):
-                raise ApiError('Folder not found: %s — plug the flash drive in, or check the letter (e.g. E:\\)' % path)
-            CFG['backup_dir2'] = path
-            try:
-                with open(CONFIG_PATH, encoding='utf-8') as f:
-                    c = json.load(f)
-            except Exception:
-                c = {}
-            c['backup_dir2'] = path
-            with open(CONFIG_PATH, 'w', encoding='utf-8') as f:
-                json.dump(c, f, ensure_ascii=False, indent=2)
-            conn.commit()
-            if path:
-                do_backup('usb')
-            return {'ok': True, 'usb': usb_state()}
         return None
 
     def _static(self, path):
@@ -2382,6 +2662,63 @@ def shutdown_now(delay=3):
     os._exit(0)
 
 
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 128                       # a page asks for many things at once: none is turned away
+    allow_reuse_address = os.name != 'nt'          # (on Windows this would let two programs share one port)
+
+    def server_bind(self):
+        # without the standard library's look-up of the computer's full name: seconds of waiting when there is no internet
+        import socketserver
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = 'clinic', self.server_address[1]
+
+    def handle_error(self, request, client_address):
+        e = sys.exc_info()[1]
+        if not isinstance(e, (ConnectionError, TimeoutError, socket.timeout)):      # a closed page is not an error
+            errlog.log('server', 'request: %s: %s' % (type(e).__name__, e), traceback.format_exc())
+
+
+class Server6(Server):
+    address_family = socket.AF_INET6
+
+
+def listen(port):
+    """the program's address. A browser opened on «localhost» tries the newer kind of address (::1) first; when nobody
+    answers there, Windows makes it wait a quarter of a second before every single request — so this one answers on both"""
+    host = os.environ.get('CLINIC_BIND') or '0.0.0.0'
+    srv = None
+    for n in range(20):                            # the port can take a moment to be free after a restart
+        try:
+            srv = Server((host, port), Handler)
+            break
+        except OSError:
+            if single.answers(port):
+                print(' The program is already running - opening it in the browser.')
+                if not PHONE:
+                    open_browser('http://localhost:%d' % port)
+                    os._exit(0)
+            time.sleep(0.5)
+    if srv is None and not PHONE:                  # another program took this port: the next free one
+        for p in range(port + 1, port + 10):
+            try:
+                srv = Server((host, p), Handler)
+                print(' Port %d is used by another program - using %d.' % (port, p))
+                errlog.log('server', 'port %d is used by another program: using %d' % (port, p))
+                port = p
+                break
+            except OSError:
+                continue
+    if srv is None:
+        raise RuntimeError('Port %d is used by another program (config.json: "port")' % port)
+    if not PHONE:
+        try:
+            threading.Thread(target=Server6(('::1', port), Handler).serve_forever, daemon=True, name='localhost6').start()
+        except (OSError, RuntimeError):            # a computer without IPv6: its browser does not try it either
+            pass
+    return srv, port
+
+
 def main():
     cloudsync.PATHS.update(config=CONFIG_PATH, db=DB_PATH, files=FILES_DIR, on_file=auto_read)
     handoff.META_KEYS = tuple(k for k in META_KEYS if k not in ('rx_off_x', 'rx_off_y'))   # printer offsets belong to each PC
@@ -2409,9 +2746,12 @@ def main():
             os.remove(moved)
         except Exception as e:
             print(' After the move: %s' % e)
-    ips = local_ips()             # where the other PCs of the clinic can fetch a file that left the server
-    handoff.CTX['lan'] = ('http://%s:%d' % (ips[0], int(CFG['port']))) if ips and 'ANDROID_ROOT' not in os.environ else ''
     handoff.CTX['locate'] = locate_file
+    if not PHONE and handoff.settings(CFG, DB_PATH) and not handoff._count(DB_PATH):      # nothing here yet: a page meanwhile
+        activate.wait_page(int(CFG['port']), None if '--no-browser' in sys.argv or activate.ACT.get('srv') else open_browser)
+        opened = bool(activate.ACT.get('srv'))
+    else:
+        opened = bool(activate.ACT.get('srv'))
     handoff.startup(CFG, DB_PATH, FILES_DIR, WRITE_LOCK)     # several PCs: fetch the newest data before opening it
     conn = db()
     init_schema(conn)
@@ -2451,26 +2791,17 @@ def main():
     conn.close()
     port = int(CFG['port'])
     activate.stop()               # the «downloading the clinic's data» page gives the port back to the program
-    try:
-        srv = ThreadingHTTPServer((os.environ.get('CLINIC_BIND') or '0.0.0.0', port), Handler)
-    except OSError:
-        try:
-            import urllib.request, webbrowser
-            urllib.request.urlopen('http://127.0.0.1:%d/api/me' % port, timeout=3)
-            print(' Clinic server is already running - opening it in the browser.')
-            open_browser('http://localhost:%d' % port)
-            sys.exit(3)
-        except SystemExit:
-            raise
-        except Exception:
-            print(' Port %d is used by another program. Change "port" in config.json.' % port)
-            sys.exit(1)
-    threading.Thread(target=backup_loop, daemon=True).start()
-    threading.Thread(target=cleanup_loop, daemon=True).start()
-    threading.Thread(target=profile_loop, daemon=True).start()
-    threading.Thread(target=move_watch, daemon=True).start()
-    threading.Thread(target=desktop_shortcut, daemon=True).start()
-    handoff.CTX['on_gone'] = keep_local          # an image another PC took off Google: this PC keeps its copy too
+    srv, port = listen(port)
+    CFG['port'] = port
+
+    def my_address():             # where the other PCs of the clinic can fetch a file that left the server
+        ips = local_ips()
+        handoff.CTX['lan'] = ('http://%s:%d' % (ips[0], port)) if ips else ''
+    for name, job in (('backup', backup_loop), ('cleanup', cleanup_loop), ('profile', profile_loop), ('move', move_watch),
+                      ('shortcut', desktop_shortcut)) + (() if PHONE else (('address', my_address),)):
+        threading.Thread(target=job, daemon=True, name=name).start()
+    if not PHONE:                 # (the phone's pictures stay in its own 500 MB store)
+        handoff.CTX['on_gone'] = keep_local      # an image another PC took off Google: this PC keeps its copy too
     threading.Thread(target=watchdog, args=(port,), daemon=True, name='watchdog').start()
     cloudsync.GATE = handoff.can_sync
     threading.Thread(target=cloudsync.loop, args=(connect, DB_PATH, WRITE_LOCK), daemon=True).start()
@@ -2487,11 +2818,12 @@ def main():
     print('=' * 60)
     print(' Clinic server is running - do not close this window')
     print(' On this computer:     http://localhost:%d' % port)
-    for ip in local_ips():
-        print(' From other devices:   http://%s:%d' % (ip, port))
+    if not PHONE:
+        for ip in local_ips():
+            print(' From other devices:   http://%s:%d' % (ip, port))
     print(' Database: %s' % DB_PATH)
     print('=' * 60)
-    if '--no-browser' not in sys.argv:
+    if '--no-browser' not in sys.argv and not opened:      # (the waiting page turns into the program by itself)
         try:
             open_browser('http://localhost:%d' % port)
         except Exception:

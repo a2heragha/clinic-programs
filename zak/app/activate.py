@@ -157,15 +157,50 @@ def run(config_path, port, open_browser, keep=False):
 
 
 def save(config_path, r):
-    try:
-        with open(config_path, encoding='utf-8') as f:
-            c = json.load(f)
-    except Exception:
-        c = {}
+    from common import read_json, write_json
+    c = read_json(config_path, {}) or {}
     c.update(sync_url=cloudsync.SB_URL, sync_token=r['token'], clinic_code=r.get('clinic'), clinic_name=r.get('name'),
              specialty=r.get('specialty'), clinic_profile=r.get('profile') or {})
-    with open(config_path, 'w', encoding='utf-8') as f:
-        json.dump(c, f, ensure_ascii=False, indent=2)
+    write_json(config_path, c, indent=2)
+
+
+def wait_page(port, open_browser=None):
+    """the program has no data here yet (they are being fetched): the page says so, instead of «site cannot be reached»"""
+    if ACT.get('srv'):
+        return
+
+    class W(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            code, extra = 200, ()
+            if self.path.startswith('/__state'):
+                h = sys.modules.get('handoff')
+                body, ct = json.dumps({'error': ((h.STATE.get('error') if h else '') or '')}, ensure_ascii=False).encode('utf-8'), 'application/json'
+            elif self.path.startswith('/api/'):
+                body, ct, code, extra = b'', 'text/plain', 503, (('X-Activation', '1'),)
+            else:
+                body, ct = WAIT_PAGE.replace('✓ تم التفعيل', 'فهو يشفين').encode('utf-8'), 'text/html; charset=utf-8'
+            self.send_response(code)
+            self.send_header('Content-Type', ct)
+            self.send_header('Content-Length', str(len(body)))
+            for k, v in extra:
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(body)
+        do_POST = do_GET
+    try:
+        srv = ThreadingHTTPServer((os.environ.get('CLINIC_BIND') or '0.0.0.0', port), W)
+    except OSError:
+        return
+    ACT['srv'] = srv
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    if open_browser:
+        try:
+            open_browser('http://localhost:%d' % port)
+        except Exception:
+            pass
 
 
 def apply_profile(conn, cfg):
@@ -173,12 +208,13 @@ def apply_profile(conn, cfg):
     p = cfg.get('clinic_profile') or {}
     if not cfg.get('clinic_name'):
         return
-    from common import DEFAULT_META
+    from common import DEFAULT_META, OLD_DEFAULTS
     m = dict(conn.execute('SELECT k, v FROM meta').fetchall())
     try:
         prev = json.loads(m.get('profile_set') or '{}')     # what the profile set last time
     except ValueError:
         prev = {}
+    before = dict(prev)
     docs = p.get('doctors') or []
     want = {'clinic_name': cfg['clinic_name'], 'brand': BRAND, 'specialty': cfg.get('specialty') or 'internal',
             'multi_doctor': '1' if (p.get('shared_doctors') or len(docs) > 1) else '0'}
@@ -194,16 +230,30 @@ def apply_profile(conn, cfg):
         want.update(hdr_title='الدكتور', hdr_name=(d0.get('name') or '').replace('د. ', '').strip(), hdr_degree_en='',
                     hdr_lines='\n'.join(x for x in [d0.get('title') or ''] + [d.get('name', '') + ' — ' + d.get('title', '') for d in docs[1:]] if x),
                     hdr_reg='', hdr_phones=p.get('phone') or '', hdr_address=p.get('address') or '')
+    if cfg.get('clinic_code') == 'zak':
+        # Dr. Zakaria's sheet is the program's built-in one (his qualifications, registration number, phones): the short
+        # title of the profile must not replace it — and what an earlier version put there is taken away again
+        for k in [k for k in want if k.startswith('hdr_')]:
+            want.pop(k)
+            if prev.get(k) is not None:
+                if m.get(k) == prev[k]:
+                    conn.execute('DELETE FROM meta WHERE k=?', (k,))
+                prev.pop(k)
+        want.pop('doctor_degree', None)
+        if prev.get('doctor_degree') is not None:
+            if m.get('doctor_degree') == prev['doctor_degree']:
+                conn.execute('INSERT OR REPLACE INTO meta(k, v) VALUES(?, ?)', ('doctor_degree', OLD_DEFAULTS['doctor_degree']))
+            prev.pop('doctor_degree')
     if p.get('rx') == 'preprinted_a5':     # Al-Amal's pre-printed A5 sheet (measured from their sheet)
         want.update(rx_header='0', rx_line_mm='59', rx_top_mm='72', rx_bottom_mm='24', rx_side_mm='12')
     done = dict(prev)
     for k, v in want.items():
         cur = m.get(k)
         # a value the doctor changed himself in Settings stays: only empty, default or our own last value is replaced
-        if cur != v and (cur is None or cur == '' or cur == DEFAULT_META.get(k) or cur == prev.get(k) or k in ('brand', 'multi_doctor', 'specialty', 'doctors_list')):
+        if cur != v and (cur is None or cur == '' or cur == DEFAULT_META.get(k) or cur == OLD_DEFAULTS.get(k) or cur == prev.get(k) or k in ('brand', 'multi_doctor', 'specialty', 'doctors_list')):
             conn.execute('INSERT OR REPLACE INTO meta(k, v) VALUES(?, ?)', (k, v))
             done[k] = v
-    if done != prev:
+    if done != before:
         conn.execute('INSERT OR REPLACE INTO meta(k, v) VALUES(?, ?)', ('profile_set', json.dumps(done, ensure_ascii=False)))
     conn.commit()
 
@@ -231,24 +281,32 @@ def apply_pins(conn, users):
     return n
 
 
-def refresh(conn, cfg, config_path):
-    """the clinic's profile and PINs from the server (at start and every 10 minutes); quiet when offline"""
+def ask_server(cfg):
+    """the clinic's profile and PINs as the server has them now (None: this clinic has no shared server)"""
     url, tok = cfg.get('sync_url'), cfg.get('sync_token')
     if not (url and tok and cloudsync.is_sb(url)):
+        return None
+    return cloudsync.call(url, tok, 'ping', timeout=20)
+
+
+def refresh(conn, cfg, config_path, r=None):
+    """the clinic's profile and PINs (r: the server's answer, asked for before the database was locked)"""
+    r = r or ask_server(cfg)
+    if not r:
         return
-    r = cloudsync.call(url, tok, 'ping', timeout=20)
     changed = False
-    for k_cfg, k_r in (('clinic_name', 'clinic'), ('specialty', 'specialty'), ('clinic_profile', 'profile')):
+    for k_cfg, k_r in (('clinic_name', 'clinic'), ('specialty', 'specialty'), ('clinic_profile', 'profile'), ('clinic_code', 'code')):
         if r.get(k_r) is not None and cfg.get(k_cfg) != r.get(k_r):
             cfg[k_cfg] = r.get(k_r)
             changed = True
     if changed:
         try:
-            with open(config_path, encoding='utf-8') as f:
-                c = json.load(f)
-            c.update(clinic_name=cfg.get('clinic_name'), specialty=cfg.get('specialty'), clinic_profile=cfg.get('clinic_profile'))
-            with open(config_path, 'w', encoding='utf-8') as f:
-                json.dump(c, f, ensure_ascii=False, indent=2)
+            from common import read_json, write_json
+            c = read_json(config_path)
+            if c:                                # (never a file with only these, if it could not be read)
+                c.update(clinic_name=cfg.get('clinic_name'), specialty=cfg.get('specialty'), clinic_profile=cfg.get('clinic_profile'),
+                         clinic_code=cfg.get('clinic_code'))
+                write_json(config_path, c, indent=2)
         except Exception:
             pass
     apply_profile(conn, cfg)

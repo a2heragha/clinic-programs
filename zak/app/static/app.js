@@ -13,10 +13,14 @@ const ago = iso => { if (!iso) return ''; const n = daysBetween(iso, todayISO())
 const nz = v => v !== null && v !== undefined && v !== '';
 const fnum = (v, d = 1) => nz(v) ? String(+Number(v).toFixed(d)) : '';
 const isAr = s => /[؀-ۿ]/.test(s || '');
-const norm = s => String(s || '').trim().replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
+const norm = s => String(s || '').replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '').trim().replace(/[یېێ]/g, 'ي').replace(/[کڪ]/g, 'ك').replace(/[ھہە]/g, 'ه').replace(/ۆ/g, 'و').replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
   .replace(/[ً-ْـ]/g, '').replace(/\s+/g, ' ').toLowerCase();
 
 let ME = null, L = { meta: {} }, ROUTE_CLEANUP = null;
+let NAV = 0;                                    // counts the pages opened: an answer that arrives after the page was left is not drawn
+const onPage = () => { const n = NAV; return () => n === NAV; };
+const BUSY = {};                                // a button pressed twice does its work once
+async function once(k, fn) { if (BUSY[k]) return; BUSY[k] = 1; try { return await fn(); } finally { delete BUSY[k]; } }
 
 /* ------------------------------------------------------------ keyboard language per field
    data-lang="ar": always Arabic (Arabic 101 layout) — name, address, occupation, personal note, search
@@ -71,14 +75,24 @@ document.addEventListener('keydown', e => {
 
 /* ------------------------------------------------------------ API + save queue */
 class HttpError extends Error { }
-async function api(method, url, body) {
-  const r = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
-  let data = null;
-  try { data = await r.json(); } catch (e) { }
-  if (r.status === 401 && !url.endsWith('/login') && !url.endsWith('/me')) { ME = null; showLogin(); }
+const NO_ANSWER = 'The program does not answer — is it still running? · البرنامج لا يجيب، تأكد أنه يعمل';
+/* limit: seconds to wait for the answer (a save or a page is not waited for without end; long work — AI, backup — has no limit) */
+async function api(method, url, body, limit) {
+  const ctl = limit && window.AbortController ? new AbortController() : null, tm = ctl && setTimeout(() => ctl.abort(), limit * 1000);
+  let r, data = null;
+  try {
+    r = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined, signal: ctl ? ctl.signal : undefined });
+    try { data = await r.json(); } catch (e) { if (ctl && ctl.signal.aborted) throw e; }
+  } catch (e) { const x = new Error(NO_ANSWER); x.offline = true; throw x; }
+  finally { clearTimeout(tm); }
+  if (r.status === 401 && !url.endsWith('/login') && !url.endsWith('/me')) needLogin();
   if (!r.ok) { const e = new HttpError((data && data.error) || ('Error ' + r.status)); e.status = r.status; throw e; }
   return data;
 }
+// not refused, only not done now: no answer, the program busy for a moment, or signed out — tried again
+const tryLater = e => !(e instanceof HttpError) || [401, 502, 503, 504].includes(e.status);
+// a button whose work failed says why (before, nothing happened on the screen)
+window.addEventListener('unhandledrejection', e => { const r = e.reason; if (r && (r.offline || r.status) && r.status !== 401) { toast(r.message, true); e.preventDefault(); } });
 const Q = { items: [], running: false, failing: false };
 function enqueue(fn) { Q.items.push(fn); netState(); runQueue(); }
 async function runQueue() {
@@ -86,7 +100,14 @@ async function runQueue() {
   Q.running = true;
   while (Q.items.length) {
     try { await Q.items[0](); Q.items.shift(); Q.failing = false; }
-    catch (e) { if (e instanceof HttpError) { Q.items.shift(); saveFailed(e); } else { Q.failing = true; netState(); await sleep(3000); } }
+    catch (e) {
+      if (!tryLater(e)) { Q.items.shift(); Q.failing = false; saveFailed(e); }
+      else {
+        Q.failing = true; netState();
+        if (e.status === 401) while (!ME) await sleep(400);          // saved after the PIN is typed again
+        else await sleep(e.status ? 1000 : 3000);
+      }
+    }
     netState();
   }
   Q.running = false; netState();
@@ -104,12 +125,20 @@ function saveFailed(e) {
   }
 }
 function netState() {
-  const el = $('#net');
+  const el = $('#net'); if (!el) return;
   if (Q.failing) { el.className = 'net bad'; el.textContent = '● Connection lost — ' + Q.items.length + ' unsaved, retrying'; }
   else if (Q.items.length) { el.className = 'net busy'; el.textContent = '● Saving…'; }
   else { el.className = 'net ok'; el.textContent = '● Saved'; }
 }
-const flushed = () => new Promise(res => { const t = setInterval(() => { if (!Q.items.length && !Q.running) { clearInterval(t); res(); } }, 60); });
+// waits until everything typed is saved. When the program does not answer it waits a moment only — the rest stays in the queue and
+// is saved as soon as it answers (before, every button of the page was dead meanwhile). false: not everything is saved yet
+const flushed = (max = 20000) => new Promise(res => {
+  if (!Q.items.length && !Q.running) return res(true);
+  const t0 = Date.now(), t = setInterval(() => {
+    const done = !Q.items.length && !Q.running, w = Date.now() - t0;
+    if (done || (Q.failing && w > 2500) || w > max) { clearInterval(t); if (!done) toast('Not saved yet — the program does not answer. What you typed is kept and saved as soon as it does.', true); res(done); }
+  }, 40);
+});
 window.addEventListener('beforeunload', e => { if (Q.items.length || VIS.timer) { e.preventDefault(); e.returnValue = ''; } });
 
 let toastT;
@@ -118,13 +147,26 @@ function toast(msg, err) {
   clearTimeout(toastT); toastT = setTimeout(() => t.classList.add('hidden'), err ? 5000 : 2200);
 }
 async function waitQueue() { while (Q.running || Q.items.length) await sleep(100); }
+let MODAL = null;                               // the open box (a second one opened over it closes it properly first)
+function closeModal() { if (MODAL) MODAL(); }
 function modal(html, onClose) {
-  $('#mbox').innerHTML = html; $('#mbox').classList.remove('wide-labs'); $('#modal').classList.remove('hidden');
-  const close = () => { $('#modal').classList.add('hidden'); $('#mbox').innerHTML = ''; document.removeEventListener('keydown', k, true); onClose && onClose(); };
-  const k = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  closeModal();
+  const box = $('#mbox'), k = e => { if (e.key === 'Escape' && $('#combo').classList.contains('hidden')) { e.stopPropagation(); close(); } };
+  const close = () => {
+    if (MODAL !== close) return;                // closed already: another box may be open now
+    MODAL = null;
+    document.removeEventListener('keydown', k, true);
+    $('#modal').classList.add('hidden'); $('#combo').classList.add('hidden');
+    box.innerHTML = '';
+    onClose && onClose();
+  };
+  MODAL = close;
+  box.innerHTML = html; box.classList.remove('wide-labs'); $('#modal').classList.remove('hidden'); box.scrollTop = 0;
   document.addEventListener('keydown', k, true);
-  $$('[data-close]', $('#mbox')).forEach(b => b.onclick = close);
-  $('#modal').onmousedown = e => { if (e.target.id === 'modal') close(); };
+  $$('[data-close]', box).forEach(b => b.onclick = close);
+  // a click beside the box closes it — but not when something was typed in it (a slip of the mouse lost the text)
+  const typed = () => $$('textarea, input', box).some(i => !i.disabled && (i.type === 'checkbox' || i.type === 'radio' ? i.checked !== i.defaultChecked : i.value !== i.defaultValue));
+  $('#modal').onmousedown = e => { if (e.target.id !== 'modal') return; if (typed()) { box.classList.remove('nudge'); void box.offsetWidth; box.classList.add('nudge'); } else close(); };
   return close;
 }
 
@@ -142,12 +184,16 @@ function combo(input, source, onPick, opts = {}) {
     box.owner = input;
     box.onmousedown = e => { const it = e.target.closest('.it'); if (it) { e.preventDefault(); pick(+it.dataset.i); } };
   };
-  const update = async () => { items = await source(input.value); sel = (typeof opts.autoSelect === 'function' ? opts.autoSelect(items, input.value) : opts.autoSelect) && items.length ? 0 : -1; render(); };
+  const update = async () => {
+    const asked = input.value; let r;
+    try { r = await source(asked); } catch (e) { r = []; }
+    if (asked !== input.value || document.activeElement !== input) return;       // an older answer, or the box was left meanwhile
+    items = r || []; sel = (typeof opts.autoSelect === 'function' ? opts.autoSelect(items, input.value) : opts.autoSelect) && items.length ? 0 : -1; render(); };
   const hide = () => { if (box.owner === input || !input.isConnected) { if (box.owner === input) box.classList.add('hidden'); } items = []; };
   const pick = i => { const x = items[i]; box.classList.add('hidden'); items = []; onPick(x, input); };
   input.addEventListener('input', update);
   input.addEventListener('focus', () => { if (opts.onFocus) update(); });
-  input.addEventListener('blur', () => setTimeout(hide, 150));
+  input.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== input) hide(); }, 150));
   input.addEventListener('keydown', e => {
     if (box.classList.contains('hidden') || box.owner !== input) return;
     if (e.key === 'ArrowDown') { sel = Math.min(items.length - 1, sel + 1); render(); e.preventDefault(); }
@@ -156,9 +202,12 @@ function combo(input, source, onPick, opts = {}) {
     else if (e.key === 'Escape') hide();
   });
 }
+// thousands of drug lines are compared at every key: their plain form is worked out once
+const NORMED = new Map();
+const normL = s => { let v = NORMED.get(s); if (v === undefined) { if (NORMED.size > 30000) NORMED.clear(); NORMED.set(s, v = norm(s)); } return v; };
 // rank: 0 the same text, 1 starts with it, 2 a word starts with it, 3 only inside a word ("ast" in "fASTing")
-function matchRank(x, q) {
-  const n = norm(x), w = norm(q).split(' ').filter(Boolean);
+function matchRank(x, q, words) {
+  const n = normL(x), w = words || norm(q).split(' ').filter(Boolean);
   if (!w.length || !w.every(t => n.includes(t))) return -1;
   const t = w.join(' ');
   if (n === t) return 0;
@@ -168,8 +217,8 @@ function matchRank(x, q) {
 }
 function matchList(list, q, max = 12) {
   q = norm(q); if (!q) return [];
-  const out = [];
-  list.forEach((x, i) => { const r = matchRank(x, q); if (r >= 0) out.push([r, i, x]); });
+  const out = [], w = q.split(' ').filter(Boolean);
+  list.forEach((x, i) => { const r = matchRank(x, q, w); if (r >= 0) out.push([r, i, x]); });
   return out.sort((a, b) => a[0] - b[0] || a[1] - b[1]).slice(0, max).map(a => a[2]);
 }
 
@@ -212,13 +261,22 @@ function ageAt(p, iso) {
 async function boot() {
   if (/[?&]desktop=1/.test(location.search)) localStorageSet('desk', '1');
   if (matchMedia('(max-width: 760px)').matches && localStorageGet('desk') !== '1' && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) { location.href = '/m'; return; }   // the phone that runs the program itself always opens the full version
-  const me = await api('GET', '/api/me');
-  document.title = me.clinic_name || 'Clinic';
-  if (me.setup) return showSetup(me);
-  if (!me.user) return showLogin(me);
-  ME = me.user;
-  await loadLists();
+  let me;
+  try {
+    me = await api('GET', '/api/me', null, 20);
+    document.title = me.clinic_name || 'Clinic';
+    if (me.setup) return showSetup(me);
+    if (!me.user) return showLogin(me);
+    ME = me.user;
+    await flushed(4000);                        // what was typed before the PIN page came is saved first, then the file is drawn
+    await loadLists();
+  } catch (e) { if (e.status === 401) return; return noAnswer(boot); }
   startApp();
+}
+/* the program is not running (or still starting): the page says so and goes on by itself as soon as it answers */
+function noAnswer(again) {
+  $('#view').innerHTML = `<div class="login" style="text-align:center"><div class="fybrand">فهو يشفين</div><p style="margin:18px 0;font-size:16px;line-height:1.8" dir="rtl">البرنامج لا يجيب — تأكد أنه يعمل على الحاسبة.<br><span dir="ltr" class="muted">The program does not answer. Trying again…</span></p></div>`;
+  setTimeout(again, 2500);
 }
 async function loadLists() {
   L = await api('GET', '/api/lists'); document.title = L.meta.clinic_name || 'Clinic'; applyTheme();
@@ -239,9 +297,18 @@ function showSetup(me) {
     catch (e) { $('#err').textContent = e.message; }
   };
 }
-async function showLogin() {
+/* the program no longer knows this page (signed out in another window, or started again): the PIN page — what was typed is kept
+   and saved after the PIN */
+function needLogin() {
+  if (!ME) return;                              // the PIN page is on the screen already: it is not drawn again under the fingers
+  if (VIS.timer) { clearTimeout(VIS.timer); flushVisit(); }
+  if (ROUTE_CLEANUP) { ROUTE_CLEANUP(); ROUTE_CLEANUP = null; }
+  ME = null; NAV++; closeModal(); showLogin();
+}
+async function showLogin(me) {
   $('#top').classList.add('hidden');
-  const me = await api('GET', '/api/me');
+  try { me = me || await api('GET', '/api/me', null, 20); } catch (e) { return noAnswer(() => showLogin()); }
+  if (ME) return;
   $('#view').innerHTML = `<div class="login"><div class="fybrand">فهو يشفين</div><h1>${esc(me.clinic_name || '')}</h1>
     <p class="muted" style="text-align:center;margin:14px 0 10px">Type your PIN — you are signed in automatically</p>
     <input id="pin" type="password" inputmode="numeric" placeholder="PIN" autocomplete="off" data-lang="en"><div class="err" id="err"></div></div>`;
@@ -257,9 +324,9 @@ async function showLogin() {
       if (my !== seq) return;
       boot();
     } catch (er) {
-      if (my !== seq) return;
-      if (/many/i.test(er.message)) { $('#err').textContent = er.message; return; }
-      errT = setTimeout(() => { if (pin.value === v) { $('#err').textContent = 'Wrong PIN'; pin.select(); } }, 1200);
+      if (my !== seq || !$('#err')) return;
+      if (tryLater(er) || /many/i.test(er.message)) { $('#err').textContent = er.message; return; }
+      errT = setTimeout(() => { if (pin.value === v && $('#err')) { $('#err').textContent = 'Wrong PIN'; pin.select(); } }, 1200);
     }
   });
 }
@@ -278,23 +345,40 @@ async function cloudDot() {
 }
 function startApp() {
   $('#top').classList.remove('hidden');
-  if (ME.role === 'doctor') { cloudDot(); setInterval(() => { if (!document.hidden) cloudDot(); }, 30000); healthCheck(); setInterval(healthCheck, 10 * 60000); }
+  const dr = () => ME && ME.role === 'doctor';
+  if (!startApp.timers) {                       // once per page: every sign-in used to add its own set, and they went on after signing out
+    startApp.timers = true;
+    setInterval(() => { if (dr() && !document.hidden) cloudDot(); }, 30000);
+    setInterval(() => { if (dr()) healthCheck(); }, 10 * 60000);
+    setInterval(() => { if (ME && window.pcCheck && !document.hidden) pcCheck(); }, 15000);      // not while the window is hidden
+  }
+  if (dr()) { cloudDot(); healthCheck(); } else $('#cloud').classList.add('hidden');
   decorateNav();
   document.body.classList.toggle('sec', ME.role !== 'doctor');
-  if (window.pcCheck) { pcCheck(); setInterval(() => { if (!document.hidden) pcCheck(); }, 15000); }      // not while the window is hidden
+  if (window.pcCheck) pcCheck();
   $('#who').textContent = ME.name + ' ⏻';
-  $('#who').onclick = async () => { await flushed(); await api('POST', '/api/logout'); ME = null; location.hash = ''; showLogin(); };
+  $('#who').onclick = async () => {
+    await saveVisitNow();
+    if (ROUTE_CLEANUP) { ROUTE_CLEANUP(); ROUTE_CLEANUP = null; }
+    try { await api('POST', '/api/logout', null, 10); } catch (e) { if (e.status !== 401) throw e; }
+    ME = null; NAV++; closeModal(); location.hash = ''; showLogin();
+  };
   $$('#nav [data-go]').forEach(b => b.onclick = () => { location.hash = b.dataset.go; });
   if (!location.hash || location.hash === '#') location.hash = '#/today'; else route();
 }
 window.addEventListener('hashchange', () => { if (ME) route(); });
 async function route() {
+  const n = ++NAV, here = () => n === NAV;
+  closeModal();
+  const a = document.activeElement; if (a && a.closest && a.closest('#view') && a.blur) a.blur();       // the box being typed in is finished first
   await saveVisitNow();
+  if (!here() || !ME) return;                   // another page was asked for meanwhile
   const leaving = VIS.id;
   if (ROUTE_CLEANUP) { ROUTE_CLEANUP(); ROUTE_CLEANUP = null; }
   // an empty visit of today opened twice (or without a fee) is removed when it is left
   if (leaving && ME && ME.role === 'doctor' && !(location.hash.includes('v=' + leaving))) {
-    try { await api('POST', '/api/visit_tidy', { id: leaving }); } catch (e) { }
+    try { await api('POST', '/api/visit_tidy', { id: leaving }, 4); } catch (e) { }
+    if (!here() || !ME) return;
   }
   const h = location.hash.slice(2);
   const [path, qs] = h.split('?');
@@ -302,20 +386,27 @@ async function route() {
   const params = Object.fromEntries(new URLSearchParams(qs || ''));
   $$('#nav [data-go]').forEach(b => b.classList.toggle('on', b.dataset.go === '#/' + parts[0]));
   const v = $('#view');
+  v.classList.add('leaving');                   // the page being left takes no more typing (it would go nowhere)
   try {
-    if ((parts[0] === 'home' || parts[0] === 'find') && window.EXTRA_ROUTE) return window.EXTRA_ROUTE();
-    if (parts[0] === 'today') return viewToday(v, params.date || todayISO());
-    if (parts[0] === 'new') return viewPatientForm(v, null, params);
-    if (parts[0] === 'p' && parts[1]) return viewPatient(v, +parts[1], params);
-    if (parts[0] === 'edit' && parts[1]) return viewPatientForm(v, +parts[1]);
-    if (parts[0] === 'calc') return viewCalc(v, params);
-    if (parts[0] === 'log') return viewLog(v, params);
-    if (parts[0] === 'settings') return viewSettings(v, params);
-    if (parts[0] === 'reg') return viewRegistry(v, params);
-    if (parts[0] === 'stats') return viewStats(v, params);
-    if (parts[0] === 'money') return viewMoney(v, params);
-    location.hash = '#/today';
-  } catch (e) { v.innerHTML = '<div class="card">' + esc(e.message) + '</div>'; }
+    if ((parts[0] === 'home' || parts[0] === 'find') && window.EXTRA_ROUTE) await window.EXTRA_ROUTE();
+    else if (parts[0] === 'today') await viewToday(v, params.date || todayISO());
+    else if (parts[0] === 'new') await viewPatientForm(v, null, params);
+    else if (parts[0] === 'p' && parts[1]) await viewPatient(v, +parts[1], params);
+    else if (parts[0] === 'edit' && parts[1]) await viewPatientForm(v, +parts[1]);
+    else if (parts[0] === 'calc') await viewCalc(v, params);
+    else if (parts[0] === 'log') await viewLog(v, params);
+    else if (parts[0] === 'settings') await viewSettings(v, params);
+    else if (parts[0] === 'reg') await viewRegistry(v, params);
+    else if (parts[0] === 'stats') await viewStats(v, params);
+    else if (parts[0] === 'money') await viewMoney(v, params);
+    else location.hash = '#/today';
+  } catch (e) {
+    if (!here() || !ME) return;
+    if (!(e instanceof HttpError) && !e.offline) { console.error(e); setTimeout(() => { throw e; }); }       // (to the error log)
+    v.innerHTML = `<div class="card">${esc(e.message)} <button id="again">↻ Try again · إعادة المحاولة</button></div>`;
+    $('#again').onclick = () => route();
+    if (e.offline) setTimeout(() => { if (here() && $('#again')) route(); }, 4000);
+  } finally { if (here()) v.classList.remove('leaving'); }
 }
 
 /* ------------------------------------------------------------ top search */
@@ -331,7 +422,7 @@ async function route() {
   };
   const hide = () => { box.classList.add('hidden'); };
   const open = p => { hide(); q.value = ''; location.hash = '#/p/' + p.id; };
-  q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(async () => { if (!q.value.trim()) return hide(); const asked = q.value, r = await api('GET', '/api/search?q=' + encodeURIComponent(asked)); if (asked !== q.value) return; items = r; sel = 0; render(); }, 150); });   // an older answer arriving late is ignored
+  q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(async () => { if (!q.value.trim()) return hide(); const asked = q.value, r = await api('GET', '/api/search?q=' + encodeURIComponent(asked)); if (asked !== q.value || document.activeElement !== q) return; items = r; sel = 0; render(); }, 150); });   // an older answer arriving late is ignored
   q.addEventListener('keydown', e => {
     if (e.key === 'ArrowDown') { sel = Math.min(items.length - 1, sel + 1); render(); e.preventDefault(); }
     else if (e.key === 'ArrowUp') { sel = Math.max(0, sel - 1); render(); e.preventDefault(); }
@@ -362,13 +453,23 @@ function avatar(name) {
   return `<span class="av" style="background:hsl(${h},55%,88%);color:hsl(${h},55%,28%)">${esc(c)}</span>`;
 }
 const ST = { '': 'Booked', waiting: 'Waiting', in: 'With doctor', done: 'Done', noshow: 'No-show' };
-let TODAY_TIMER = null;
-async function viewToday(v, date) {
-  // the page redraws itself every 30 s and after each change: each redraw used to leave its own 30-s timer running,
+let TODAY_TIMER = null, TODAY_SIG = '';
+// somebody is typing, choosing a time, or has begun a new appointment: the list is not drawn again under his hands
+function todayBusy() {
+  const a = document.activeElement;
+  return !!(a && a.closest && a.closest('#view input, #view select, #view textarea')) || ['#ap_name', '#ap_phone', '#ap_note', '#ap_time'].some(s => ($(s) || {}).value);
+}
+async function viewToday(v, date, quiet) {
+  // the page looks for news every 30 s and after each change: each redraw used to leave its own 30-s timer running,
   // and one of them, made for today, brought the page back to today after another day was chosen
+  const here = onPage(), rows = await api('GET', '/api/appts?date=' + date, null, 20);
+  if (!here() || !ME || !location.hash.startsWith('#/today') || (new URLSearchParams(location.hash.split('?')[1] || '').get('date') || todayISO()) !== date) return;
+  const sig = date + ME.role + JSON.stringify(rows);
+  if (quiet && todayBusy()) return;
+  if (quiet && sig === TODAY_SIG && $('#tb')) return renderRecall(v, date);        // nothing new: the page does not blink
+  TODAY_SIG = sig;
   if (TODAY_TIMER) { clearInterval(TODAY_TIMER); TODAY_TIMER = null; }
-  const rows = await api('GET', '/api/appts?date=' + date);
-  if (!location.hash.startsWith('#/today') || (new URLSearchParams(location.hash.split('?')[1] || '').get('date') || todayISO()) !== date) return;
+  const oldRecall = $('#recallBox') ? $('#recallBox').innerHTML : '';
   const counts = {}; rows.forEach(r => counts[r.status || ''] = (counts[r.status || ''] || 0) + 1);
   v.innerHTML = `<div class="card"><h3>Appointments &amp; waiting list
 
@@ -396,7 +497,7 @@ async function viewToday(v, date) {
         ${callBtns(r)}${(r.pphone || r.phone) ? `<button data-wa title="Send a WhatsApp reminder" class="wa">${ic('wa')}</button>` : ''}<button data-up title="Move up">↑</button><button data-del class="danger" title="Remove">✕</button></td></tr>`).join('')}
     ${rows.length ? '' : '<tr><td colspan="9" class="muted">No appointments for this day.</td></tr>'}</tbody></table>
     <div class="actions" style="margin-top:8px"><button id="waTom">${ic('wa')} WhatsApp reminders for ${dmy(addDays(date, 1))}</button><span class="small muted" id="waTomN"></span></div></div>
-    <div id="recallBox"></div>`;
+    <div id="recallBox">${oldRecall}</div>`;
   const go = d => location.hash = '#/today?date=' + d;
   bindDayBar(v, date, go, 'appt');
   let picked = null;
@@ -404,11 +505,11 @@ async function viewToday(v, date) {
   combo(nm, async q => q.trim().length < 2 ? [] : (await api('GET', '/api/search?q=' + encodeURIComponent(q))).map(p => ({ label: p.name, hint: [p.age != null ? p.age + 'y' : '', p.phone, p.address].filter(Boolean).join(' · '), p })),
     x => { picked = x.p; nm.value = x.p.name; $('#ap_phone').value = x.p.phone || ''; $('#ap_time').focus(); });
   nm.addEventListener('input', () => { picked = null; });
-  const add = async () => {
+  const add = () => once('appt', async () => {
     if (!nm.value.trim()) return nm.focus();
-    await api('POST', '/api/appt', { date, patient_id: picked ? picked.id : null, name: nm.value, phone: $('#ap_phone').value, time: $('#ap_time').value, note: $('#ap_note').value });
-    viewToday(v, date).then(() => $('#ap_name').focus());
-  };
+    await api('POST', '/api/appt', { date, patient_id: picked ? picked.id : null, name: nm.value, phone: $('#ap_phone').value, time: $('#ap_time').value, note: $('#ap_note').value }, 30);
+    await viewToday(v, date); const f = $('#ap_name'); if (f) f.focus();
+  });
   $('#ap_add').onclick = add;
   $('#waTom').onclick = () => waTomorrow(addDays(date, 1));
   renderRecall(v, date);
@@ -428,7 +529,7 @@ async function viewToday(v, date) {
     try { await api('PUT', '/api/appt/' + id, { weight: w === '' ? null : +w }); e.target.classList.add('ok'); toast('Weight saved'); } catch (er) { toast(er.message, true); }
   });
   $('#tb').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.target.hasAttribute('data-wt') || e.target.dataset.vt)) e.target.blur(); });
-  $('#tb').onclick = async e => {
+  $('#tb').onclick = e => once('row', async () => {
     const tr = e.target.closest('tr[data-id]'); if (!tr) return;
     const id = +tr.dataset.id, r = rows.find(x => x.id === id);
     if (e.target.dataset.st !== undefined) {
@@ -443,20 +544,20 @@ async function viewToday(v, date) {
     if (e.target.hasAttribute('data-del')) { if (confirm('Remove this appointment?')) { await api('DELETE', '/api/appt/' + id); viewToday(v, date); } return; }
     if (e.target.hasAttribute('data-up')) { const ids = rows.map(x => x.id); const i = ids.indexOf(id); if (i > 0) { [ids[i - 1], ids[i]] = [ids[i], ids[i - 1]]; await api('PUT', '/api/appt_order', { ids }); viewToday(v, date); } return; }
     if (e.target.dataset.reg) { location.hash = '#/new?appt=' + id + '&name=' + encodeURIComponent(r.name || '') + '&phone=' + encodeURIComponent(r.phone || '') + '&by=' + (r.age && +r.age ? new Date().getFullYear() - +r.age : ''); }
-  };
+  });
   if (TODAY_TIMER) clearInterval(TODAY_TIMER);
   TODAY_TIMER = setInterval(() => {
     const cur = new URLSearchParams(location.hash.split('?')[1] || '').get('date') || todayISO();
-    if (!document.hidden && location.hash.startsWith('#/today') && cur === date && !document.activeElement.closest('#view input')) viewToday(v, date);
+    if (ME && !document.hidden && location.hash.startsWith('#/today') && cur === date && !todayBusy()) viewToday(v, date, true).catch(() => { });
   }, 30000);
   ROUTE_CLEANUP = () => { if (TODAY_TIMER) { clearInterval(TODAY_TIMER); TODAY_TIMER = null; } };
 }
-async function startVisit(pid) {
+const startVisit = pid => once('visit', async () => {
   const d = await api('GET', '/api/patient/' + pid);
   const t = (d.visits || []).find(x => x.date === todayISO() && !x.legacy);
-  const id = t ? t.id : (await api('POST', '/api/visit', { patient_id: pid })).id;
+  const id = t ? t.id : (await api('POST', '/api/visit', { patient_id: pid }, 30)).id;
   location.hash = '#/p/' + pid + '?v=' + id;
-}
+});
 
 /* ============================================================ patient form (new / edit) */
 const CHRONIC_SUGG = ['Type 2 diabetes', 'Type 1 diabetes', 'Hypertension', 'Dyslipidaemia', 'Ischaemic heart disease', 'Heart failure', 'Atrial fibrillation',
@@ -467,7 +568,7 @@ const ALLERGY_SUGG = ['Penicillin', 'Amoxicillin', 'Cephalosporins', 'Sulfa drug
 async function viewPatientForm(v, pid, params = {}) {
   const dr = ME.role === 'doctor';
   let p = { gender: '', name: params.name || '', phone: params.phone || '' };
-  if (pid) p = (await api('GET', '/api/patient/' + pid)).patient;
+  if (pid) { const here = onPage(), d = await api('GET', '/api/patient/' + pid, null, 20); if (!here()) return; if (!d) { v.innerHTML = '<div class="card">Patient not found.</div>'; return; } p = d.patient; }
   const by = pid ? (p.birth_year || (p.dob ? p.dob.slice(0, 4) : '')) : (params.by || '');
   v.innerHTML = `<div class="card" style="max-width:1100px"><h3>${pid ? 'Edit patient' : 'New patient'}<span class="sp"></span>${pid ? `<button data-back>← Back to file</button>` : ''}</h3>
     <div class="row">
@@ -511,11 +612,12 @@ async function viewPatientForm(v, pid, params = {}) {
     combo($('#f_chronic'), q => matchList(CHRONIC_SUGG, q.split('\n').pop()), x => replaceLastLine('#f_chronic', x));
     combo($('#f_allergies'), q => matchList(ALLERGY_SUGG, q.split('\n').pop()), x => replaceLastLine('#f_allergies', x));
   }
-  let st;
+  let st, simN = 0;
   const checkSim = () => { clearTimeout(st); st = setTimeout(async () => {
     if (!$('#f_name')) return;
-    const r = await api('GET', `/api/similar?name=${encodeURIComponent($('#f_name').value)}&phone=${encodeURIComponent($('#f_phone').value)}${pid ? '&exclude=' + pid : ''}`);
-    if (!$('#simil')) return;
+    const my = ++simN; let r;
+    try { r = await api('GET', `/api/similar?name=${encodeURIComponent($('#f_name').value)}&phone=${encodeURIComponent($('#f_phone').value)}${pid ? '&exclude=' + pid : ''}`); } catch (e) { return; }
+    if (!$('#simil') || my !== simN) return;
     $('#simil').innerHTML = r.length ? '<b style="color:var(--amber)">Possible existing file:</b> ' + r.map(x => `<a href="#/p/${x.id}" class="ar">${esc(x.name)}</a> <span class="muted">(${x.age != null ? x.age + 'y, ' : ''}${esc(x.phone || '')} — ${x.why})</span>`).join(' · ') : '';
   }, 400); };
   $('#f_name').addEventListener('input', checkSim); $('#f_phone').addEventListener('input', checkSim); if (!pid && p.name) checkSim();
@@ -524,19 +626,22 @@ async function viewPatientForm(v, pid, params = {}) {
       .forEach(k => b[k] = $('#f_' + k).value);
     return b;
   };
-  const save = async book => {
+  // pressed twice, or pressed again after the line was cut in the middle: the same file is saved again, not a second one made
+  let made = pid || null, booked = false;
+  const save = book => once('pform', async () => {
     const b = collect(); if (!b.name.trim()) { toast('Name is required', true); return; }
     const yr = +b.birth_year; if (b.birth_year && (!(yr > 1900) || yr > new Date().getFullYear())) { toast('Birth year must be 4 digits, e.g. 1975', true); $('#f_birth_year').focus(); return; }
     try {
-      const r = pid ? await api('PUT', '/api/patient/' + pid, b) : await api('POST', '/api/patient', b);
-      loadLists();
-      if (params.appt) await api('PUT', '/api/appt/' + params.appt, { patient_id: r.id });
-      if (book) await api('POST', '/api/appt', { date: todayISO(), patient_id: r.id, name: b.name, phone: b.phone, status: 'waiting' });
+      const r = made ? await api('PUT', '/api/patient/' + made, b, 30) : await api('POST', '/api/patient', b, 30);
+      made = r.id || made;
+      loadLists().catch(() => { });
+      if (params.appt) await api('PUT', '/api/appt/' + params.appt, { patient_id: made }, 30);
+      if (book && !booked) { await api('POST', '/api/appt', { date: todayISO(), patient_id: made, name: b.name, phone: b.phone, status: 'waiting' }, 30); booked = true; }
       const wt = $('#f_wt').value.trim().replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[٫,]/, '.');
-      if (wt) await api('POST', '/api/weight', { patient_id: r.id, weight: wt });
-      toast('Saved'); location.hash = book || params.appt ? '#/today' : '#/p/' + r.id;
+      if (wt) await api('POST', '/api/weight', { patient_id: made, weight: wt }, 30);
+      toast('Saved'); location.hash = book || params.appt ? '#/today' : '#/p/' + made;
     } catch (e) { toast(e.message, true); }
-  };
+  });
   $('#save').onclick = () => save(false);
   const sb = $('#saveBook'); if (sb) sb.onclick = () => save(true);
   const del = $('#del'); if (del) del.onclick = async () => { if (confirm('Delete this patient and ALL his visits and labs? This cannot be undone.')) { await api('DELETE', '/api/patient/' + pid); location.hash = '#/today'; } };
@@ -548,8 +653,8 @@ function replaceLastLine(sel, text) { const t = $(sel); const ls = t.value.split
 let P = null;          // current patient data {patient, visits, labs}
 const VIS = { id: null, pending: {}, timer: null };
 async function saveVisitNow() {
-  if (VIS.timer) { clearTimeout(VIS.timer); VIS.timer = null; flushVisit(); }
-  await flushed();
+  if (VIS.timer || Object.keys(VIS.pending).length) { clearTimeout(VIS.timer); VIS.timer = null; flushVisit(); }
+  return flushed();
 }
 // what is typed in a visit is also kept in this browser until the program confirms it is saved: a failed save,
 // a closed page or a lost connection no longer loses it — it is offered back when the visit is opened again
@@ -568,7 +673,7 @@ function flushVisit() {
   VIS.timer = null;
   const id = VIS.id, b = VIS.pending; VIS.pending = {};
   if (!id || !Object.keys(b).length) return;
-  enqueue(() => api('PUT', '/api/visit/' + id, b).then(r => { DRAFT.saved(id, b); return r; }));
+  enqueue(() => api('PUT', '/api/visit/' + id, b, 30).then(r => { DRAFT.saved(id, b); return r; }));
 }
 function visitChanged(k, val) {
   VIS.pending[k] = val;
@@ -606,7 +711,8 @@ function ptCounts() {
     const x = $('button', b); if (x) x.onclick = () => ptShow('files'); }
 }
 async function viewPatient(v, pid, params) {
-  const d = await api('GET', '/api/patient/' + pid);
+  const here = onPage(), d = await api('GET', '/api/patient/' + pid, null, 30);
+  if (!here() || !ME) return;
   if (!d) { v.innerHTML = '<div class="card">Patient not found.</div>'; return; }
   if (ME.role !== 'doctor') return viewPatientBasic(v, d);
   P = d;
@@ -670,7 +776,8 @@ async function viewPatient(v, pid, params) {
   $('#expP').onclick = () => exportFile();
   $('#newV').onclick = async () => {
     await saveVisitNow();
-    const make = async () => { const r = await api('POST', '/api/visit', { patient_id: pid }); location.hash = '#/p/' + pid + '?v=' + r.id; };
+    if (!here()) return;
+    const make = () => once('visit', async () => { const r = await api('POST', '/api/visit', { patient_id: pid }, 30); location.hash = '#/p/' + pid + '?v=' + r.id; });
     const td = P.visits.find(x => x.date === todayISO());
     if (!td) return make();
     const close = modal(`<h2>This patient already has a visit today<span class="sp"></span><button data-close>✕</button></h2>
@@ -699,19 +806,19 @@ async function viewPatient(v, pid, params) {
     if (e.altKey && e.key.toLowerCase() === 'n') { e.preventDefault(); $('#newV').click(); }
   };
   document.addEventListener('keydown', keys);
-  ROUTE_CLEANUP = () => { document.removeEventListener('keydown', keys); document.removeEventListener('paste', paste); VIS.id = null; };
+  ROUTE_CLEANUP = () => { document.removeEventListener('keydown', keys); document.removeEventListener('paste', paste); VIS.id = null; if (typeof aiChatClose === 'function') aiChatClose(); };
 }
 const FAM_REL = ['Father', 'Mother', 'Son', 'Daughter', 'Husband', 'Wife', 'Brother', 'Sister', 'Grandfather', 'Grandmother', 'Grandson', 'Granddaughter', 'Uncle', 'Aunt', 'Nephew', 'Niece', 'Cousin'];
 function renderFamily(d) {
   const box = $('#famLine'), lk = $('#linker'); if (!box) return;
-  const p = d.patient, fam = d.family || [], doc = ME.role === 'doctor';
+  const p = d.patient, fam = d.family || [], doc = ME.role === 'doctor', here = onPage();
   const reload = () => route();
   box.innerHTML = `<span class="muted small">Family:</span> ` + fam.map(f => `<span class="fchip${f.direct ? '' : ' ind'}" title="${esc(f.chronic ? 'Chronic: ' + f.chronic : '')}">
       <a href="#/p/${f.id}" class="ar">${esc(f.name)}</a> <small>${esc(f.relation)}</small>${doc && f.chronic ? ' <small class="fchr">● ' + esc(f.chronic).slice(0, 40) + '</small>' : ''}
       ${f.direct ? `<button class="link small" data-unl="${f.link_id}" title="Unlink">✕</button>` : ''}</span>`).join('') +
     `<button class="link small" id="famAdd">+ Link family member</button><span id="famSug"></span>`;
   api('GET', '/api/family_suggest/' + p.id).then(sg => {
-    if (!sg.length || !$('#famSug')) return;
+    if (!here() || !sg.length || !$('#famSug')) return;
     $('#famSug').innerHTML = ' <span class="muted small">Same phone:</span> ' + sg.map(x => `<button class="small" data-sug="${x.id}" data-nm="${esc(x.name)}">+ <span class="ar">${esc(x.name)}</span></button>`).join(' ');
   }).catch(() => {});
   const open = (pre) => {
@@ -841,11 +948,20 @@ function openVisit(vid) {
   if (tn) tn.onclick = () => { const ta = $('#notesTa', root); const show = ta.style.display === 'none'; ta.style.display = show ? '' : 'none'; tn.textContent = show ? 'Hide original old note' : 'Show original old note'; };
   if (today && !x.complaint && !x.legacy) setTimeout(() => { const f = $('[data-k=bp_sys]', root); f && f.focus(); }, 50);
 }
-async function reloadPatient() { const vid = VIS.id; P = await api('GET', '/api/patient/' + P.patient.id); renderVisitList(vid); renderSummary(vid); renderLabs(); renderFiles(); renderWeight(); renderFamHx(); vitalsChips(); ptCounts(); }
+// the file again from the program (a picture or a result was added). pid: only if this patient is still the one on the screen
+async function reloadPatient(pid) {
+  if (!P || !P.patient || !$('.pview') || (pid && P.patient.id !== pid)) return;
+  const id = P.patient.id, here = onPage(), d = await api('GET', '/api/patient/' + id, null, 30);
+  if (!here() || !d || !P || P.patient.id !== id || !$('.pview')) return;
+  const vid = VIS.id, v = d.visits.find(x => x.id === vid), typed = (DRAFT.get(vid) || {}).f;
+  if (v) Object.assign(v, typed || {}, VIS.pending);         // what is typed and still on its way to the program stays as typed
+  P = d;
+  renderVisitList(vid); renderSummary(vid); renderLabs(); renderFiles(); renderWeight(); renderFamHx(); vitalsChips(); ptCounts();
+}
 
 /* ------------------------------------------------------------ attached investigations (image / PDF) */
 function renderFiles() {
-  const fs = P.files || [];
+  const fs = P.files || []; if (!$('#filesCard')) return;
   $('#filesCard').innerHTML = `<h3>Investigation files<span class="sp"></span><label class="small primary" style="text-transform:none;cursor:pointer;background:var(--accent);color:#fff;border-radius:6px;padding:2px 8px">+ Image / PDF<input type="file" id="fUp" accept="image/*,application/pdf" multiple hidden></label> <button class="small" id="fCam" type="button" title="Photograph a result sheet in the shape of an A4 page">📷 Camera (A4)</button></h3>
     <div id="fDrop" class="drop">${fs.length ? `<div class="thumbs">${fs.map(f => `<div class="th${f.seen === 0 ? ' new' : ''}" data-f="${f.id}" title="${esc((f.title || f.name || '') + ' — ' + dmy(f.date))}">${f.seen === 0 ? '<b class="newb">NEW</b>' : ''}
         ${f.mime === 'application/pdf' ? '<div class="pdf">PDF</div>' : `<img src="/api/file/${f.id}" loading="lazy" alt="">`}<div class="cap">${dmy(f.date).slice(0, 5)} ${esc(f.title || '')}</div></div>`).join('')}</div>`
@@ -870,7 +986,8 @@ async function fileToPayload(f) {
   // photos: the longest side to the clinic's limit (Settings > Clinic, 2200 px), then the quality down until the file is
   // no larger than the size limit (200 KB) — the side is reduced further only if the lowest quality is still too big
   const maxKB = +(L.meta && L.meta.img_max_kb) || 200, maxPx = +(L.meta && L.meta.img_max_px) || 2200;
-  const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(f); });
+  const src = URL.createObjectURL(f);
+  const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => { URL.revokeObjectURL(src); rej(new Error('this picture cannot be opened (' + (f.type || 'unknown kind') + ')')); }; i.src = src; });
   let side = Math.min(maxPx, Math.max(img.width, img.height)), out = null;
   for (let round = 0; round < 6 && !out; round++) {
     const k = side / Math.max(img.width, img.height), c = document.createElement('canvas');
@@ -880,25 +997,45 @@ async function fileToPayload(f) {
       const d = c.toDataURL('image/jpeg', q).split(',')[1];
       if (d.length * 3 / 4 <= maxKB * 1024 || (q - 0.08 < 0.45 && round === 5)) { out = d; break; }
     }
-    side = Math.round(side * 0.85);
+    side = Math.round(side * 0.85); c.width = c.height = 0;
   }
+  URL.revokeObjectURL(src);                    // (a phone keeps every opened photo in memory otherwise)
   return { mime: 'image/jpeg', data: out };
 }
 async function uploadFiles(list) {
   list = list.filter(f => f.type.startsWith('image/') || f.type === 'application/pdf');
   if (!list.length) return toast('Only images or PDF files', true);
-  const v = P.visits.find(x => x.id === VIS.id);
+  // the patient and visit of this moment: another file may be opened while a long upload goes on
+  const pid = P.patient.id, vid = VIS.id, v = P.visits.find(x => x.id === vid), date = (v && v.date) || todayISO();
   toast('Uploading ' + list.length + ' file(s)…');
+  const bad = await sendFiles(list, { patient_id: pid, visit_id: vid, date });
+  await reloadPatient(pid).catch(() => { });
+  if (!bad.length) toast('Attached');
+}
+// → the files that were not attached (said in a box that stays until it is read)
+async function sendFiles(list, to) {
+  const bad = [];
   for (const f of list) {
-    try { const pl = await fileToPayload(f); await api('POST', '/api/file', Object.assign(pl, { patient_id: P.patient.id, visit_id: VIS.id, date: (v && v.date) || todayISO(), name: f.name, title: f.name.replace(/\.[^.]+$/, '').slice(0, 40) })); }
-    catch (e) { toast((f.name || 'file') + ': ' + e.message, true); }
+    try {
+      const pl = Object.assign(await fileToPayload(f), to, { name: f.name || 'photo.jpg', title: (f.name || '').replace(/\.[^.]+$/, '').slice(0, 40) });
+      for (let n = 0; ; n++) {                  // the program busy or not answering for a moment: tried again
+        try { await api('POST', '/api/file', pl, 120); break; }
+        catch (e) { if (!tryLater(e) || n >= 3) throw e; await sleep(2000 * (n + 1)); }
+      }
+    } catch (e) { bad.push((f.name || 'file') + ': ' + e.message); }
   }
-  await reloadPatient(); toast('Attached');
+  if (bad.length) alert('⚠️ NOT ATTACHED · لم تُرفق:\n\n' + bad.join('\n'));
+  return bad;
 }
 // a report just read goes into the Imaging box of today's visit (made if there is none), once
-async function reportToToday(line) {
-  if (!P || !P.patient || !line.trim()) return false;
+async function reportToToday(line, pid) {
+  if (!line.trim()) return false;
   const today = todayISO();
+  if (!P || !P.patient || P.patient.id !== pid || !$('.pview')) {          // another patient was opened while the AI was reading
+    const d = await api('GET', '/api/patient/' + pid), t = d.visits.find(x => x.date === today) || { id: (await api('POST', '/api/visit', { patient_id: pid })).id, imaging: '' };
+    if (!(t.imaging || '').includes(line)) await api('PUT', '/api/visit/' + t.id, { imaging: (t.imaging ? t.imaging.trim() + '\n' : '') + line });
+    return true;
+  }
   const ta = $('#vedit textarea[data-k="imaging"]'), open = P.visits.find(v => v.id === VIS.id);
   if (ta && open && open.date === today) {                  // today's visit is on the screen: typed into its box, saved as usual
     if (!ta.value.includes(line)) { ta.value += (ta.value.trim() ? '\n' : '') + line; ta.dispatchEvent(new Event('input', { bubbles: true })); }
@@ -912,7 +1049,9 @@ async function reportToToday(line) {
   return true;
 }
 function fileDialog(f) {
-  const url = '/api/file/' + f.id;
+  if (!f) return;                               // deleted meanwhile (on another device)
+  const url = '/api/file/' + f.id, pid = P.patient.id;
+  let fT0 = null;
   const close = modal(`<h2><input id="fT" value="${esc(f.title || '')}" placeholder="What is it? (CBC, echo report …)" data-lang="en" dir="auto" style="flex:1"><input type="date" id="fD" value="${f.date}">
       <a href="${url}" target="_blank"><button>Open full size</button></a><button id="fAi" title="Read the lab values from this sheet (needs the AI key in Settings)">${ic('spark')} Read lab values</button><button class="danger" id="fDel">Delete</button><button data-close>✕</button></h2>
     <div class="fview"><div class="fimg">${f.mime === 'application/pdf' ? `<iframe src="${url}" style="width:100%;height:70vh;border:1px solid var(--line);border-radius:6px"></iframe>` : `<img src="${url}" style="max-width:100%;max-height:72vh;display:block;margin:auto">`}</div>
@@ -921,30 +1060,34 @@ function fileDialog(f) {
       <label>Findings / report<textarea id="fF" rows="12" dir="auto" placeholder="The body of the report — sizes, SUVmax, sites, grade, margins, receptors …">${esc(f.findings || '')}</textarea></label>
       <label>Conclusion / impression<textarea id="fC" rows="4" dir="auto" style="font-weight:600" placeholder="Conclusion, impression or final diagnosis">${esc(f.conclusion || '')}</textarea></label>
       <div class="muted small" id="fRS"></div></div></div>
-    <div class="muted small" style="margin-top:6px">${esc(f.name || '')} · ${Math.round((f.size || 0) / 1024)} KB · added by ${esc(f.created_by || '')}</div>`);
+    <div class="muted small" style="margin-top:6px">${esc(f.name || '')} · ${Math.round((f.size || 0) / 1024)} KB · added by ${esc(f.created_by || '')}</div>`, () => { if (fT0) { clearTimeout(fT0); putRep(); } });     // (the last words typed before closing)
   $('#mbox').classList.add('wide-labs');
-  let fT0 = null; const saveRep = () => { clearTimeout(fT0); fT0 = setTimeout(async () => {
-    await api('PUT', '/api/file/' + f.id, { kind: $('#fK').value, findings: $('#fF').value, conclusion: $('#fC').value });
-    Object.assign(f, { kind: $('#fK').value, findings: $('#fF').value, conclusion: $('#fC').value }); $('#fRS').textContent = '✓ saved'; }, 600); };
-  ['#fF', '#fC'].forEach(id => $(id).addEventListener('input', () => { $('#fRS').textContent = '…'; saveRep(); })); $('#fK').addEventListener('change', saveRep);
-  $('#fRep').onclick = async () => {
-    if (needKey()) return; $('#fRS').textContent = 'Reading the report …';
+  // the boxes themselves are kept: the AI's answer can come after this box was closed, and is saved in the file all the same
+  const [fT, fD, fK, fF, fC, fRS] = ['#fT', '#fD', '#fK', '#fF', '#fC', '#fRS'].map(s => $(s, $('#mbox')));
+  const putRep = () => { fT0 = null; const b = { kind: fK.value, findings: fF.value, conclusion: fC.value }; Object.assign(f, b);
+    enqueue(() => api('PUT', '/api/file/' + f.id, b, 30).then(() => { fRS.textContent = '✓ saved'; })); };
+  const saveRep = () => { clearTimeout(fT0); fT0 = setTimeout(putRep, 600); };
+  [fF, fC].forEach(t => t.addEventListener('input', () => { fRS.textContent = '…'; saveRep(); })); fK.addEventListener('change', saveRep);
+  $('#fRep').onclick = () => once('ai_report' + f.id, async () => {
+    if (needKey()) return; fRS.textContent = 'Reading the report …';
     try { const r = await api('POST', '/api/ai_report', { file_id: f.id });
-      if (r.kind && !$('#fK').value) $('#fK').value = [...$('#fK').options].some(o => o.value === r.kind) ? r.kind : 'Other';
-      if (!$('#fF').value.trim()) $('#fF').value = r.findings || ''; else $('#fF').value += '\n\n' + (r.findings || '');
-      if (!$('#fC').value.trim()) $('#fC').value = r.conclusion || '';
-      if (r.title && (!$('#fT').value || $('#fT').value === (f.name || '').replace(/\.[^.]+$/, '').slice(0, 40))) { $('#fT').value = r.title; save(); }
-      if (okDate(r.date) && r.date !== $('#fD').value) { $('#fD').value = r.date; f.date = r.date; save(); }      // the date written on the report
-      saveRep(); $('#fRS').textContent = '✓ read — check it against the picture';
-      const line = [$('#fK').value, $('#fT').value].filter(Boolean).join(' — ') + ' (' + dmy($('#fD').value) + '): ' + ($('#fC').value || $('#fF').value.slice(0, 300)).replace(/\s*\n\s*/g, ' ');
-      if (await reportToToday(line)) $('#fRS').textContent = '✓ read — added to today\'s visit (Imaging); check it against the picture';
-    } catch (e) { $('#fRS').textContent = e.message; }
-  };
-  const save = () => api('PUT', '/api/file/' + f.id, { title: $('#fT').value, date: $('#fD').value }).then(reloadPatient);
-  $('#fT').addEventListener('change', save); $('#fD').addEventListener('change', save);
-  $('#fDel').onclick = async () => { if (!confirm('Delete this file?')) return; await api('DELETE', '/api/file/' + f.id); close(); reloadPatient(); };
+      if (r.kind && !fK.value) fK.value = [...fK.options].some(o => o.value === r.kind) ? r.kind : 'Other';
+      if (!fF.value.trim()) fF.value = r.findings || ''; else fF.value += '\n\n' + (r.findings || '');
+      if (!fC.value.trim()) fC.value = r.conclusion || '';
+      let head = false;
+      if (r.title && (!fT.value || fT.value === (f.name || '').replace(/\.[^.]+$/, '').slice(0, 40))) { fT.value = r.title; head = true; }
+      if (okDate(r.date) && r.date !== fD.value) { fD.value = r.date; f.date = r.date; head = true; }      // the date written on the report
+      if (head) save();
+      putRep(); fRS.textContent = '✓ read — check it against the picture';
+      const line = [fK.value, fT.value].filter(Boolean).join(' — ') + ' (' + dmy(fD.value) + '): ' + (fC.value || fF.value.slice(0, 300)).replace(/\s*\n\s*/g, ' ');
+      if (await reportToToday(line, pid)) fRS.textContent = '✓ read — added to today\'s visit (Imaging); check it against the picture';
+    } catch (e) { fRS.textContent = e.message; if (!fRS.isConnected) toast('Report not read: ' + e.message, true); }
+  });
+  const save = () => { const b = { title: fT.value }; if (fD.value) b.date = fD.value; enqueue(() => api('PUT', '/api/file/' + f.id, b, 30).then(() => reloadPatient(pid))); };
+  fT.addEventListener('change', save); fD.addEventListener('change', save);
+  $('#fDel').onclick = async () => { if (!confirm('Delete this file?')) return; await api('DELETE', '/api/file/' + f.id, null, 30); clearTimeout(fT0); fT0 = null; close(); reloadPatient(pid); };
   $('#fAi').onclick = () => { close(); aiReadLabs(f); };
-  if (f.seen === 0) { f.seen = 1; api('PUT', '/api/file/' + f.id, { seen: 1 }).then(() => { ptCounts(); renderFiles(); }).catch(() => { }); }
+  if (f.seen === 0) { f.seen = 1; api('PUT', '/api/file/' + f.id, { seen: 1 }).then(() => { if (P && P.patient.id === pid && $('#filesCard')) { ptCounts(); renderFiles(); } }).catch(() => { }); }
 }
 
 /* visit sections as tabs: one section open at a time in a large panel, with a one-line preview of each on its tab */
@@ -980,11 +1123,12 @@ function stInit(root, start) {
 }
 function currentMeds() { return $$('#meds input').map(i => i.value.trim()).filter(Boolean); }
 function renderMeds(list) {
-  const box = $('#meds');
+  const box = $('#meds'); if (!box) return;
   box.innerHTML = list.concat(['']).map((m, i) => `<div class="m"><span class="n">${i + 1}.</span><input value="${esc(m)}" data-lang="en+" dir="auto" placeholder="${i === list.length ? 'Type a drug — previous prescriptions are suggested · ع / Alt+Shift: Arabic instructions' : ''}"><button class="small langb" data-langb tabindex="-1" title="Type Arabic / English (Alt+Shift)">EN</button><button class="small" data-mu="${i}" title="Move up">↑</button><button class="small danger" data-md="${i}" title="Remove">✕</button></div>`).join('');
   $$('input', box).forEach((inp, i) => {
     combo(inp, q => matchList(L.drugs || [], q, 14), pick => { inp.value = pick; onMedEdit(i, true); });
     inp.addEventListener('input', () => onMedEdit(i));
+    inp.addEventListener('blur', () => { if (VIS.medTyped && inp.isConnected) saveMeds(true); });       // the line is finished: it joins the suggestions
     inp.addEventListener('keydown', e => { if (e.key === 'Enter' && $('#combo').classList.contains('hidden')) { e.preventDefault(); const nx = $$('#meds input')[i + 1]; nx && nx.focus(); } });
   });
   box.onclick = e => {
@@ -1000,9 +1144,11 @@ function onMedEdit(i, picked) {
     const inp = $$('#meds input')[i]; inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length);
     if (picked) { const nx = $$('#meds input')[i + 1]; nx && nx.focus(); }
   } else if (picked) { const nx = $$('#meds input')[i + 1]; nx && nx.focus(); }
-  saveMeds();
+  saveMeds(!!picked);
 }
-function saveMeds() { visitChanged('meds', currentMeds()); rxCheck(); }
+// done: the lines are finished (left, chosen, copied, printed). While a line is being typed («PARACET…») it is saved in the visit but
+// not kept as a suggestion for the next prescriptions
+function saveMeds(done = true) { VIS.pending.commit_meds = done || VIS.pending.commit_meds ? 1 : 0; VIS.medTyped = !done; visitChanged('meds', currentMeds()); rxCheck(); }
 
 function latestLab(code, beforeIso) {
   const xs = P.labs.filter(l => l.code === code && l.value != null && (!beforeIso || l.date <= beforeIso));
@@ -1168,15 +1314,15 @@ function lineChart(s, t, W = 820, H = 300) {
 }
 function chartDialog(code) {
   const tests = L.lab_tests || [];
-  const t = code === 'BP' ? { code, name: 'Blood pressure (systolic / diastolic)', unit: 'mmHg', high: 140, target: 130 } : code === 'WT' ? { code, name: 'Weight', unit: 'kg' } : tests.find(x => x.code === code);
+  const t = code === 'BP' ? { code, name: 'Blood pressure (systolic / diastolic)', unit: 'mmHg', high: 140, target: 130 } : code === 'WT' ? { code, name: 'Weight', unit: 'kg' } : tests.find(x => x.code === code) || { code, name: code };
   const s = derivedSeries(code);
   const close = modal(`<h2>${esc(t.name)} <span class="muted small">${esc(t.unit || '')}${t.low != null || t.high != null ? ' · normal ' + (t.low != null ? t.low : '') + '–' + (t.high != null ? t.high : '') : ''}</span><span class="sp"></span>
       <select id="chSel">${[['BP', 'Blood pressure'], ['WT', 'Weight']].concat(tests.map(x => [x.code, x.name])).map(([c, n]) => `<option value="${c}"${c === code ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select><button data-close>✕</button></h2>
     ${s.length ? lineChart(s, t) : '<p class="muted">No values.</p>'}
     ${s.length && !['BP', 'WT', 'EGFR'].includes(code) ? `<table class="t" style="margin-top:8px"><thead><tr><th>Date</th><th>Value</th><th>Source</th><th></th></tr></thead><tbody>${s.slice().reverse().map(p => `<tr><td>${dmy(p.date)}</td><td class="${labCls(t, p.value)}">${p.value}</td><td class="muted small">${p.source === 'imported' ? 'read from old notes' : p.source}</td><td><button class="small danger" data-dl="${p.id}">Delete</button></td></tr>`).join('')}</tbody></table>` : ''}
     ${code === 'EGFR' ? '<p class="muted small">Calculated from each creatinine with CKD-EPI 2021 (age at the test date, gender from the file).</p>' : ''}`);
-  $('#chSel').onchange = e => { close(); chartDialog(e.target.value); };
-  $$('[data-dl]').forEach(b => b.onclick = async () => { await api('DELETE', '/api/lab/' + b.dataset.dl); P.labs = P.labs.filter(l => l.id !== +b.dataset.dl); renderLabs(); close(); chartDialog(code); });
+  $('#chSel').onchange = e => { const c = e.target.value; close(); chartDialog(c); };
+  $$('[data-dl]').forEach(b => b.onclick = async () => { if (!confirm('Delete this result?')) return; await api('DELETE', '/api/lab/' + b.dataset.dl, null, 30); P.labs = P.labs.filter(l => l.id !== +b.dataset.dl); renderLabs(); close(); chartDialog(code); });
 }
 /* tests suggested for this patient — from his conditions (chronic list + diagnoses), regular medicines and the tests he usually has */
 const SUG_COND = [
@@ -1224,6 +1370,7 @@ function suggestedLabs() {
     .sort((a, b) => why[b].length - why[a].length || (cnt[b] || 0) - (cnt[a] || 0)).slice(0, 14).map(c => [c, why[c]]);
 }
 function addLabsDialog(date) {
+  const pid = P.patient.id, vid = VIS.id;        // of this patient, also when another file is opened before everything is saved
   /* every result is saved by itself as soon as it is typed (no Save button); a test with a value moves up to "Entered" */
   const tests = (L.lab_tests || []).filter(t => t.code !== 'EGFR');
   const groups = {}; tests.forEach(t => (groups[t.grp || 'Other'] = groups[t.grp || 'Other'] || []).push(t));
@@ -1239,7 +1386,7 @@ function addLabsDialog(date) {
     </div>
     <div class="othbox"><button class="small" id="othAdd">+ Other test (not in the list — added to it for next time)</button>
     <table class="t oth hidden" id="othTbl"><thead><tr><th>Test name</th><th>Result</th><th>Unit</th><th>Normal from</th><th>to</th><th></th></tr></thead><tbody id="othT"></tbody></table></div>
-    <div class="foot"><span class="muted small" id="lInfo" style="margin-right:auto">Each result is saved as soon as you leave its box. Tab moves to the next box.</span><button class="primary" data-close>Done</button></div>`, () => { flushAll(); setTimeout(async () => { await waitQueue(); if (changed) { toast('Results saved'); reloadPatient(); } }, 60); });
+    <div class="foot"><span class="muted small" id="lInfo" style="margin-right:auto">Each result is saved as soon as you leave its box. Tab moves to the next box.</span><button class="primary" data-close>Done</button></div>`, () => { flushAll(); setTimeout(async () => { if (await flushed() && changed) toast('Results saved'); if (changed) reloadPatient(pid).catch(() => { }); }, 60); });
   const saved = {};          // code → lab id already stored for this dialog
   const mark = (code, st) => { const s = $(`[data-row="${code}"] .lst`, $('#mbox')); if (s) { s.textContent = st === 'ok' ? '✓' : st === 'err' ? '!' : '…'; s.style.color = st === 'err' ? 'var(--warn)' : 'var(--ok, #1e7a46)'; } };
   const place = inp => {      // filled → top list, emptied → back to its group
@@ -1253,11 +1400,11 @@ function addLabsDialog(date) {
     const d = D;
     try {
       mark(code, 'busy');
-      if (saved[code] && value === '') { await api('DELETE', '/api/lab/' + saved[code]); delete saved[code]; }
-      else if (saved[code]) await api('PUT', '/api/lab/' + saved[code], { value, date: d });
-      else if (value !== '') saved[code] = (await api('POST', '/api/lab', { patient_id: P.patient.id, visit_id: VIS.id, date: d, items: [{ code, value }] })).ids[0];
+      if (saved[code] && value === '') { await api('DELETE', '/api/lab/' + saved[code], null, 30); delete saved[code]; }
+      else if (saved[code]) await api('PUT', '/api/lab/' + saved[code], { value, date: d }, 30);
+      else if (value !== '') saved[code] = (await api('POST', '/api/lab', { patient_id: pid, visit_id: vid, date: d, items: [{ code, value }] }, 30)).ids[0];
       changed = true; mark(code, value === '' ? '' : 'ok');
-    } catch (e) { mark(code, 'err'); toast(e.message, true); }
+    } catch (e) { mark(code, 'err'); if (tryLater(e)) throw e; toast(e.message, true); }       // (the queue keeps it and tries again)
   };
   // the suggested tests move to the top, each with its reason
   try {
@@ -1287,7 +1434,7 @@ function addLabsDialog(date) {
     el.value = val; el.dataset.auto = val; autoB[k] = true;
     el.dispatchEvent(new Event('change'));
   }));
-  $('#lDate').addEventListener('change', () => { const d = D = $('#lDate').value; Object.entries(saved).forEach(([c, id]) => enqueue(() => api('PUT', '/api/lab/' + id, { date: d }))); changed = true; });
+  $('#lDate').addEventListener('change', () => { if (!$('#lDate').value) return; const d = D = $('#lDate').value; Object.entries(saved).forEach(([c, id]) => enqueue(() => api('PUT', '/api/lab/' + id, { date: d }))); changed = true; });
   const othRow = () => {
     const tr = document.createElement('tr');
     tr.innerHTML = `<td><input data-o="name" data-lang="en" placeholder="e.g. Anti-CCP" style="width:100%"></td><td><input data-o="value" data-lang="en" style="width:90px" placeholder="value or text"></td>
@@ -1309,10 +1456,10 @@ function addLabsDialog(date) {
         tr.dataset.code = code;
         if (tr.dataset.id && !val) { await api('DELETE', '/api/lab/' + tr.dataset.id); delete tr.dataset.id; }
         else if (tr.dataset.id) await api('PUT', '/api/lab/' + tr.dataset.id, { value: val, date: D });
-        else if (val) tr.dataset.id = (await api('POST', '/api/lab', { patient_id: P.patient.id, visit_id: VIS.id, date: D, items: [{ code, value: val }] })).ids[0];
+        else if (val) tr.dataset.id = (await api('POST', '/api/lab', { patient_id: pid, visit_id: vid, date: D, items: [{ code, value: val }] }, 30)).ids[0];
         if (tr.dataset.id) saved['oth:' + tr.dataset.id] = +tr.dataset.id;
         changed = true; $('.lst', tr).textContent = val ? '✓' : '';
-      } catch (e) { $('.lst', tr).textContent = '!'; toast(e.message, true); }
+      } catch (e) { $('.lst', tr).textContent = '!'; if (tryLater(e)) throw e; toast(e.message, true); }
     });
     $$('input', tr).forEach(i => i.addEventListener('change', go));
     $('[data-ox]', tr).onclick = () => { if (tr.dataset.id) enqueue(() => api('DELETE', '/api/lab/' + tr.dataset.id)); changed = changed || !!tr.dataset.id; tr.remove(); };
@@ -1321,7 +1468,7 @@ function addLabsDialog(date) {
   othRow(); $('#mbox').classList.add('wide-labs');
   $('#othAdd').onclick = () => { const t = $('#othTbl');
     if (t.classList.contains('hidden')) { t.classList.remove('hidden'); $('[data-o=name]', $('#othT')).focus(); } else $('[data-o=name]', othRow()).focus(); };
-  $('[data-c]', $('#mbox')).focus();
+  const first = $('[data-c]', $('#mbox')); if (first) first.focus();
   return close0;
 }
 function mergeDialog(p) {
@@ -1329,9 +1476,10 @@ function mergeDialog(p) {
     <p class="small muted">All visits, labs and appointments of the other file move to this file, then the other file is deleted.</p>
     <input id="mq" data-lang="ar" dir="rtl" placeholder="Search the duplicate file" style="width:100%"><div id="mres" style="margin-top:8px"></div>`);
   $('#mq').value = p.name; const run = async () => {
-    const r = (await api('GET', '/api/search?q=' + encodeURIComponent($('#mq').value))).filter(x => x.id !== p.id);
+    const asked = $('#mq').value, all = await api('GET', '/api/search?q=' + encodeURIComponent(asked)); if (!$('#mq') || $('#mq').value !== asked) return;
+    const r = all.filter(x => x.id !== p.id);
     $('#mres').innerHTML = r.map(x => `<div class="row" style="align-items:center;margin:4px 0"><span class="ar grow">${esc(x.name)}</span><span class="muted small">${x.age != null ? x.age + 'y · ' : ''}${esc(x.phone || '')} · ${esc(x.address || '')}${x.last_visit ? ' · last ' + dmy(x.last_visit) : ' · no visits'}</span><button class="small" data-m="${x.id}">Merge into this file</button></div>`).join('') || '<span class="muted">No other file found.</span>';
-    $$('[data-m]').forEach(b => b.onclick = async () => { if (!confirm('Merge? This cannot be undone.')) return; await api('POST', '/api/merge', { keep: p.id, drop: +b.dataset.m }); close(); toast('Merged'); route(); });
+    $$('#mres [data-m]').forEach(b => b.onclick = () => once('merge', async () => { if (!confirm('Merge? This cannot be undone.')) return; await api('POST', '/api/merge', { keep: p.id, drop: +b.dataset.m }, 60); close(); toast('Merged'); route(); }));
   };
   $('#mq').addEventListener('input', run); run();
 }
@@ -1374,26 +1522,34 @@ function viewPatientBasic(v, d) {
   renderFamily(d);
   $('#sCam').onchange = e => $('#sUp').onchange(e);
   $('#sCamB').onclick = () => window.A4Cam ? A4Cam.open(f => f && $('#sUp').onchange({ target: { files: [f] } })) : $('#sCam').click();
-  $('#sUp').onchange = async e => { P = { patient: p, visits: [], labs: [], files: [] }; VIS.id = null; const fs = Array.from(e.target.files);
-    for (const f of fs) { try { const pl = await fileToPayload(f); await api('POST', '/api/file', Object.assign(pl, { patient_id: p.id, date: todayISO(), name: f.name, title: f.name.replace(/\.[^.]+$/, '').slice(0, 40) })); } catch (er) { toast(er.message, true); } }
-    toast(fs.length + ' file(s) attached'); viewPatient(v, p.id, {}); };
-  $('#bk').onclick = async () => { await api('POST', '/api/appt', { date: $('#bd').value, time: $('#bt').value, note: $('#bn').value, patient_id: p.id, name: p.name, phone: p.phone }); toast('Booked'); location.hash = '#/today?date=' + $('#bd').value; };
+  const here = onPage();
+  $('#sUp').onchange = async e => {
+    const fs = Array.from(e.target.files); if (e.target.value) e.target.value = ''; if (!fs.length) return;
+    toast('Uploading ' + fs.length + ' file(s)…');
+    const bad = await sendFiles(fs, { patient_id: p.id, date: todayISO() });
+    if (bad.length < fs.length) toast((fs.length - bad.length) + ' file(s) attached');
+    if (here()) viewPatient(v, p.id, {});
+  };
+  $('#bk').onclick = () => once('appt', async () => { const day = $('#bd').value; await api('POST', '/api/appt', { date: day, time: $('#bt').value, note: $('#bn').value, patient_id: p.id, name: p.name, phone: p.phone }, 30); toast('Booked'); location.hash = '#/today?date=' + day; });
 }
 
 /* ============================================================ printing
    All forms print on the clinic's A5 sheet. When the sheet is pre-printed (header, "اسم المريض / التاريخ / العمر"
    dotted line, Rx sign and footer), only the patient's name/date/age are written on the dotted line and the content
    below the Rx sign. Positions are in mm, measured from the clinic's sheet; rx_off_x / rx_off_y calibrate the printer. */
-/* Default texts of the clinic sheet (Settings → Printing can change every line) */
-const HDR_DEF = {
+/* Default texts of the clinic sheet (Settings → Printing can change every line). These are Dr. Zakaria's: for his clinic only (hdr_own) —
+   the other clinics' sheet takes what is written in Settings → Clinic, and nothing where nothing is written */
+const HDR_ZAK = {
   hdr_title: 'الدكتـــور', hdr_name: 'زكريا سمير العزو', hdr_degree_en: 'M.B.ch.B.-C.A.B.m (med.)',
   hdr_lines: 'دكتوراه (بورد) في الطب الباطني\nاختصاص في الامراض الباطنية و القلبية و الصدرية\nوداء السكري و امراض الكلى\nبكالوريوس طب و جراحة عامة\nزميل المجلس العربي للاختصاصات الطبية',
   hdr_reg: 'رقم التسجيل ٤٦٤٥٠ في ٢٠١٥/٣/١٢', hdr_phones: '0776 942 8730\n0750 022 7803', hdr_address: 'موصل - شارع المصارف\nمجاور صيدلية رؤية',
 };
-const hdr = k => (L.meta[k] != null && String(L.meta[k]).trim() !== '') ? L.meta[k] : HDR_DEF[k];
+const hdrDef = k => L.meta.hdr_own === '1' ? HDR_ZAK[k]
+  : ({ hdr_title: 'الدكتـــور', hdr_name: String(L.meta.doctor_name || (ME && ME.role === 'doctor' && ME.name) || '').replace(/^\s*(د\s*[.\/]\s*|الدكتور\s+|dr\.?\s+)/i, ''), hdr_lines: L.meta.doctor_degree, hdr_phones: L.meta.clinic_phone, hdr_address: L.meta.clinic_address }[k] || '');
+const hdr = k => (L.meta[k] != null && String(L.meta[k]).trim() !== '') ? L.meta[k] : hdrDef(k);
 /* Round logo of the sheet, drawn as SVG (sharp at any print size) */
 function logoSvg(sizeMm, opacity = 1) {
-  const top = 'ZAKARIA SAMIR AL-AZZO', bot = hdr('hdr_degree_en');
+  const top = L.meta.hdr_logo || (L.meta.hdr_own === '1' ? 'ZAKARIA SAMIR AL-AZZO' : ''), bot = hdr('hdr_degree_en');
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" style="width:${sizeMm}mm;height:${sizeMm}mm;opacity:${opacity}">
     <defs><path id="lt" d="M 33.3,124.3 A 71,71 0 1 1 166.7,124.3"/><path id="lb" d="M 18.9,121.7 A 84,84 0 0 0 181.1,121.7"/></defs>
     <circle cx="100" cy="100" r="96" fill="#4a7fc1"/><circle cx="100" cy="100" r="62" fill="#fff"/>
@@ -1519,8 +1675,9 @@ function printDoc(date, body, opts = {}) {
 const sig = (ar) => `<div class="sig" style="text-align:${ar ? 'left' : 'right'}">${esc(L.meta.doctor_name || '')}</div>`;
 function curVisit() { return P.visits.find(y => y.id === VIS.id); }
 async function printRx() {
+  if (VIS.medTyped) saveMeds(true);
   await saveVisitNow();
-  const x = curVisit(), meds = currentMeds();
+  const x = curVisit(), meds = currentMeds(); if (!x) return;
   if (!meds.length) return toast('No medications to print', true);
   printDoc(x.date, `<ol>${meds.map(m => `<li dir="auto">${esc(m)}</li>`).join('')}</ol>
     ${x.follow_up ? `<p style="margin-top:5mm;text-align:right" class="ar">موعد المراجعة: ${dmy(x.follow_up)}</p>` : ''}`, { rx: true });
@@ -1728,7 +1885,7 @@ const CALCS = [
 async function viewCalc(v, params) {
   let pre = {};
   if (params.p) {
-    const d = await api('GET', '/api/patient/' + params.p); P = d;
+    const here = onPage(), d = await api('GET', '/api/patient/' + params.p, null, 30); if (!here()) return; if (!d) { v.innerHTML = '<div class="card">Patient not found.</div>'; return; } P = d;
     const x = d.visits.find(y => y.id === +params.v) || d.visits[0] || {};
     const lab = c => { const l = latestLab(c); return l ? l.value : ''; };
     const age = ageAt(d.patient, x.date);
@@ -1778,8 +1935,8 @@ async function viewCalc(v, params) {
 
 /* ============================================================ visits log */
 async function viewLog(v, params) {
-  const from = params.from || todayISO(), to = params.to || from;
-  const d = await api('GET', `/api/visits?from=${from}&to=${to}`);
+  const from = params.from || todayISO(), to = params.to || from, here = onPage();
+  const d = await api('GET', `/api/visits?from=${from}&to=${to}`, null, 60); if (!here()) return;
   v.innerHTML = `<div class="card"><h3>Visits log${from === to ? ' — ' + DAY_EN[new Date(from + 'T12:00:00').getDay()] + ' ' + dmy(from) : ''}<span class="sp"></span><label class="small" style="text-transform:none">From <input type="date" id="lf" value="${from}"></label><label class="small" style="text-transform:none">To <input type="date" id="lt" value="${to}"></label>
     <button class="small" data-r="0">Today</button><button class="small" data-r="7">7 days</button><button class="small" data-r="30">30 days</button></h3>
     ${dayBar(from === to ? from : to)}
@@ -1798,7 +1955,7 @@ const SET_TABS = [['clinic', 'Clinic'], ['look', 'Appearance'], ['print', 'Print
   ['labs', 'Lab tests'], ['labreq', 'Lab request list'], ['drugs', 'Drug suggestions'], ['dx', 'Diagnosis suggestions'], ['areas', 'Addresses'], ['occ', 'Occupations'],
   ['dups', 'Duplicate files'], ['online', 'Online version'], ['data', 'Data & backup'], ['errors', 'Error log']];
 async function viewSettings(v, params = {}) {
-  await loadLists();
+  const here = onPage(); await loadLists(); if (!here() || !ME) return;
   const dr = ME.role === 'doctor';
   if (!dr) {
     v.innerHTML = `<div class="card" style="max-width:500px"><h3>My PIN</h3>${pinBox()}</div>`;
@@ -1810,7 +1967,7 @@ async function viewSettings(v, params = {}) {
   showSetTab(SET_TABS.some(t => t[0] === tab) ? tab : 'clinic');
 }
 const metaF = (k, l, w, attr = '', ph = '') => `<label class="${w ? '' : 'grow'}">${l}<input data-m="${k}" value="${esc(L.meta[k] || '')}" ${w ? `style="width:${w}px"` : ''} ${attr} placeholder="${esc(ph)}"></label>`;
-const metaT = (k, l, rows, attr = '') => `<label class="grow">${l}<textarea data-m="${k}" rows="${rows}" ${attr} placeholder="${esc(HDR_DEF[k] || '')}">${esc(L.meta[k] || '')}</textarea></label>`;
+const metaT = (k, l, rows, attr = '') => `<label class="grow">${l}<textarea data-m="${k}" rows="${rows}" ${attr} placeholder="${esc(hdrDef(k) || '')}">${esc(L.meta[k] || '')}</textarea></label>`;
 async function saveMeta(root) { const b = {}; $$('[data-m]', root).forEach(i => b[i.dataset.m] = i.value); await api('PUT', '/api/meta', b); await loadLists(); toast('Saved'); }
 /* add / remove editor for a suggestion list */
 function listEditor(box, o) {
@@ -1865,10 +2022,10 @@ async function showSetTab(tab) {
         <div class="small muted" style="margin-bottom:8px">X = distance from the <b>left</b> edge, Y = from the <b>top</b> edge, in mm (A5 = 148 × 210). <b>Tip:</b> drag a text in the preview to move it.</div>
         <div id="lyBox"></div>`)}
       ${card('Sheet texts', `<div class="small muted" style="margin-bottom:6px">Leave a box empty to use the text of the clinic sheet.</div>
-        <div class="row">${metaF('hdr_title', 'Title', 140, 'data-lang="ar" dir="rtl"', HDR_DEF.hdr_title)}${metaF('hdr_name', 'Doctor name (red)', 0, 'data-lang="ar" dir="rtl"', HDR_DEF.hdr_name)}</div>
-        <div class="row" style="margin-top:6px">${metaF('hdr_degree_en', 'Degree (English, blue + logo)', 0, 'data-lang="en"', HDR_DEF.hdr_degree_en)}</div>
+        <div class="row">${metaF('hdr_title', 'Title', 140, 'data-lang="ar" dir="rtl"', hdrDef('hdr_title'))}${metaF('hdr_name', 'Doctor name (red)', 0, 'data-lang="ar" dir="rtl"', hdrDef('hdr_name'))}</div>
+        <div class="row" style="margin-top:6px">${metaF('hdr_degree_en', 'Degree (English, blue + logo)', 0, 'data-lang="en"', hdrDef('hdr_degree_en'))}${metaF('hdr_logo', 'Name around the logo (English)', 260, 'data-lang="en"', L.meta.hdr_own === '1' ? 'ZAKARIA SAMIR AL-AZZO' : 'e.g. DR. NAME')}</div>
         <div class="row" style="margin-top:6px">${metaT('hdr_lines', 'Qualifications (left block, one per line)', 5, 'data-lang="ar" dir="rtl"')}</div>
-        <div class="row" style="margin-top:6px">${metaF('hdr_reg', 'Registration line', 0, 'data-lang="ar" dir="rtl"', HDR_DEF.hdr_reg)}</div>
+        <div class="row" style="margin-top:6px">${metaF('hdr_reg', 'Registration line', 0, 'data-lang="ar" dir="rtl"', hdrDef('hdr_reg'))}</div>
         <div class="row" style="margin-top:6px">${metaT('hdr_phones', 'Phones (one per line)', 2, 'data-lang="en"')}${metaT('hdr_address', 'Address (two lines)', 2, 'data-lang="ar" dir="rtl"')}</div>`, ' id="hdrCard"')}
       </div>
       <div class="pvcol">${card('Preview <span class="sp"></span><span class="small muted" style="text-transform:none" id="pvMode"></span>', `<div class="pv"><iframe id="pvf" title="Print preview"></iframe></div>
@@ -2031,7 +2188,7 @@ async function showSetTab(tab) {
     $('#syNow').onclick = async () => { await api('POST', '/api/sync_now', {}); toast('Syncing…'); };
     $('#syBk').onclick = async () => { await api('POST', '/api/sync_now', { backup: 1 }); toast('Syncing + uploading a full backup…'); };
   } else if (tab === 'data') {
-    const st = await api('GET', '/api/status');
+    const st = await api('GET', '/api/status', null, 30); if (!pane.isConnected || localStorageGet('setTab') !== 'data') return;     // another tab was opened meanwhile
     pane.innerHTML = card('Data & backup', `
       <dl class="sum" style="display:grid;grid-template-columns:170px 1fr;gap:4px">
         <dt class="muted">Patients</dt><dd>${st.patients}</dd><dt class="muted">Visits</dt><dd>${st.visits}</dd><dt class="muted">Lab values</dt><dd>${st.labs}</dd>

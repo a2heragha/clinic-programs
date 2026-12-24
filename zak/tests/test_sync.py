@@ -1,0 +1,388 @@
+# -*- coding: utf-8 -*-
+"""Several devices of one clinic: the PC of the doctor, the PC of the secretary, a third one that comes later — with a
+bad line, lost answers, power cuts, a renewed sync code. At the end every device must hold exactly the same data.
+Needs PostgreSQL (PGHOST …) and psycopg.   python test_sync.py [test name …]"""
+import base64, datetime, json, os, random, subprocess, sys, threading, time, urllib.request
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+PORT = 8098
+os.environ['TEST_SB'] = 'http://127.0.0.1:%d/x/supabase.co/rest/v1/rpc/api2' % PORT
+from prog import Client, Prog, run, wait_for, NOPROXY, SB
+
+T = datetime.date.today().isoformat()
+day = lambda n: (datetime.date.today() + datetime.timedelta(days=n)).isoformat()
+D, C = {}, {}                 # devices, their doctor's page
+JPG = base64.b64encode(b'\xff\xd8\xff\xe0' + b'another test picture ' * 500).decode()
+ID_TABLES = ['patients', 'visits', 'visit_meds', 'labs', 'files', 'links', 'rx_templates', 'users']
+LOCAL = {'drugs': {'id'}, 'diagnoses': {'id'}}
+
+
+def cloud(path, body):
+    op = urllib.request.build_opener(NOPROXY)
+    with op.open(urllib.request.Request('http://127.0.0.1:%d%s' % (PORT, path), data=json.dumps(body).encode(), method='POST'), timeout=30) as r:
+        return json.loads(r.read())
+
+
+def fault(mode='', n=1 << 30, act=''):
+    cloud('/fault', {'mode': mode, 'n': n, 'act': act})
+
+
+def sql(q, *a):
+    return cloud('/sql', {'q': q, 'a': list(a)})
+
+
+def cfg(port, code='t1'):
+    return {'port': port, 'update': {'repo': ''}, 'activation': False, 'sync_url': SB, 'sync_token': 'tok-' + code, 'clinic_code': code,
+            'clinic_name': 'عيادة الاختبار', 'specialty': 'internal', 'clinic_profile': {'doctors': [{'name': 'د. تجربة', 'title': 'طب'}]}}
+
+
+def ok(r, code=200):
+    assert r[0] == code, r
+    return r[1]
+
+
+def rows(p, t):
+    out = []
+    for r in p.db('SELECT * FROM ' + t):
+        out.append(json.dumps({k: v for k, v in r.items() if k not in LOCAL.get(t, ())}, ensure_ascii=False, sort_keys=True))
+    return sorted(out)
+
+
+APPT = 'uid, date, time, seq, patient_id, CASE WHEN patient_id IS NULL THEN name END name, note, status, COALESCE(deleted,0) deleted, weight, kind, call, COALESCE(hold,0) hold, bp_sys, bp_dia, rbs'
+
+
+def differ(a, b):
+    """what the two devices do not have in common"""
+    out = []
+    for t in ID_TABLES + ['drugs', 'diagnoses', 'vocab', 'lab_tests']:
+        x, y = rows(a, t), rows(b, t)
+        if x != y:
+            out.append('%s: only %s has %s · only %s has %s' % (t, a.name, [i for i in x if i not in y][:3], b.name, [i for i in y if i not in x][:3]))
+    f = lambda p: {r['uid']: {k: (v if v not in (None,) else '') for k, v in r.items()} for r in p.db('SELECT %s FROM appointments' % APPT) if not r['deleted']}
+    x, y = f(a), f(b)
+    if x != y:
+        out.append('appointments: ' + str([(x.get(u), y.get(u)) for u in set(x) | set(y) if x.get(u) != y.get(u)][:3]))
+    return out
+
+
+def waiting(p):
+    return p.db('SELECT COUNT(*) n FROM oplog')[0]['n'] + p.db('SELECT COUNT(*) n FROM appointments WHERE uid IS NOT NULL AND updated_at > COALESCE(synced_at,0)')[0]['n']
+
+
+def same(*names, t=90):
+    last = {}
+
+    def check():
+        for n in names:
+            w = waiting(D[n])
+            if w:
+                last['x'] = '%d changes of %s not sent' % (w, n)
+                return False
+        for n in names[1:]:
+            d = differ(D[names[0]], D[n])
+            if d:
+                last['x'] = d
+                return False
+        return True
+    try:
+        wait_for(check, t, 0.7, 'the devices to be the same')
+    except AssertionError as e:
+        raise AssertionError('%s\n%s\n%s' % (e, last.get('x'), {n: D[n].errors()[-4:] for n in names}))
+
+
+def device(name, port, code='t1'):
+    D[name] = Prog(name, port, cfg(port, code))
+    return D[name]
+
+
+def new(c, name, **k):
+    return ok(c.post('patient', dict({'name': name, 'gender': 'M', 'age': 50}, **k)))['id']
+
+
+def test_new_clinic():
+    a = device('A', 8821).start(90)
+    C['A'] = a.setup()
+    p = new(C['A'], 'اول مريض', phone='07701234567')
+    v = ok(C['A'].post('visit', {'patient_id': p, 'complaint': 'Cough', 'meds': ['AMOXIL 500 MG'], 'commit_meds': 1}))['id']
+    ok(C['A'].post('lab', {'patient_id': p, 'code': 'HBA1C', 'value': 6.5}))
+    ok(C['A'].put('visit/%d' % v, {'follow_up': day(20)}))
+    wait_for(lambda: waiting(a) == 0, 40, what='the first changes to be sent')
+
+
+def test_second_device():
+    b = device('B', 8822).start(120)
+    b.pin = '2222'
+    C['B'] = Client(8822, '2222')
+    C['Bs'] = Client(8822, '3333')
+    same('A', 'B')
+    assert not differ(D['A'], b)
+
+
+def test_both_ways_and_fast():
+    pid = D['A'].db('SELECT id FROM patients LIMIT 1')[0]['id']
+    t0 = time.time()
+    ok(C['A'].put('patient/%d' % pid, {'chronic': 'HTN'}))
+    wait_for(lambda: D['B'].db('SELECT chronic FROM patients WHERE id=?', pid)[0]['chronic'] == 'HTN', 40)
+    t1 = time.time()
+    ok(C['B'].put('patient/%d' % pid, {'allergies': 'Penicillin'}))
+    wait_for(lambda: D['A'].db('SELECT allergies FROM patients WHERE id=?', pid)[0]['allergies'] == 'Penicillin', 40)
+    print('      A → B %.1f s, B → A %.1f s' % (t1 - t0, time.time() - t1))
+    same('A', 'B')
+
+
+def test_same_numbers_without_internet():
+    """both devices register patients while the internet is off: the numbers meet, nobody's file or appointment is mixed up"""
+    fault('off')
+    time.sleep(1)
+    names = {}
+    for n, c in (('A', C['A']), ('B', C['B'])):
+        for i in range(4):
+            nm = 'مريض بدون نت %s %d' % (n, i)
+            p = new(c, nm)
+            v = ok(c.post('visit', {'patient_id': p, 'complaint': nm, 'meds': [nm.upper()], 'commit_meds': 0}))['id']
+            ok(c.post('appt', {'patient_id': p, 'name': nm, 'date': day(2), 'note': nm}))
+            ok(c.post('lab', {'patient_id': p, 'visit_id': v, 'code': 'RBS', 'value': 100 + i}))
+            names[nm] = 1
+    time.sleep(3)
+    fault('')
+    same('A', 'B', t=150)
+    for n in 'AB':
+        r = D[n].db('SELECT p.name, v.complaint FROM visits v JOIN patients p ON p.id=v.patient_id WHERE v.complaint LIKE ?', 'مريض بدون نت%')
+        assert len(r) == 8 and all(x['name'] == x['complaint'] for x in r), r
+        r = D[n].db('SELECT p.name, a.note FROM appointments a JOIN patients p ON p.id=a.patient_id WHERE a.note LIKE ? AND a.deleted=0', 'مريض بدون نت%')
+        assert len(r) == 8 and all(x['name'] == x['note'] for x in r), (n, r)
+
+
+def test_answers_lost_on_the_way():
+    n = D['A'].db('SELECT COUNT(*) n FROM patients')[0]['n']
+    fault('lost', 3, 'ops_push')
+    p = [new(C['A'], 'جواب ضائع %d' % i) for i in range(3)]
+    for x in p:
+        ok(C['A'].post('visit', {'patient_id': x, 'meds': ['X 1', 'X 2'], 'commit_meds': 0}))
+    same('A', 'B', t=150)
+    fault('lost', 2, 'push')
+    ok(C['B'].post('appt', {'patient_id': D['B'].db('SELECT MAX(id) i FROM patients')[0]['i'], 'name': 'x', 'date': day(5)}))
+    same('A', 'B', t=150)
+    assert D['B'].db('SELECT COUNT(*) n FROM patients')[0]['n'] == n + 3
+    fault('page', 4)
+    new(C['B'], 'خادم مشغول')
+    same('A', 'B', t=150)
+
+
+def test_follow_up_changed_elsewhere():
+    p = new(C['A'], 'موعد تلقائي يتغير')
+    v = ok(C['A'].post('visit', {'patient_id': p}))['id']
+    ok(C['A'].put('visit/%d' % v, {'follow_up': day(10)}))
+    same('A', 'B')
+    v = D['B'].db("SELECT v.id FROM visits v JOIN patients p ON p.id=v.patient_id WHERE p.name='موعد تلقائي يتغير'")[0]['id']
+    ok(C['B'].put('visit/%d' % v, {'follow_up': day(12)}))
+    same('A', 'B')
+    r = D['A'].db("SELECT a.date FROM appointments a JOIN patients p ON p.id=a.patient_id WHERE p.name='موعد تلقائي يتغير' AND a.deleted=0")
+    assert r == [{'date': day(12)}], r
+    ok(C['B'].delete('visit/%d' % v))
+    same('A', 'B')
+    assert not D['A'].db("SELECT 1 FROM appointments a JOIN patients p ON p.id=a.patient_id WHERE p.name='موعد تلقائي يتغير' AND a.deleted=0")
+
+
+def test_two_bookings_same_day():
+    p = new(C['A'], 'حجز مزدوج')
+    same('A', 'B')
+    pb = D['B'].db("SELECT id FROM patients WHERE name='حجز مزدوج'")[0]['id']
+    fault('off')
+    time.sleep(1)
+    ok(C['A'].post('appt', {'patient_id': D['A'].db("SELECT id FROM patients WHERE name='حجز مزدوج'")[0]['id'], 'name': 'حجز مزدوج', 'date': day(4), 'time': '16:00'}))
+    ok(C['Bs'].post('appt', {'patient_id': pb, 'name': 'حجز مزدوج', 'date': day(4), 'note': 'من السكرتيرة'}))
+    fault('')
+    same('A', 'B', t=120)
+    time.sleep(3)
+    for n in 'AB':
+        r = D[n].db("SELECT time, note FROM appointments WHERE date=? AND patient_id=? AND deleted=0", day(4), pb)
+        assert len(r) == 1 and r[0] == {'time': '16:00', 'note': 'من السكرتيرة'}, (n, r)
+
+
+def test_secretary_measures():
+    p = new(C['A'], 'قياسات السكرتيرة')
+    v = ok(C['A'].post('visit', {'patient_id': p}))['id']
+    same('A', 'B')
+    pb = D['B'].db("SELECT id FROM patients WHERE name='قياسات السكرتيرة'")[0]['id']
+    ok(C['Bs'].post('appt', {'patient_id': pb, 'name': 'x', 'date': T, 'status': 'waiting', 'weight': 77, 'bp_sys': 140, 'bp_dia': 85, 'rbs': 180}))
+    same('A', 'B')
+    v = D['A'].db("SELECT v.weight, v.bp_sys, v.bp_dia, v.rbs FROM visits v WHERE v.patient_id=?", pb)[0]
+    assert v == {'weight': 77, 'bp_sys': 140, 'bp_dia': 85, 'rbs': 180}, v
+
+
+def test_clock_ahead():
+    """the clock of A runs 2 hours ahead: what B changes afterwards still counts"""
+    a = D['A'].db('SELECT id, uid FROM appointments WHERE deleted=0 AND date>=? LIMIT 1', T)[0]
+    D['A'].db('UPDATE appointments SET note=?, updated_at=? WHERE id=?', 'ساعة متقدمة', int(time.time() * 1000) + 7200000, a['id'])
+    wait_for(lambda: D['B'].db('SELECT note FROM appointments WHERE uid=?', a['uid'])[0]['note'] == 'ساعة متقدمة', 60)
+    b = D['B'].db('SELECT id FROM appointments WHERE uid=?', a['uid'])[0]['id']
+    ok(C['Bs'].put('appt/%d' % b, {'note': 'بعدها'}))
+    wait_for(lambda: D['A'].db('SELECT note FROM appointments WHERE uid=?', a['uid'])[0]['note'] == 'بعدها', 60)
+    same('A', 'B')
+
+
+def test_power_cut_and_start_without_internet():
+    p = new(C['A'], 'انقطاع كهرباء')
+    v = ok(C['A'].post('visit', {'patient_id': p, 'complaint': 'قبل الانقطاع'}))['id']
+    D['A'].stop()                                   # the power went; the change was perhaps not sent
+    fault('off')
+    a = D['A'].start(25)
+    print('      opened without internet in %.1f s' % a.started)
+    assert a.started < 12
+    C['A'] = Client(8821, '2222')
+    r = a.db("SELECT complaint FROM visits v JOIN patients p ON p.id=v.patient_id WHERE p.name='انقطاع كهرباء'")
+    assert r == [{'complaint': 'قبل الانقطاع'}], r
+    v = a.db("SELECT v.id FROM visits v JOIN patients p ON p.id=v.patient_id WHERE p.name='انقطاع كهرباء'")[0]['id']
+    ok(C['A'].put('visit/%d' % v, {'plan': 'بدون نت'}))
+    fault('')
+    same('A', 'B', t=200)
+    assert D['B'].db("SELECT plan FROM visits v JOIN patients p ON p.id=v.patient_id WHERE p.name='انقطاع كهرباء'") == [{'plan': 'بدون نت'}]
+
+
+def test_damaged_database():
+    D['B'].stop()
+    for x in ('clinic.db-wal', 'clinic.db-shm'):
+        if os.path.exists(D['B'].path('data', x)):
+            os.remove(D['B'].path('data', x))
+    with open(D['B'].path('data', 'clinic.db'), 'r+b') as f:
+        f.write(b'\x00' * 60000)
+    D['B'].start(120)
+    C['B'], C['Bs'] = Client(8822, '2222'), Client(8822, '3333')
+    same('A', 'B', t=120)
+
+
+def test_pictures():
+    p = D['A'].db('SELECT id FROM patients ORDER BY id LIMIT 1')[0]['id']
+    f = ok(C['A'].post('file', {'patient_id': p, 'name': 'x.jpg', 'title': 'صورة', 'mime': 'image/jpeg', 'data': JPG}))['id']
+    t0 = time.time()
+    wait_for(lambda: D['B'].db('SELECT 1 FROM files WHERE title=?', 'صورة'), 40)
+    fb = D['B'].db('SELECT id FROM files WHERE title=?', 'صورة')[0]['id']
+
+    def there():
+        c, d, h = C['B'].get('file/%d' % fb, raw=True)
+        return c == 200 and base64.b64encode(d).decode() == JPG
+    wait_for(there, 60, what='the picture on the other device')
+    print('      picture on the other device after %.1f s' % (time.time() - t0))
+    same('A', 'B')
+
+
+def test_sync_code_renewed():
+    """the administrator renewed the sync code: the red bar, then the new activation code — nothing typed meanwhile is lost"""
+    sql("update clinics set token_hash=_sha('tok-new'), profile = profile || jsonb_build_object('activation', _sha('DDDD-4444'), 'activation_tok', 'tok-new') where code='t1'")
+    p = new(C['A'], 'رمز جديد')
+    wait_for(lambda: ok(C['A'].get('pc'))['token_bad'], 60, what='the red bar')
+    D['A'].stop(); D['A'].start(40)                                # also after a restart it opens and says so
+    C['A'] = Client(8821, '2222')
+    assert C['A'].post('relink', {'code': 'ZZZZ-0000'})[0] == 400
+    for n in 'AB':
+        ok(C[n].post('relink', {'code': 'dddd-4444 '}))
+    same('A', 'B', t=120)
+    wait_for(lambda: not ok(C['A'].get('pc'))['token_bad'], 30)
+    assert D['B'].db("SELECT 1 FROM patients WHERE name='رمز جديد'")
+    assert json.load(open(D['A'].path('config.json'), encoding='utf-8'))['sync_token'] == 'tok-new'
+
+
+def test_third_device_later():
+    wait_for(lambda: sql("select count(*) from c_t1.live_parts")[0][0] > 0, 60, what='a full copy on the server')
+    c = cfg(8823)
+    c['sync_token'] = 'tok-new'
+    D['C'] = Prog('C', 8823, c).start(120)
+    C['C'] = Client(8823, '2222')
+    same('A', 'B', 'C', t=150)
+
+
+def test_everything_at_once():
+    """an hour of a busy clinic in a minute, on three devices, with a line that comes and goes"""
+    rnd = random.Random(7)
+    stop = []
+    bad = []
+
+    def work(n):
+        c, d, r = C[n], D[n], random.Random(n)
+        k = 0
+        while not stop:
+            k += 1
+            try:
+                ps = [x['id'] for x in d.db('SELECT id FROM patients ORDER BY id DESC LIMIT 12')]
+                vs = [x['id'] for x in d.db('SELECT id FROM visits ORDER BY id DESC LIMIT 12')]
+                z = r.random()
+                if z < .15:
+                    new(c, 'زحمة %s %d' % (n, k), phone='0770%07d' % r.randrange(10 ** 7))
+                elif z < .3:
+                    c.post('visit', {'patient_id': r.choice(ps), 'complaint': 'c%d' % k})
+                elif z < .6:
+                    c.put('visit/%d' % r.choice(vs), {r.choice(['plan', 'exam', 'diagnosis', 'notes']): '%s%d' % (n, k), 'meds': ['M%d' % r.randrange(5) for _ in range(r.randrange(4))], 'commit_meds': 1})
+                elif z < .7:
+                    c.post('lab', {'patient_id': r.choice(ps), 'code': r.choice(['HB', 'TSH', 'CRP']), 'value': r.randrange(100)})
+                elif z < .85:
+                    c.post('appt', {'patient_id': r.choice(ps), 'name': 'x', 'date': day(r.randrange(5)), 'note': '%s%d' % (n, k)})
+                elif z < .92:
+                    a = d.db('SELECT id FROM appointments WHERE deleted=0 ORDER BY RANDOM() LIMIT 1')
+                    a and c.put('appt/%d' % a[0]['id'], {'status': r.choice(['waiting', 'in', 'done', '']), 'weight': r.randrange(40, 120)})
+                elif z < .94:
+                    c.delete('visit/%d' % r.choice(vs))
+                elif z < .95 and len(ps) > 8:
+                    c.delete('patient/%d' % r.choice(ps))
+                elif z < .97 and len(ps) > 8:
+                    c.post('merge', {'keep': ps[0], 'drop': ps[1]})
+                else:
+                    c.put('patient/%d' % r.choice(ps), {'chronic': '%s%d' % (n, k)})
+                time.sleep(r.random() * .15)
+            except Exception as e:
+                bad.append('%s: %r' % (n, e))
+    ts = [threading.Thread(target=work, args=(n,)) for n in 'ABC']
+    [t.start() for t in ts]
+    t0 = time.time()
+    while time.time() - t0 < 45:
+        time.sleep(rnd.random() * 4)
+        fault(*rnd.choice([('off', 1 << 30), ('lost', 2), ('page', 2), ('', 0), ('', 0), ('slow', 2)]))
+    stop.append(1)
+    [t.join() for t in ts]
+    fault('')
+    assert not bad, bad[:3]
+    same('A', 'B', 'C', t=240)
+    for n in 'ABC':
+        left = D[n].db('PRAGMA foreign_key_check')
+        assert not left, (n, left[:5])
+        assert D[n].db('PRAGMA integrity_check') == [{'integrity_check': 'ok'}]
+
+
+def test_close_button():
+    new(C['C'], 'قبل الاغلاق')
+    D['C'].pin = '2222'
+    t0 = time.time()
+    D['C'].close()
+    print('      closed in %.1f s' % (time.time() - t0))
+    wait_for(lambda: D['A'].db("SELECT 1 FROM patients WHERE name='قبل الاغلاق'"), 60)
+    assert time.time() - t0 < 60
+
+
+EXPECTED = ('conflict:', 'lost:', 'sync: No internet', 'net:', 'handoff:', 'sync: change', 'sync: a set of', 'files:', 'slow:')
+
+
+def test_errors_logged():
+    for n in 'ABC':
+        e = [x for x in D[n].errors() if not x.startswith(EXPECTED)]
+        e = [x for x in e if 'Wrong sync token' not in x and 'server busy' not in x and 'sent a page' not in x and '→ This ' not in x and 'FOREIGN' not in x]
+        assert not e, '%s:\n%s' % (n, '\n'.join(e[:6]))
+
+
+TESTS = [test_new_clinic, test_second_device, test_both_ways_and_fast, test_same_numbers_without_internet, test_answers_lost_on_the_way,
+         test_follow_up_changed_elsewhere, test_two_bookings_same_day, test_secretary_measures, test_clock_ahead,
+         test_power_cut_and_start_without_internet, test_damaged_database, test_pictures, test_sync_code_renewed, test_third_device_later,
+         test_everything_at_once, test_close_button, test_errors_logged]
+if __name__ == '__main__':
+    srv = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cloud.py'), str(PORT)], stdout=subprocess.PIPE)
+    assert srv.stdout.readline().strip() == b'ready'
+    bad = 1
+    try:
+        bad = run(TESTS, set(sys.argv[1:]))
+        if bad:
+            for n in D:
+                print('---- %s\n%s\n%s' % (n, D[n].out()[-2500:], '\n'.join(D[n].errors()[-15:])))
+    finally:
+        keep = os.environ.get('KEEP')
+        for n in D:
+            D[n].stop() if keep else D[n].remove()
+        srv.kill()
+    sys.exit(1 if bad else 0)

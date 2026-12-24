@@ -16,7 +16,7 @@
     try { fetch('/api/clienterror', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ msg: String(msg).slice(0, 300), where: where + ' · ' + location.hash, stack: String(stack || '').slice(0, 3000) }) }); } catch (e) { }
   }
   window.addEventListener('error', e => send(e.message || 'error', (e.filename || '').split('/').pop() + ':' + e.lineno + ':' + e.colno, e.error && e.error.stack));
-  window.addEventListener('unhandledrejection', e => { const r = e.reason || {}; if (r.name === 'HttpError' || r.status) return; send(r.message || String(r), 'promise', r.stack); });
+  window.addEventListener('unhandledrejection', e => { const r = e.reason || {}; if (r.name === 'HttpError' || r.status || r.offline) return; send(r.message || String(r), 'promise', r.stack); });
 })();
 </script>
 </head>

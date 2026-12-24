@@ -61,6 +61,7 @@ KEEP = ('data', 'backups', 'files', 'before-download', '__pycache__')
 KEEP_FILES = ('config.json', 'handoff.json', 'prayer_times.json', '.version', '.update_pending', '.update_bad')
 STATE = {'version': None, 'staged': None, 'last_check': None, 'error': None, 'applied': None, 'rolled_back': None}
 CTX = {}
+_one = threading.RLock()     # one look / download at a time (the 10-minute check and the button could meet in the same folder)
 
 
 def _keep(rel):
@@ -82,7 +83,19 @@ def _write(path, obj):
     tmp = path + '.tmp'
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(obj, f)
-    os.replace(tmp, path)
+        f.flush()
+        try:
+            os.fsync(f.fileno())
+        except OSError:
+            pass
+    for i in range(5):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:              # Windows: an antivirus holds the file for a moment
+            if i == 4:
+                raise
+            time.sleep(0.2)
 
 
 def _get(url, raw=False, timeout=60):
@@ -189,6 +202,11 @@ def stage(sha):
 
 
 def check(stage_only=True):
+    with _one:
+        return _check()
+
+
+def _check():
     STATE['last_check'] = time.strftime('%Y-%m-%d %H:%M')
     sha = latest()
     bad = (_read(_p('.update_bad'), {}) or {}).get('sha')
@@ -273,7 +291,14 @@ def _copy_tree(src, dst):
                     os.chmod(d, 0o644)
                 except OSError:
                     pass
-            os.replace(d + '.part', d)
+            for i in range(10):
+                try:
+                    os.replace(d + '.part', d)
+                    break
+                except PermissionError:          # Windows: the file is open for a moment (antivirus, the old program ending)
+                    if i == 9:
+                        raise
+                    time.sleep(0.3)
 
 
 def _snapshot_current():

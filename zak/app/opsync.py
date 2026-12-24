@@ -90,7 +90,8 @@ def install(conn, meta_keys=()):
 
 
 def dedupe(conn):
-    """remove the copies made by a batch that was sent twice (before 2026-12-10 an unanswered batch was sent again as
+    """(also the same sugar typed in the vitals and among the results)
+    remove the copies made by a batch that was sent twice (before 2026-12-10 an unanswered batch was sent again as
     a new one): the same medicine line twice in one visit, the same lab result twice. The newest copy is kept — it is
     the one the device that wrote the line has too. Deleted the normal way, so every device deletes the same rows."""
     n = 0
@@ -128,10 +129,11 @@ def _diff(new, old):
     return {c: v for c, v in new.items() if old.get(c) != v}
 
 
-def outgoing(conn, limit=PUSH_MAX):
-    """the waiting changes, ready to send: [{lid, tbl, k, op, data}] — an update carries only the changed columns"""
+def outgoing(conn, limit=PUSH_MAX, upto=None, merge=True):
+    """the waiting changes, ready to send: [{lid, tbl, k, op, data}] — an update carries only the changed columns.
+    upto: only the changes up to this number (a batch sent again must be exactly the same one)"""
     out = []
-    for r in conn.execute('SELECT * FROM oplog ORDER BY lid LIMIT ?', (limit,)).fetchall():
+    for r in conn.execute('SELECT * FROM oplog WHERE lid<=? ORDER BY lid LIMIT ?', (upto if upto is not None else 1 << 62, limit)).fetchall():
         new = json.loads(r['new']) if r['new'] else None
         old = json.loads(r['old']) if r['old'] else None
         t, op, k = r['tbl'], r['op'], r['k']
@@ -151,7 +153,30 @@ def outgoing(conn, limit=PUSH_MAX):
             out.append({'lid': r['lid'], 'tbl': t, 'k': k, 'op': 'i', 'data': _strip(t, new)})
         else:
             out.append({'lid': r['lid'], 'tbl': t, 'k': k, 'op': 'd', 'data': None})
-    return out
+    return _merge(out) if merge else out
+
+
+def _merge(ops):
+    """a row saved many times while somebody types in it is sent once: an update takes in the earlier update of the same
+    row (at the later place, so whatever it points to comes before it), or goes into the row's own insert"""
+    last = {}                                             # (table, key) → the row's latest change in the list
+    gone = set()
+    for i, o in enumerate(ops):
+        key = (o['tbl'], o['k'])
+        if o['op'] == 'n':
+            continue
+        j = last.get(key)
+        if o['op'] == 'u' and j is not None:
+            p = ops[j]
+            if p['op'] == 'u':
+                o['data'] = dict(p['data'], **o['data'])
+                gone.add(j)
+            elif p['op'] == 'i' and not (set(o['data']) & set(FK.get(o['tbl'], ()))):
+                p['data'] = dict(p['data'], **o['data'])
+                o['op'], o['data'] = 'n', None            # (stays in the list as «nothing to send»: its number counts)
+                continue
+        last[key] = i
+    return [o for i, o in enumerate(ops) if i not in gone]
 
 
 def _strip(t, d):
@@ -168,12 +193,16 @@ def push(conn, call, write_lock, device):
     """send the waiting changes. Returns the number sent."""
     with write_lock:
         prev = conn.execute('SELECT batch, last, lids FROM sync_batch').fetchone()
-        ops = outgoing(conn)
+        ops = None
         if prev:                                            # the same changes as the unanswered try, nothing more
-            ops = [o for o in ops if o['lid'] <= prev[1]]
-            if json.dumps(sorted({o['lid'] for o in ops})) != (prev[2] or ''):
-                prev = None                                 # those changes are no longer all waiting: a new batch
-                ops = outgoing(conn)
+            for merge in (True, False):                     # (a try made before changes were joined together: as it was)
+                ops = outgoing(conn, upto=prev[1], merge=merge)
+                if json.dumps(sorted({o['lid'] for o in ops})) == (prev[2] or ''):
+                    break
+            else:
+                prev, ops = None, None                      # those changes are no longer all waiting: a new batch
+        if ops is None:
+            ops = outgoing(conn)
         floor = id_max(conn, synced_only=True)
         if ops and not prev:
             lids = sorted({o['lid'] for o in ops})
@@ -221,27 +250,59 @@ def pull(conn, call, write_lock, device, get_cursor, set_cursor, log=None):
     for _ in range(20):                                   # up to 20 × 1000 changes per round
         since = get_cursor()
         r = call('ops_pull', timeout=180, since=since, device=device)
-        ops = r.get('ops') or []
+        ops = [o for o in r.get('ops') or [] if o.get('dev') != device]
+        last = int(r.get('last') or since)
+        if not ops and last == since:                     # nothing new: nothing to write
+            break
         with write_lock:
-            _ctl(conn, 1)
             try:
-                conn.execute('PRAGMA defer_foreign_keys=ON')
-                for o in ops:
-                    if o.get('dev') != device:
-                        try:
-                            if apply(conn, o, log):
-                                n += 1
-                        except sqlite3.Error as e:
-                            if log:
-                                log('sync', 'change %s %s %s not applied: %s' % (o.get('seq'), o.get('tbl'), o.get('k'), e))
-                last = int(r.get('last') or since)
+                n += _apply_all(conn, ops, last, set_cursor, log)
+                conn.commit()
+            except sqlite3.IntegrityError as e:
+                # one change does not fit this device's data (it points to a row deleted here): the others must not
+                # wait for it for ever — each one on its own, the odd one is left out and written to the error log
+                conn.rollback()
+                if log:
+                    log('sync', 'a set of %d changes did not fit together (%s): applied one by one' % (len(ops), e))
+                for i, o in enumerate(ops):
+                    try:
+                        n += _apply_all(conn, [o], int(o.get('seq') or 0) if i + 1 < len(ops) else last, set_cursor, log)
+                        conn.commit()
+                    except sqlite3.IntegrityError as e2:
+                        conn.rollback()
+                        if log:
+                            log('sync', 'change %s %s %s left out: %s' % (o.get('seq'), o.get('tbl'), o.get('k'), e2))
                 set_cursor(conn, last)
-                conn.execute('DELETE FROM sync_mine WHERE seq<=?', (last,))      # every older change is applied now
-            finally:
-                _ctl(conn, 0)
-            conn.commit()
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
         if not r.get('more'):
             break
+    return n
+
+
+def _apply_all(conn, ops, last, set_cursor, log):
+    n = 0
+    conn.execute('UPDATE sync_ctl SET v=1')               # (begins the transaction; the triggers rest)
+    conn.execute('PRAGMA defer_foreign_keys=ON')
+    try:
+        for o in ops:
+            conn.execute('SAVEPOINT one')
+            try:
+                if apply(conn, o, log):
+                    n += 1
+                conn.execute('RELEASE one')
+            except sqlite3.Error as e:
+                conn.execute('ROLLBACK TO one')
+                conn.execute('RELEASE one')
+                if log:
+                    log('sync', 'change %s %s %s not applied: %s' % (o.get('seq'), o.get('tbl'), o.get('k'), e))
+        if last > 0:
+            set_cursor(conn, last)
+            conn.execute('DELETE FROM sync_mine WHERE seq<=?', (last,))      # every older change is applied now
+    finally:
+        _ctl(conn, 0)
     return n
 
 

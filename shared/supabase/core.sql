@@ -75,7 +75,7 @@ begin
   select data, updated_at into ex, exu from appts where uid = o->>'uid';
   if found and exu >= coalesce(nullif(o->>'updated_at', '')::numeric, 0)::bigint then return 0; end if;
   d := coalesce(ex, '{}'::jsonb);
-  foreach c in array array['uid','date','time','seq','patient_id','name','phone','note','status','updated_at','deleted','age','weight','kind','call','hold','reminded'] loop
+  foreach c in array array['uid','date','time','seq','patient_id','name','phone','note','status','updated_at','deleted','age','weight','kind','call','hold','reminded','bp_sys','bp_dia','rbs'] loop
     if o ? c then d := d || jsonb_build_object(c, coalesce(o->>c, '')); end if;
   end loop;
   d := d || jsonb_build_object('srv_ts', public._next_ts()::text, 'by', who);
@@ -385,7 +385,8 @@ begin
            coalesce(max(x.seq), since) into r, cur
       from (select * from ops where seq > since order by seq limit 1000) x;
     select coalesce(max(seq), 0) into sq from ops;
-    return jsonb_build_object('ok', true, 'ops', r, 'last', cur, 'more', sq > cur, 'top', sq);
+    return jsonb_build_object('ok', true, 'ops', r, 'last', cur, 'more', sq > cur, 'top', sq,
+      'appts', (select coalesce(max(srv_ts), 0) from appts));      -- when an appointment was last changed: fetched only when there is something new
   -- ---------------------------------------------------------- attached files (kept here until they are taken off, then only on the PCs)
   when 'files_list' then
     -- attached files stay here one week, then only on the devices that have them (they are never uploaded again)

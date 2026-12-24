@@ -15,7 +15,8 @@ Protocol: POST JSON {token, action, ...} to the Apps Script web-app URL → {ok,
 """
 import json, time, uuid, base64, hashlib, os, tempfile, threading, datetime, sqlite3, urllib.request, urllib.error, http.client, socket
 
-APPT_FIELDS = ['uid', 'date', 'time', 'seq', 'patient_id', 'name', 'phone', 'note', 'status', 'updated_at', 'deleted', 'weight', 'kind', 'call', 'hold', 'reminded']
+APPT_FIELDS = ['uid', 'date', 'time', 'seq', 'patient_id', 'name', 'phone', 'note', 'status', 'updated_at', 'deleted', 'weight', 'kind', 'call', 'hold', 'reminded',
+               'bp_sys', 'bp_dia', 'rbs']
 STATE = {'enabled': False, 'last_ok': None, 'last_try': None, 'error': None, 'pushed': 0, 'pulled': 0,
          'new_patients': 0, 'clinical_last': None, 'backup_last': None, 'running': False}
 _lock = threading.Lock()
@@ -57,12 +58,11 @@ def moved_to(old, new):
     cp, dbp = PATHS.get('config'), PATHS.get('db')
     try:
         if cp and os.path.exists(cp):
-            with open(cp, encoding='utf-8') as f:
-                c = json.load(f)
-            if c.get('sync_url') in (None, '', old):
+            from common import read_json, write_json
+            c = read_json(cp, {})
+            if c and c.get('sync_url') in (None, '', old):
                 c['sync_url'] = new
-                with open(cp, 'w', encoding='utf-8') as f:
-                    json.dump(c, f, ensure_ascii=False, indent=2)
+                write_json(cp, c, indent=2)
     except Exception as e:
         print(' config.json not updated: %s' % e)
     try:
@@ -111,6 +111,7 @@ def _multi():
 # On the phone the requests go through Android's own connection code (the one the browser uses):
 # Python's own connections there were very slow with Google (about a minute for each 150 KB part)
 ANDROID = bool(os.environ.get('ANDROID_ROOT') and os.environ.get('ANDROID_DATA'))
+PHONE = 'ANDROID_ROOT' in os.environ      # stays true when Android's own connections are not used
 
 
 # Supabase (the shared server of all clinics): one function api2, the request wrapped as {"req": …}, the public key in the headers
@@ -210,6 +211,11 @@ def _post(url, data, timeout):
         raise
 
 
+class ServerBusy(ConnectionError):
+    """the server is there but could not answer now (overloaded, restarting, a page of the network instead of data):
+    treated like a weak line — asked again, never shown as a mistake of the program"""
+
+
 FAST = {'on': False}     # set while the Close button waits for the last upload
 READ_ONLY = ('db_pull', 'ops_pull', 'pull', 'file_get', 'files_list', 'ping', 'lease_get', 'file_reqs')
 FILE_ACTIONS = ('files_list', 'file_put', 'file_get', 'file_del', 'file_req', 'file_reqs')
@@ -261,20 +267,32 @@ def _call(url, token, action, timeout, store, **payload):
     data = json.dumps({'req': payload} if wrap else payload, ensure_ascii=False).encode('utf-8')
     # answers cut half way (mobile data) are asked again — only for questions that change nothing on Google
     tries = 6 if action in READ_ONLY else 3 if action == 'ops_push' else 1     # ops_push: same batch number = answered once
+    sb = is_sb(url)
+    if sb and action in ('push', 'lease'):         # (the same appointment sent twice changes nothing)
+        tries = 3
+    if sb and action in ('ops_pull', 'ops_push', 'pull', 'push', 'lease', 'ping'):
+        # small questions to a fast server: a dead line is noticed in a minute, not in twenty (the next round asks again)
+        tries, timeout = min(tries, 3), min(timeout, 60)
     if FAST['on']:                             # closing the program: a short wait, the user is waiting
         tries, timeout = min(tries, 2), min(timeout, 25)
     for n in range(tries):
         try:
             body = _post(url, data, timeout)
+            try:
+                res = json.loads(body)
+            except ValueError:
+                if sb:
+                    raise ServerBusy('the server sent a page, not data: %s' % ' '.join(str(body)[:120].split()))
+                res = None
+            if sb and isinstance(res, dict) and 'ok' not in res and _busy(res):
+                raise ServerBusy('server busy: %s' % (res.get('message') or res.get('msg') or res.get('code') or '?'))
             break
         except (http.client.IncompleteRead, ConnectionError, TimeoutError, socket.timeout, urllib.error.URLError) as e:
             if n == tries - 1 or (isinstance(e, urllib.error.URLError) and not isinstance(getattr(e, 'reason', None), (socket.timeout, TimeoutError, ConnectionError))):
                 raise
-            print(' (answer from Google cut - asking again %d/%d)' % (n + 1, tries - 1))
+            print(' (answer of the server cut - asking again %d/%d)' % (n + 1, tries - 1))
             time.sleep(2 + 3 * n)
-    try:
-        res = json.loads(body)
-    except ValueError:
+    if not isinstance(res, dict):
         try:                                   # what Google sent (a quota or error page) — to know why next time
             import errlog
             errlog.log('net', 'Google sent a page, not data (%s)' % action, body[:600].decode('utf-8', 'replace') if isinstance(body, bytes) else str(body)[:600])
@@ -287,8 +305,15 @@ def _call(url, token, action, timeout, store, **payload):
         moved_to(url, mv)
         return _call(mv, token, action, timeout, store, **extra)
     if not res.get('ok'):
-        raise RuntimeError(res.get('error') or 'Error from Google')
+        raise RuntimeError(res.get('error') or res.get('message') or res.get('msg') or 'Error from the server')
     return res
+
+
+def _busy(res):
+    """an error of the server itself (not of this request): statement time-out, too many connections, starting up …"""
+    code, msg = str(res.get('code') or ''), str(res.get('message') or res.get('msg') or '').lower()
+    return code.startswith(('57', '53', '08', '40', '55')) or code in ('PGRST000', 'PGRST001', 'PGRST002', 'PGRST003', '502', '503', '504', '546') \
+        or any(w in msg for w in ('timeout', 'timed out', 'too many', 'overloaded', 'temporarily', 'unavailable', 'connection', 'boot'))
 
 
 def age(by):
@@ -299,13 +324,40 @@ def age(by):
 
 
 # ------------------------------------------------------------------ appointments
+def unsent_patients(conn):
+    """numbers of the patients registered on this device and not sent yet: the server can still give them another number"""
+    if not _multi()[0]:
+        return set()
+    try:
+        return {int(r[0]) for r in conn.execute("SELECT k FROM oplog WHERE tbl='patients' AND op='i'")}
+    except sqlite3.Error:
+        return set()
+
+
+def link_waiting(conn):
+    """appointments that came before their patient's file: linked as soon as the file is here"""
+    rows = conn.execute("SELECT id, wait_pid FROM appointments WHERE patient_id IS NULL AND COALESCE(wait_pid,'')<>''").fetchall()
+    if not rows:
+        return 0
+    own, n = unsent_patients(conn), 0
+    for r in rows:
+        pid = local_patient_id(conn, r['wait_pid'])
+        if pid and pid not in own:
+            conn.execute('UPDATE appointments SET patient_id=?, wait_pid=NULL WHERE id=?', (pid, r['id']))      # (nothing new for the others)
+            n += 1
+    return n
+
+
 def push_appts(conn, url, token, write_lock):
     rows = conn.execute('SELECT * FROM appointments WHERE uid IS NOT NULL AND updated_at > COALESCE(synced_at,0) ORDER BY updated_at LIMIT 500').fetchall()
+    own = unsent_patients(conn) if rows else set()
+    rows = [r for r in rows if r['patient_id'] not in own]       # its patient goes first (his number is not final yet)
     if not rows:
         return 0
     out = []
     for r in rows:
         d = {k: r[k] for k in APPT_FIELDS}
+        d['patient_id'] = r['patient_id'] or r['wait_pid']
         if r['patient_id']:
             p = conn.execute('SELECT name, phone, birth_year FROM patients WHERE id=?', (r['patient_id'],)).fetchone()
             if p:
@@ -357,15 +409,16 @@ def dedupe(conn):
     """old duplicates (same patient, same day): the most advanced one is kept, it takes the missing details
     (time, weight, note) of the others, which are deleted — on Google too, with the next upload"""
     n = 0
-    groups = conn.execute("""SELECT date, COALESCE(CAST(patient_id AS TEXT), 'n:' || TRIM(name)) k, GROUP_CONCAT(id) ids
+    groups = conn.execute("""SELECT date, COALESCE(CAST(patient_id AS TEXT), NULLIF(wait_pid,''), 'n:' || TRIM(name)) k, GROUP_CONCAT(id) ids
                              FROM appointments WHERE COALESCE(deleted,0)=0 AND COALESCE(hold,0)=0 AND (patient_id IS NOT NULL OR TRIM(COALESCE(name,''))<>'')
                              GROUP BY date, k HAVING COUNT(*) > 1""").fetchall()
     for g in groups:
         rows = [dict(r) for r in conn.execute('SELECT * FROM appointments WHERE id IN (%s)' % g['ids'])]
-        rows.sort(key=lambda r: (-ST_RANK.get(r.get('status') or '', 1), 0 if r.get('visit_id') else 1, r['id']))
+        # the same choice on every device (by what all of them know): otherwise each device deletes the other's one, and none is left
+        rows.sort(key=lambda r: (-ST_RANK.get(r.get('status') or '', 1), 1 if r.get('kind') == 'auto' else 0, r.get('uid') or ''))
         keep, rest = rows[0], rows[1:]
         fill = {}
-        for k in ('time', 'weight', 'note', 'phone', 'call', 'reminded'):
+        for k in ('time', 'weight', 'note', 'phone', 'call', 'reminded', 'bp_sys', 'bp_dia', 'rbs', 'visit_id'):
             if keep.get(k) in (None, ''):
                 v = next((r[k] for r in rest if r.get(k) not in (None, '')), None)
                 if v is not None:
@@ -390,6 +443,8 @@ def apply_appt(conn, rem):
         return False
     raw_pid = str(rem.get('patient_id') or '')
     pid = local_patient_id(conn, raw_pid)
+    if pid and pid in unsent_patients(conn):         # a new patient of this device under the same number: not the one meant
+        pid = None
     vals = {k: str(rem.get(k) if rem.get(k) is not None else '') for k in ('date', 'time', 'name', 'phone', 'note', 'status')}
     try:
         vals['seq'] = int(float(rem['seq'])) if str(rem.get('seq') or '').strip() else None
@@ -409,6 +464,14 @@ def apply_appt(conn, rem):
     except ValueError:
         vals['reminded'] = None
     vals['patient_id'] = pid
+    vals['wait_pid'] = raw_pid if raw_pid and not pid else None
+    for k, lo, hi in (('bp_sys', 30, 300), ('bp_dia', 30, 300), ('rbs', 10, 1000)):      # taken by the secretary on another device
+        if k in rem:
+            try:
+                x = float(str(rem.get(k) or '').strip() or 'x')
+                vals[k] = (x if k == 'rbs' else int(x)) if lo <= x <= hi else None
+            except ValueError:
+                vals[k] = None
     vals['deleted'] = 1 if str(rem.get('deleted') or '0') in ('1', 'true', 'True') else 0
     vals['updated_at'] = rem_upd
     vals['synced_at'] = rem_upd
@@ -420,10 +483,7 @@ def apply_appt(conn, rem):
     else:
         if vals['deleted']:
             return False
-        if not vals.get('hold') and dup_of(conn, vals['date'], pid, vals['name']):
-            vals['deleted'] = 1                 # a second booking of the same patient that day: kept as deleted,
-            vals['updated_at'] = now_ms()       # and the deletion goes back to the phone with the next upload
-        vals['uid'] = uid
+        vals['uid'] = uid                       # (a second booking of the same patient that day: dedupe() decides, after all came)
         vals['created_by'] = str(rem.get('by') or 'phone')
         if vals['seq'] is None:
             vals['seq'] = conn.execute('SELECT COALESCE(MAX(seq),0)+1 FROM appointments WHERE date=?', (vals['date'],)).fetchone()[0]
@@ -431,6 +491,9 @@ def apply_appt(conn, rem):
     if vals['weight'] and pid:      # weight typed on the phone → that day's visit (unless the doctor wrote another)
         conn.execute('UPDATE visits SET weight=? WHERE patient_id=? AND date=? AND (weight IS NULL OR weight=?)',
                      (vals['weight'], pid, vals['date'], old_w if old_w is not None else vals['weight']))
+    for k in ('bp_sys', 'bp_dia', 'rbs'):
+        if pid and vals.get(k) is not None:
+            conn.execute('UPDATE visits SET %s=? WHERE patient_id=? AND date=? AND %s IS NULL' % (k, k), (vals[k], pid, vals['date']))
     return True
 
 
@@ -476,6 +539,7 @@ def pull(conn, url, token, write_lock):
         for rem in res.get('rows') or []:
             if apply_appt(conn, rem):
                 n += 1
+        n += link_waiting(conn)
         if n:
             dedupe(conn)
         meta_set(conn, 'sync_cursor', int(float(res.get('cursor') or since)))
@@ -530,7 +594,21 @@ def import_phone_file(conn, url, token, write_lock, f):
 
 
 # ------------------------------------------------------------------ patient list, clinical summaries, config
+def sb_quiet(conn, url, k, every_s):
+    """the shared server's copies of the patient list / settings / summaries serve only the clinic's web page and the
+    administrator's counts: sent by the PCs, not by every phone, and not at every change. True = not now"""
+    if not is_sb(url):
+        return False
+    return PHONE or time.time() - LATER.get(k, 0) < every_s
+
+
+LATER = {}
+
+
 def push_patients(conn, url, token, write_lock, force=False):
+    if not force and sb_quiet(conn, url, 'patients', 900):
+        return False
+    LATER['patients'] = time.time()
     rows = [[r['id'], r['name'] or '', r['birth_year'] or '', r['phone'] or '', r['address'] or '', r['last'] or '']
             for r in conn.execute('''SELECT p.id, p.name, p.birth_year, p.phone, p.address,
                                             (SELECT MAX(date) FROM visits v WHERE v.patient_id=p.id) last
@@ -613,6 +691,9 @@ def push_clinical(conn, url, token, write_lock, force=False):
 
 
 def push_config(conn, url, token, write_lock):
+    if sb_quiet(conn, url, 'config', 300):
+        return False
+    LATER['config'] = time.time()
     m = dict(conn.execute('SELECT k, v FROM meta').fetchall())
     cfg = {'clinic': m.get('clinic_name') or '', 'work': [m.get('work_from') or '13:00', m.get('work_to') or '21:00'], 'wa': m.get('wa_template') or '',
            'users': [[r['name'], r['role'], r['pin']] for r in conn.execute('SELECT name, role, pin FROM users WHERE active=1 AND pin IS NOT NULL ORDER BY role, name')],
@@ -681,13 +762,16 @@ def sync_once(connect, db_path, write_lock, backup=False, full=False):
             res['patients'] = push_patients(conn, url, token, write_lock, force=full)
             res['config'] = push_config(conn, url, token, write_lock)
             last_c = int(float(meta_get(conn, 'sync_clinical_t', '0') or 0))
-            if full or now_ms() - last_c > 3 * 60 * 1000:
+            # the summaries of every patient are worked out again each time (seconds of work with thousands of files):
+            # only for the clinic's web phone page — the shared server has none unless it is switched on
+            web = not is_sb(url) or meta_get(conn, 'web_page') == '1'
+            if web and (full or now_ms() - last_c > 3 * 60 * 1000):
                 res['clinical'] = push_clinical(conn, url, token, write_lock, force=full)
                 with write_lock:
                     meta_set(conn, 'sync_clinical_t', now_ms())
                     conn.commit()
             last_b = int(float(meta_get(conn, 'sync_backup_t', '0') or 0))
-            if backup or now_ms() - last_b > 20 * 3600 * 1000:
+            if backup or (now_ms() - last_b > 20 * 3600 * 1000 and not (PHONE and is_sb(url))):      # the PCs send the daily copy
                 res['backup'] = upload_backup(db_path, url, token)
                 with write_lock:
                     meta_set(conn, 'sync_backup_t', now_ms())
@@ -699,7 +783,7 @@ def sync_once(connect, db_path, write_lock, backup=False, full=False):
             return res
         finally:
             conn.close()
-    except urllib.error.URLError as e:
+    except (urllib.error.URLError, ConnectionError, TimeoutError, socket.timeout, http.client.HTTPException) as e:
         STATE['error'] = 'No internet connection (%s)' % getattr(e, 'reason', e)
         return {'error': STATE['error']}
     except Exception as e:
@@ -710,10 +794,32 @@ def sync_once(connect, db_path, write_lock, backup=False, full=False):
         _lock.release()
 
 
+WAKE = threading.Event()
+SOON = {'now': False, 'hint_t': 0}
+
+
+def wake(now=False):
+    """an appointment was changed on this device: sent now, not at the next round (now: the line is back — also after a
+    failed try)"""
+    if now:
+        SOON['now'] = True
+    WAKE.set()
+
+
+def hint(conn, srv_t):
+    """the exchange of the other changes (every 10 s) also says when an appointment was last changed: fetched at once if
+    this device does not have it yet, and no need to ask for appointments every 20 s"""
+    SOON['hint_t'] = time.time()
+    if int(srv_t or 0) > int(float(meta_get(conn, 'sync_cursor', '0') or 0)):
+        wake(now=True)
+
+
 def loop(connect, db_path, write_lock, every=20):
-    time.sleep(5)
+    time.sleep(3)
     fails = 0
     while True:
+        WAKE.clear()
+        SOON['now'], t0 = False, time.time()
         r = None
         try:
             r = sync_once(connect, db_path, write_lock)
@@ -722,4 +828,21 @@ def loop(connect, db_path, write_lock, every=20):
             r = {'error': str(e)}
         # Google or the line failing: ask less often (40 s, 80 s, 120 s) instead of every 20 s — fewer half-answered calls
         fails = fails + 1 if isinstance(r, dict) and r.get('error') else 0
-        time.sleep(every if not fails else min(every * 2 ** min(fails, 3), 120))
+        try:
+            import handoff
+            limit = handoff.idle_every(60 if t0 - SOON['hint_t'] < 60 else every)
+        except Exception:
+            limit = every
+        if fails:
+            limit = min(every * 2 ** min(fails - 1, 2), 60)          # 20, 40, 60 s
+        while True:
+            left = limit - (time.time() - t0)
+            if left <= 0:
+                break
+            if WAKE.wait(left):
+                WAKE.clear()
+                if not fails:
+                    time.sleep(1)                  # a few changes together
+                    break
+                if SOON['now'] or time.time() - t0 >= 15:      # without internet every click does not ask again at once
+                    break

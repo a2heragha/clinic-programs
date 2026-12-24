@@ -11,7 +11,7 @@ Several clinic PCs taking turns — one at a time — through Google Drive (Pyth
 
 Nothing changes on a PC with no online link configured: the program works exactly as before.
 """
-import base64, datetime, gzip, hashlib, json, os, shutil, socket, sqlite3, sys, tempfile, threading, time, urllib.error, uuid
+import base64, datetime, gzip, hashlib, http.client, json, os, shutil, socket, sqlite3, sys, tempfile, threading, time, urllib.error, uuid
 
 import cloudsync
 
@@ -28,10 +28,28 @@ _push_lock = threading.Lock()
 CTX = {}
 
 
+_ID = {}
+
+
 def pc_id():
+    """this computer's own mark among the clinic's devices. Kept in data/ once made: the network card it was made from can
+    change (a USB adapter, Wi-Fi switched off), and the same computer then looked like a new device"""
     if os.environ.get('CLINIC_PC_ID'):
         return os.environ['CLINIC_PC_ID']
-    return hashlib.sha1(('%s|%s' % (socket.gethostname(), uuid.getnode())).encode()).hexdigest()[:16]
+    if not _ID.get('id'):
+        from common import read_json, write_json
+        host = socket.gethostname()
+        p = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data', 'device.json')
+        have = read_json(p, None) if os.path.exists(p) else None
+        if have and have.get('host') == host and have.get('id'):       # (a folder copied to another computer: a new mark)
+            _ID['id'] = have['id']
+        else:
+            _ID['id'] = hashlib.sha1(('%s|%s' % (host, uuid.getnode())).encode()).hexdigest()[:16]
+            try:
+                write_json(p, {'host': host, 'id': _ID['id']})
+            except OSError:
+                pass
+    return _ID['id']
 
 
 def pc_name():
@@ -57,16 +75,12 @@ def settings(cfg, db_path):
 
 def remember_link(config_path, url, token):
     """keep the online link in config.json too, so a copied folder knows where to fetch the data"""
-    try:
-        with open(config_path, encoding='utf-8') as f:
-            c = json.load(f)
-    except Exception:
-        c = {}
+    from common import read_json, write_json
+    c = read_json(config_path, {}) or {}
     if c.get('sync_url') == url and c.get('sync_token') == token:
         return
     c['sync_url'], c['sync_token'] = url, token
-    with open(config_path, 'w', encoding='utf-8') as f:
-        json.dump(c, f, ensure_ascii=False, indent=2)
+    write_json(config_path, c, indent=2)
 
 
 def _state_path(db_path):
@@ -74,16 +88,15 @@ def _state_path(db_path):
 
 
 def load_local(db_path):
-    try:
-        with open(_state_path(db_path), encoding='utf-8') as f:
-            return json.load(f)
-    except Exception:
+    if not os.path.exists(_state_path(db_path)):           # taken away on purpose (a new link): no spare copy then
         return {'seq': 0, 'sig': None}
+    from common import read_json
+    return read_json(_state_path(db_path), None) or {'seq': 0, 'sig': None}
 
 
 def save_local(db_path, st):
-    with open(_state_path(db_path), 'w', encoding='utf-8') as f:
-        json.dump(st, f)
+    from common import write_json
+    write_json(_state_path(db_path), st)
 
 
 def db_sig(db_path):
@@ -119,15 +132,21 @@ def alive_other(L):
     return bool(L.get('holder')) and L['holder'] != pc_id() and cloudsync.now_ms() - int(L.get('beat') or 0) < ALIVE_MS
 
 
-def snapshot(db_path):
+def snapshot(db_path, src=None):
+    """the whole database, compressed. src: an open connection that has begun reading — the copy is then of that moment,
+    whatever is saved meanwhile (nobody has to wait for it)"""
     fd, tmp = tempfile.mkstemp(suffix='.db')
     os.close(fd)
+    own = src is None
     try:
-        src, dst = sqlite3.connect(db_path), sqlite3.connect(tmp)
-        src.backup(dst)
-        dst.execute('PRAGMA journal_mode=DELETE')
-        dst.close()
-        src.close()
+        src, dst = src or sqlite3.connect(db_path), sqlite3.connect(tmp)
+        try:
+            src.backup(dst)
+            dst.execute('PRAGMA journal_mode=DELETE')
+        finally:
+            dst.close()
+            if own:
+                src.close()
         with open(tmp, 'rb') as f:
             return gzip.compress(f.read(), 6)
     finally:
@@ -137,7 +156,9 @@ def snapshot(db_path):
             pass
 
 
-def patient_count(db_path):
+def _count(db_path):
+    if not os.path.exists(db_path):
+        return 0
     try:
         c = sqlite3.connect(db_path)
         try:
@@ -148,12 +169,19 @@ def patient_count(db_path):
         return 0
 
 
+def patient_count(db_path):
+    """(asked by the phone app too, which refuses to open with 0 patients on its first start: a clinic that is really
+    new — the server said so — answers -1 there and opens)"""
+    n = _count(db_path)
+    return -1 if n == 0 and CTX.get('new_clinic') else n
+
+
 def push_db(force=False, final=False):
     """upload the database if it changed since the last upload/download.
     final: this PC is read-only from now on (hand-over / Close), so its copy is complete on Google —
     closing the program changes the file stamp afterwards, which must not look like unsent changes next time"""
     db_path = CTX['db']
-    if patient_count(db_path) == 0:            # never let an empty database replace the clinic's data on Google
+    if _count(db_path) == 0:            # never let an empty database replace the clinic's data on Google
         STATE['error'] = 'Empty database - not uploaded'
         return False
     with _push_lock:
@@ -307,7 +335,7 @@ def pull_db(L, unsent=None):
     if ok != 'ok':
         os.remove(part)
         raise RuntimeError('downloaded database is damaged (%s)' % ok)
-    if patient_count(part) == 0 and patient_count(db_path) > 0:      # an empty copy never replaces real data
+    if _count(part) == 0 and _count(db_path) > 0:      # an empty copy never replaces real data
         os.remove(part)
         raise RuntimeError('the copy on Google Drive is empty - kept the data of this device')
     if os.path.exists(db_path):                 # keep this PC's old copy, just in case
@@ -389,6 +417,8 @@ def sync_files(files_dir, up=True, down=True, limit=None):
     gone = set(r0.get('gone') or [])            # images taken off Google on purpose (read by AI, 2 days old)
     CTX['remote'] = names | gone                # what Google holds — so the 20-second tick can skip the listing
     CTX['gone'] = gone
+    CTX['temp'] = set(r0.get('temp') or [])     # old ones a PC of the clinic brought back for a day
+    CTX['list_t'] = time.time()
     local = local_files(files_dir)
     if gone and CTX.get('on_gone'):             # this device keeps its copy in the patients' images folder
         for name, full in list(local.items()):
@@ -401,10 +431,23 @@ def sync_files(files_dir, up=True, down=True, limit=None):
     n = 0
     if up:
         skip = skip_up(files_dir)
+        bad = CTX.setdefault('up_bad', {})              # a picture the server refused: tried again later, the others go on
         for name, full in local.items():
             if name not in names and name not in gone and name not in skip:
-                with open(full, 'rb') as f:
-                    _call('file_put', timeout=300, fname=name, data=base64.b64encode(f.read()).decode('ascii'))
+                k, t = bad.get(name, (0, 0))
+                if k and time.time() - t < min(60 * 2 ** k, 3600):
+                    continue
+                try:
+                    with open(full, 'rb') as f:
+                        _call('file_put', timeout=120 if cloudsync.is_sb(CTX['link'][0]) else 300, fname=name, data=base64.b64encode(f.read()).decode('ascii'))
+                except (RuntimeError, OSError) as e:
+                    if isinstance(e, OSError) and not isinstance(e, (FileNotFoundError, PermissionError)):
+                        raise                           # no internet: all of them wait
+                    bad[name] = (k + 1, time.time())
+                    if not k:
+                        _log('files', 'picture %s not uploaded: %s' % (name, e))
+                    continue
+                bad.pop(name, None)
                 names.add(name)
                 STATE['files_up'] += 1
                 n += 1
@@ -425,10 +468,23 @@ def sync_files(files_dir, up=True, down=True, limit=None):
                 STATE['files_down'] += 1
 
 
+def files_changed():
+    """a picture was attached on this device (server.save_file): sent in the next round"""
+    CTX['up_t'] = 0
+    wake()
+
+
 def upload_new_files(limit=3):
-    """while running: upload attached files Google does not have yet — no Drive listing when nothing is new"""
-    if 'remote' in CTX and not (set(local_files(CTX['files'])) - CTX['remote'] - skip_up(CTX['files'])):
+    """while running: upload attached files the server does not have yet — no listing when nothing is new, and the
+    folder itself is looked through only after something was attached (or every 3 minutes)"""
+    if time.time() - CTX.get('up_t', 0) < 180:
         return
+    if 'remote' in CTX:
+        new = set(local_files(CTX['files'])) - CTX['remote'] - skip_up(CTX['files'])
+        bad, now = CTX.get('up_bad', {}), time.time()
+        if not [x for x in new if x not in bad or now - bad[x][1] >= min(60 * 2 ** bad[x][0], 3600)]:
+            CTX['up_t'] = time.time()
+            return
     sync_files(CTX['files'], up=True, down=False, limit=limit)
 
 
@@ -540,11 +596,25 @@ def startup(cfg, db_path, files_dir, write_lock):
     if not link:
         return
     STATE['enabled'] = True
+    _put_aside_damaged(db_path)
+    if open_here(db_path):                      # this device has its data and its place in the change list
+        return
+    n = 0
     while True:
         r = _startup_once(db_path, files_dir)
-        if r != 'offline':
+        if r is None:
             return
-        STATE['offline'] = True
+        STATE['offline'] = r == 'offline'
+        if _count(db_path) == 0:
+            # nothing here yet: never open an empty program (it would ask for new PINs …) — wait for the data
+            n += 1
+            if r == 'offline':
+                STATE['error'] = 'لا يوجد اتصال بالإنترنت — يُعاد الاتصال وحده (محاولة %d)' % n
+            print(' The clinic\'s data could not be fetched yet (%s) - trying again ...' % (STATE['error'] or r))
+            time.sleep(min(4 + 2 * n, 20))
+            continue
+        if r == 'error':
+            return                              # this device's own data open; the reason is shown on the page
         STATE['error'] = 'No internet'
         c = choose_offline()
         if c == 'exit':
@@ -560,6 +630,86 @@ def startup(cfg, db_path, files_dir, write_lock):
             return
         print(' Retrying ...')
         STATE['offline'] = False
+
+
+def open_here(db_path):
+    """a device that already exchanges its changes opens at once on its own data — no question to the server first, so
+    a start without internet (or with a renewed sync code) is the same: the exchange begins, and goes on trying, in
+    the background. Returns False when the start needs the server (the first start of this device)."""
+    if not os.path.exists(db_path) or os.path.exists(_full_flag(db_path)):
+        return False
+    _drop_empty(db_path)
+    try:
+        if not os.path.exists(db_path) or get_cursor() is None:
+            return False
+        import opsync
+        c = _conn()
+        try:
+            with CTX['write_lock']:
+                opsync.install(c, META_KEYS)          # new columns since the last start are included
+                c.commit()
+        finally:
+            c.close()
+        STATE.update(multi=True, holder=True, readonly=False, opseq=get_cursor() or 0, seq=int(load_local(db_path).get('seq') or 0))
+        return True
+    except Exception as e:
+        _log('sync', 'opening on this device\'s data: %s' % e)
+        STATE.update(multi=False, holder=False)
+        return False
+
+
+def _put_aside_damaged(db_path):
+    """a database that cannot be read (power cut, bad disk) is kept under another name and the clinic's data are fetched
+    again from the server, instead of a program that does not start"""
+    if not os.path.exists(db_path):
+        return
+    try:
+        c = sqlite3.connect(db_path, timeout=15)
+        try:
+            c.execute('SELECT count(*) FROM sqlite_master').fetchone()
+            for t in ('meta', 'patients', 'visits'):
+                try:
+                    c.execute('SELECT count(*) FROM %s' % t).fetchone()
+                except sqlite3.OperationalError as e:
+                    if 'no such table' not in str(e):
+                        raise
+        finally:
+            c.close()
+    except sqlite3.OperationalError as e:            # busy / locked: not damaged
+        if 'malformed' not in str(e) and 'disk image' not in str(e):
+            return
+        _aside(db_path, e)
+    except sqlite3.DatabaseError as e:
+        _aside(db_path, e)
+
+
+def _aside(db_path, e):
+    to = '%s.damaged-%s' % (db_path, datetime.datetime.now().strftime('%Y%m%d-%H%M%S'))
+    for x in ('', '-wal', '-shm'):
+        try:
+            if os.path.exists(db_path + x):
+                os.replace(db_path + x, to + x)
+        except OSError:
+            pass
+    print(' The database of this device could not be read (%s) - kept as %s; the data are fetched again.' % (e, os.path.basename(to)))
+    _log('crash', 'database not readable (%s): put aside as %s, fetched again from the server' % (e, os.path.basename(to)))
+
+
+def _full_flag(db_path):
+    return os.path.join(os.path.dirname(db_path), '.full_start')
+
+
+def check_list_once():
+    """once after a start: does the server keep a change list for this clinic? (a clinic put on a new server from an
+    old copy has none: the next start then begins it, as a first start does)"""
+    if CTX.get('list_checked'):
+        return
+    L = _call('lease', timeout=25)
+    CTX.setdefault('snap_t', float(L.get('t') or 0) / 1000.0)       # when the last full copy was made, by any device
+    if not L.get('ops_on'):
+        open(_full_flag(CTX['db']), 'w').close()
+        raise RuntimeError('The server has no change list for this clinic yet - close the program and open it again')
+    CTX['list_checked'] = True
 
 
 def _startup_once(db_path, files_dir):
@@ -606,7 +756,7 @@ def _startup_once(db_path, files_dir):
             print(' Attached files: list not read (%s) - will retry later' % e)
     except SystemExit:
         raise
-    except (urllib.error.URLError, OSError) as e:
+    except (urllib.error.URLError, http.client.HTTPException, OSError) as e:
         print(' No internet (%s)' % e)
         return 'offline'
     except Exception as e:
@@ -616,6 +766,7 @@ def _startup_once(db_path, files_dir):
             return
         STATE['error'] = str(e)
         print(' Hand-over check failed: %s' % e)
+        return 'error'
 
 
 # ------------------------------------------------------------------ while running
@@ -639,6 +790,17 @@ def hand_over():
 
 NET = {'fails': 0}
 OFFLINE_AFTER = 3          # consecutive failed beats (~1 minute) before the PC is shown as offline
+
+
+SAID = {}
+
+
+def _once(what, e, every=1800):
+    """the same trouble is written to the error log once in half an hour, not at every round"""
+    k = '%s|%s' % (what, str(e)[:80])
+    if time.time() - SAID.get(k, 0) > every:
+        SAID[k] = time.time()
+        _log('sync', '%s: %s' % (what, e))
 
 
 def _net_log(what, e):
@@ -712,25 +874,75 @@ def wake():
     WAKE.set()
 
 
+PHONE = 'ANDROID_ROOT' in os.environ
+UI = {'t': time.time()}        # when a page of the program last asked for something
+
+
+def ui_used():
+    """a page asked for something: a phone taken up again after a while fetches the others' changes at once"""
+    idle, UI['t'] = time.time() - UI['t'], time.time()
+    if PHONE and idle > 120:
+        wake()
+
+
+def idle_every(every):
+    """a phone lying in the pocket asks the server less often (battery, mobile data); a PC never waits"""
+    if not PHONE:
+        return every
+    idle = time.time() - UI['t']
+    return every if idle < 300 else max(every, 60) if idle < 1800 else max(every, 300)
+
+
 def loop(every=20):
     while True:
-        tick()
+        try:
+            tick()
+        except Exception as e:                 # never let this thread die
+            _log('sync', 'round: %s: %s' % (type(e).__name__, e))
         if STATE.get('multi') and cloudsync.is_sb((CTX.get('link') or ('',))[0]):
             every = 10                         # the shared server: other devices' changes and pictures within ~10 s
-        f = NET['fails']                       # no line: try less often (40, 80, 120 s), at once again when it answers
-        if WAKE.wait(every if not f else min(every * 2 ** min(f, 3), 120)) and not f:
-            time.sleep(1.5)                    # a few saves together in one round
+        f = NET['fails']                       # no line: try less often (20, 40, 60 s), at once again when it answers
+        t0, limit = time.time(), idle_every(every) if not f else min(every * 2 ** min(f, 3), 60)
+        look = 10
+        while True:
+            left = limit - (time.time() - t0)
+            if left <= 0:
+                break
+            if WAKE.wait(min(left, look) if f else left):
+                WAKE.clear()
+                if not f:
+                    time.sleep(1.5)            # a few saves together in one round
+                    break
+                if time.time() - t0 >= 15:     # without internet every save does not ask again at once
+                    break
+            elif f and left > look and NET.get('line') is False and (not PHONE or time.time() - UI['t'] < 300) and reachable(3):
+                break                          # the line is back: at once, not at the end of the waiting time
         WAKE.clear()
 
 
-def online(timeout=4):
-    """a quick look whether Google can be reached at all (the Close button must not wait minutes for nothing)"""
-    import socket
+def reachable(timeout=4):
+    """does the server's address answer at all"""
+    import urllib.parse
+    u = urllib.parse.urlparse((CTX.get('link') or ('',))[0] or 'https://script.google.com')
     try:
-        socket.create_connection(('script.google.com', 443), timeout=timeout).close()
+        socket.create_connection((u.hostname or 'script.google.com', u.port or (80 if u.scheme == 'http' else 443)), timeout=timeout).close()
         return True
     except OSError:
         return False
+
+
+def online(timeout=4):
+    """a quick look whether the server can be reached at all (the Close button must not wait minutes for nothing)"""
+    for _ in range(2):
+        if reachable(timeout):
+            return True
+    if PHONE:                                  # behind a VPN / private DNS only Android's own connections may work
+        try:
+            _call('ping', timeout=8)
+            return True
+        except Exception:
+            return False
+    return False
 
 
 def unsent_late(grace=75):
@@ -935,13 +1147,25 @@ def start_multi(L, db_path, files_dir):
     STATE.update(multi=True, holder=True, readonly=False)
     cur = get_cursor() if os.path.exists(db_path) else None
     st = load_local(db_path)
+    CTX['snap_t'] = float(L.get('t') or 0) / 1000.0      # when the last full copy was made, by any device
+    CTX['list_checked'] = True
+    if not int(L.get('seq') or 0):
+        CTX['new_clinic'] = True                          # the server holds no copy of this clinic yet
     if L.get('ops_on'):
         if cur is None:
             # first start of this device on the new way: the full copy on Google (with its place in the change list);
             # what this device had and never uploaded is added on top of it
             unsent = os.path.exists(db_path) and bool(st.get('sig')) and not st.get('clean') and db_sig(db_path) != st['sig']
             print(' Several devices: downloading the shared data ...')
-            _pull(L, unsent)
+            if not _pull(L, unsent) and get_cursor() is None:
+                # a new clinic whose first device has no patient yet: no full copy there — every change from the beginning
+                c = _conn()
+                try:
+                    with CTX['write_lock']:
+                        prepare_multi(c, 0)
+                        c.commit()
+                finally:
+                    c.close()
     else:
         if alive_other(L):
             # a PC with the previous program is still working: the change list starts only when it is closed
@@ -989,6 +1213,10 @@ def start_multi(L, db_path, files_dir):
     finally:
         c.close()
     STATE['opseq'] = get_cursor() or 0
+    try:
+        os.remove(_full_flag(db_path))
+    except OSError:
+        pass
     if cur is None:
         sync_round()      # first start of this device: everything before it opens
     # otherwise the program opens at once on this device's data; the first round (a moment later, in the background)
@@ -1016,19 +1244,52 @@ def dedupe_once():
         c.close()
 
 
-def sync_round():
+_round = threading.RLock()         # one exchange at a time: the loop, the Close button and the update button share it
+
+
+def sync_round(wait=600):
     """send this device's changes, then apply the others'"""
+    if not _round.acquire(timeout=wait):
+        raise RuntimeError('Another exchange with the server is still running')
+    try:
+        return _sync_round()
+    finally:
+        _round.release()
+
+
+def _sync_round():
     import opsync
     dedupe_once()
     c = _conn()
     try:
-        sent = opsync.push(c, lambda a, **kw: _call(a, **kw), CTX['write_lock'], pc_id())
-        got = opsync.pull(c, lambda a, **kw: _call(a, **kw), CTX['write_lock'], pc_id(),
+        sent = 0
+        for _ in range(12):                    # (a long list — an Excel import, a day without internet — in one round)
+            left = opsync.pending(c)
+            if not left:
+                break
+            sent += opsync.push(c, lambda a, **kw: _call(a, **kw), CTX['write_lock'], pc_id())
+            if opsync.pending(c) >= left:
+                break
+        def ask(a, **kw):
+            r = _call(a, **kw)
+            if r.get('appts') is not None:     # the time of the last change of an appointment
+                cloudsync.hint(c, r['appts'])
+            return r
+        got = opsync.pull(c, ask, CTX['write_lock'], pc_id(),
                           lambda: get_cursor(c) or 0, set_cursor, _log_fn)
         STATE['pending'] = opsync.pending(c)
+        if got:                                # appointments that were waiting for a patient's file
+            with CTX['write_lock']:
+                if cloudsync.link_waiting(c):
+                    cloudsync.dedupe(c)
+                c.commit()
+        if sent and c.execute('SELECT 1 FROM appointments WHERE uid IS NOT NULL AND updated_at > COALESCE(synced_at,0) LIMIT 1').fetchone():
+            cloudsync.wake()                   # appointments of a patient who had to go first
     finally:
         c.close()
     STATE['last_sync'] = datetime.datetime.now().strftime('%H:%M:%S')
+    if got:
+        CTX['files_t'] = 0                 # rows of new pictures may have come with them: fetched in this round
     if sent:
         STATE.update(last_push=datetime.datetime.now().strftime('%H:%M'), push_t=time.time())
     return sent, got
@@ -1039,19 +1300,26 @@ def push_snapshot(force=False):
     place in the change list match)"""
     import opsync
     db_path = CTX['db']
-    if patient_count(db_path) == 0:
+    if not force and time.time() - CTX.get('snap_t', 0) < (SNAPSHOT_EVERY if not PHONE else 24 * 3600):     # a phone: only when no PC did
         return False
-    if not force and time.time() - CTX.get('snap_t', 0) < SNAPSHOT_EVERY:
+    if _count(db_path) == 0:
         return False
-    with CTX['write_lock']:
-        c = _conn()
-        try:
+    if not force and cloudsync.is_sb(CTX['link'][0]):       # another device may have made one meanwhile
+        t = float(_call('lease', timeout=25).get('t') or 0) / 1000.0
+        if t > CTX.get('snap_t', 0):
+            CTX['snap_t'] = t
+            return push_snapshot(force) if time.time() - t >= (SNAPSHOT_EVERY if not PHONE else 24 * 3600) else False
+    c = _conn()
+    try:
+        with CTX['write_lock']:                   # only for the moment the copy begins; saving goes on while it is made
             if opsync.pending(c):
                 return False
+            c.execute('BEGIN')
             cur = get_cursor(c) or 0
-        finally:
-            c.close()
-        data = snapshot(db_path)
+        data = snapshot(db_path, src=c)
+        c.rollback()
+    finally:
+        c.close()
     r = _push_db(base64.b64encode(data).decode('ascii'), opseq=cur)
     CTX['snap_t'] = time.time()
     if not r.get('skipped'):
@@ -1109,13 +1377,42 @@ def fetch_from_peers(rel):
     return False
 
 
-def find_file(rel, ask=True):
-    """server → a PC on the clinic's network → ask the clinic's PCs to bring it back to the server (once an hour)"""
+def on_server(name):
+    """does the server hold this picture now? None = the list is not known"""
+    if 'remote' not in CTX:
+        return None
+    return name in CTX.get('temp', ()) or (name in CTX['remote'] and name not in CTX.get('gone', ()))
+
+
+def refresh_list(every=600):
+    """the list of the pictures on the server, asked again when it is older than `every` seconds"""
+    if time.time() - CTX.get('list_t', 0) < every:
+        return
+    CTX['list_t'] = time.time()
+    sync_files(CTX['files'], up=False, down=False)
+
+
+def age_days(name):
+    """days since the picture was attached (the date is in its name); None when the name has none"""
+    import re
+    m = re.search(r'(20\d\d)(\d\d)(\d\d)_\d{6}_', name)
+    if not m:
+        return None
     try:
-        fetch_file(rel)
-        return 'ok'
-    except Exception:
-        pass
+        return (datetime.date.today() - datetime.date(int(m.group(1)), int(m.group(2)), int(m.group(3)))).days
+    except ValueError:
+        return None
+
+
+def find_file(rel, ask=True, now=True):
+    """server → a PC on the clinic's network → ask the clinic's PCs to bring it back to the server (once an hour).
+    now: somebody is looking at it (the server is asked even when its list does not name it)"""
+    if now or on_server(_remote_name(rel)) is not False:
+        try:
+            fetch_file(rel)
+            return 'ok'
+        except Exception:
+            pass
     if fetch_from_peers(rel):
         return 'ok'
     if ask:
@@ -1175,6 +1472,9 @@ def serve_requests():
 
 def download_missing(limit=10):
     """attached files whose row came from another device: fetch the file itself"""
+    if time.time() - CTX.get('files_t', 0) < 60:          # looked through once a minute, and at once after new rows came
+        return 0
+    CTX['files_t'] = time.time()
     c = _conn()
     try:
         rows = c.execute('SELECT path FROM files').fetchall()
@@ -1186,14 +1486,21 @@ def download_missing(limit=10):
         if not dst.startswith(os.path.normpath(CTX['files'])) or os.path.exists(dst):
             continue
         miss = CTX.setdefault('miss', {})
-        gone = _remote_name(rel) in CTX.get('gone', ())
         tries = CTX.setdefault('miss_n', {})
-        wait = 1800 if gone else min(5 * 2 ** tries.get(rel, 0), 300)    # not uploaded yet: 10, 20, 40 s … then every 5 min
+        name = _remote_name(rel)
+        old, sb = age_days(name), cloudsync.is_sb(CTX['link'][0])
+        gone = on_server(name) is False and (name in CTX.get('gone', ()) or (old is not None and old > 2))
+        # just attached on another device: 10, 20, 40 s … every 5 minutes; an old one that only another PC of the clinic
+        # holds (not on the server any more): after 30 minutes, 1, 2, 4 … 12 hours — not hundreds of times a day
+        wait = (min(1800 * 2 ** max(tries.get(rel, 0) - 1, 0), 43200) if tries.get(rel) else 0) if gone else min(5 * 2 ** tries.get(rel, 0), 300)
         if time.time() - miss.get(rel, 0) < wait:
             continue
+        if sb and tries.get(rel, 0) >= (1 if gone else 3):
+            refresh_list()                                # still not there: look at the server's list instead of guessing
         if gone:          # no longer on the server (7 days): from a PC on the clinic's network, or asked for
-            if find_file(rel) != 'ok':
+            if find_file(rel, now=not tries.get(rel)) != 'ok':
                 miss[rel] = time.time()
+                tries[rel] = tries.get(rel, 0) + 1
                 continue
         else:
             try:
@@ -1202,6 +1509,8 @@ def download_missing(limit=10):
                 miss[rel] = time.time()                   # not on the server yet (the other device uploads it soon)
                 tries[rel] = tries.get(rel, 0) + 1
                 continue
+        miss.pop(rel, None)
+        tries.pop(rel, None)
         n += 1
         if n >= limit:
             break
@@ -1209,37 +1518,51 @@ def download_missing(limit=10):
 
 
 def tick_multi():
+    if not NET['fails']:                   # (without internet: the changes are tried first, the pictures wait)
+        try:
+            upload_new_files(limit=5)      # pictures first: the other devices then find the file as soon as its row arrives
+        except (urllib.error.URLError, http.client.HTTPException, OSError):
+            pass                           # no internet: the exchange below says so, once
+        except Exception as e:
+            _log('files', 'pictures: %s' % e)
     try:
-        upload_new_files(limit=5)          # pictures first: the other devices then find the file as soon as its row arrives
-    except Exception as e:
-        _log('sync', 'files: %s' % e)
-    try:
+        check_list_once()
         sync_round()
+        if NET['fails'] >= OFFLINE_AFTER:
+            _log('net', 'online again after %d minutes' % max(1, round((time.time() - NET.get('t0', time.time())) / 60)))
+        if NET['fails']:
+            cloudsync.wake(now=True)           # the appointments too, without waiting for their own next try
         NET['fails'] = 0
         STATE['offline'] = False
         STATE['error'] = None
         STATE['last_ok_t'] = time.time()
-    except (urllib.error.URLError, OSError) as e:
+    except (urllib.error.URLError, http.client.HTTPException, OSError) as e:
         NET['fails'] += 1
-        _net_log('sync failed (%d)' % NET['fails'], e)
+        NET['line'] = isinstance(e, cloudsync.ServerBusy)          # False: the server could not be reached at all
+        if NET['fails'] == 1:
+            NET['t0'] = time.time()
+        if NET['fails'] == OFFLINE_AFTER:                  # one line per interruption, not one per try
+            _net_log('no answer from the server (3 tries)', e)
         if NET['fails'] >= OFFLINE_AFTER:
             STATE['offline'] = True
             STATE['error'] = 'No internet'
         return
     except Exception as e:
+        NET['fails'] = 0
+        STATE['offline'] = False
         if STATE['error'] != str(e):
             print(' Sync: %s' % e)
             _log('sync', str(e))
         STATE['error'] = str(e)
         return
-    phone = 'ANDROID_ROOT' in os.environ                 # the phone fetches a picture only when it is opened
-    for job in (lambda: upload_new_files(limit=3), (lambda: prefetch_today(limit=3)) if phone else (lambda: download_missing(limit=10)), push_snapshot, serve_tick):
+    # the phone fetches a picture only when it is opened
+    for job in (lambda: upload_new_files(limit=3), (lambda: prefetch_today(limit=3)) if PHONE else (lambda: download_missing(limit=10)), push_snapshot, serve_tick):
         try:
             job()
-        except (urllib.error.URLError, OSError) as e:
-            _net_log('files / full copy', e)
+        except (urllib.error.URLError, http.client.HTTPException, OSError) as e:
+            _once('files / full copy: %s' % type(e).__name__, e)
         except Exception as e:
-            _log('sync', 'files / full copy: %s' % e)
+            _once('files / full copy', e)
 
 
 def final_multi():
@@ -1248,12 +1571,15 @@ def final_multi():
     if not online():
         STATE['closing'] = False
         return False, 'No internet connection'
-    import cloudsync
     cloudsync.FAST['on'] = True
     try:
-        sync_round()
+        for n in range(5):                     # (more than one batch of changes, or one saved meanwhile)
+            sync_round(wait=40)
+            if not pending_now():
+                break
         try:
-            sync_files(CTX['files'], up=True, down=False)
+            CTX['up_t'] = 0
+            upload_new_files(limit=60)         # only what was attached and not sent yet
         except Exception as e:
             print(' Attached files not uploaded yet: %s' % e)
         if pending_now():

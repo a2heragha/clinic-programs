@@ -1,14 +1,17 @@
 # -*- coding: utf-8 -*-
 """Shared helpers (server + import script). Python standard library only."""
-import os, re, sqlite3, hashlib, secrets
+import json, os, re, sqlite3, hashlib, secrets, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 _AR_DIAC = re.compile(r'[ً-ْـ]')
-_AR_DIGITS = str.maketrans('٠١٢٣٤٥٦٧٨٩', '0123456789')
+_AR_DIGITS = str.maketrans('٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹', '01234567890123456789')
+# the same letters typed on a Persian / Kurdish keyboard, and marks nobody sees (they come with a pasted name)
+_AR_SAME = str.maketrans({'ی': 'ي', 'ې': 'ي', 'ێ': 'ي', 'ک': 'ك', 'ڪ': 'ك', 'ھ': 'ه', 'ہ': 'ه', 'ە': 'ه', 'ۆ': 'و', '\u00a0': ' ',
+                          **{c: None for c in '\u200b\u200c\u200d\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\ufeff'}})
 
 
 def norm_name(s):
-    s = str(s or '').strip()
+    s = str(s or '').translate(_AR_SAME).strip()
     s = re.sub('[أإآٱ]', 'ا', s)
     s = s.replace('ة', 'ه').replace('ى', 'ي').replace('ؤ', 'و').replace('ئ', 'ي')
     s = _AR_DIAC.sub('', s)
@@ -19,6 +22,48 @@ def norm_name(s):
 def norm_phone(p):
     d = re.sub(r'\D', '', str(p or '').translate(_AR_DIGITS))
     return d[-10:] if len(d) >= 9 else ''
+
+
+def read_json(path, default=None):
+    """a small settings file; when it is damaged (power cut while writing in an older version) its last good copy"""
+    for p in (path, path + '.bak'):
+        try:
+            with open(p, encoding='utf-8') as f:
+                v = json.load(f)
+            if v is not None:
+                return v
+        except Exception:
+            continue
+    return default
+
+
+def write_json(path, obj, indent=None):
+    """written under another name first, then put in place at once — a power cut never leaves half a file —
+    with the previous good version kept beside it (.bak)"""
+    tmp = '%s.%d.tmp' % (path, os.getpid())
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(obj, f, ensure_ascii=False, indent=indent)
+        f.flush()
+        try:
+            os.fsync(f.fileno())
+        except OSError:
+            pass
+    try:
+        with open(path, encoding='utf-8') as f:
+            old = f.read()
+        json.loads(old)                         # only a readable file becomes the spare copy
+        with open(path + '.bak', 'w', encoding='utf-8') as f:
+            f.write(old)
+    except Exception:
+        pass
+    for n in range(20):                         # Windows: an antivirus can hold the file for a moment
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if n == 19:
+                raise
+            time.sleep(0.1)
 
 
 def connect(path):
@@ -86,12 +131,17 @@ LAB_TESTS = [
     ('LDH', 'LDH', 'U/L', 120, 246, None, 'Tumour markers'),
 ]
 
-DEFAULT_META = {
+# a new clinic starts with empty names: its own come from its activation (activate.apply_profile). They used to be the
+# first clinic's (Dr. Zakaria's) for everybody — OLD_DEFAULTS recognises those, so they are replaced where they stayed
+OLD_DEFAULTS = {
     'clinic_name': 'عيادة الدكتور زكريا سمير العزو',
     'doctor_name': 'د. زكريا سمير العزو',
     'doctor_degree': 'دكتوراه (بورد) في الطب الباطني — زميل المجلس العربي للاختصاصات الطبية',
     'clinic_address': 'موصل - شارع المصارف - مجاور صيدلية رؤية',
     'clinic_phone': '0776 942 8730 - 0750 022 7803',
+}
+DEFAULT_META = {
+    'clinic_name': '', 'doctor_name': '', 'doctor_degree': '', 'clinic_address': '', 'clinic_phone': '',
     'visit_price': '15',        # in thousands IQD (15 = 15,000)
     # A5 paper with a pre-printed header / patient line / footer (positions measured from the clinic's sheet)
     'rx_header': '0',           # 0 = paper is pre-printed, 1 = plain paper (the program prints the header)
@@ -156,6 +206,36 @@ def caps_all_drugs(conn):
             conn.execute('UPDATE patients SET long_meds=? WHERE id=?', (drug_caps(lm), pid))
 
 
+def half_typed_drugs(conn):
+    """one time: half-typed names that got into the drug suggestions ("NEFO", "NEFOPA" …: a pause while typing used to
+    save the unfinished line) are taken out — only lines that stand in no prescription and are the beginning of a
+    fuller line, or a short word without a dose"""
+    lines = [(r[0], r[1] or '') for r in conn.execute('SELECT id, line FROM drugs WHERE uses>0 AND line NOT IN (SELECT line FROM visit_meds)').fetchall()]
+    if not lines:
+        return 0
+    full = sorted((r[0] or '') for r in conn.execute('SELECT line FROM drugs').fetchall())
+    import bisect
+    n = 0
+    for did, line in lines:
+        i = bisect.bisect_right(full, line)
+        begins = i < len(full) and full[i].startswith(line)
+        short = len(line) <= 12 and not re.search(r'\d|\s', line)
+        if begins or short:
+            conn.execute('DELETE FROM drugs WHERE id=?', (did,))
+            n += 1
+    return n
+
+
+def names_again(conn):
+    """one time: the search form of names typed with Persian / Kurdish letters or with hidden marks"""
+    n = 0
+    for i, name, nn in conn.execute('SELECT id, name, name_norm FROM patients').fetchall():
+        if norm_name(name) != nn:
+            conn.execute('UPDATE patients SET name_norm=? WHERE id=?', (norm_name(name), i))
+            n += 1
+    return n
+
+
 def init_schema(conn):
     with open(os.path.join(HERE, 'schema.sql'), encoding='utf-8') as f:
         conn.executescript(f.read())
@@ -178,6 +258,12 @@ def init_schema(conn):
     add('appointments', 'bp_sys', 'INTEGER')                 # taken by the secretary before the visit (copied into the visit)
     add('appointments', 'bp_dia', 'INTEGER')
     add('appointments', 'rbs', 'REAL')
+    add('appointments', 'wait_pid', 'TEXT')                  # number of its patient, whose file has not reached this device yet
+    # a change is always newer than the version it was made on, also on a computer whose clock is behind — otherwise the
+    # server and the other devices would take it for an old one and drop it
+    conn.execute('DROP TRIGGER IF EXISTS appt_stamp')
+    conn.execute('CREATE TRIGGER appt_stamp AFTER UPDATE OF updated_at ON appointments WHEN NEW.updated_at <= OLD.updated_at '
+                 'BEGIN UPDATE appointments SET updated_at = OLD.updated_at + 1 WHERE id = NEW.id; END')
     add('visits', 'waist', 'REAL')
     add('visits', 'imaging', 'TEXT')                       # X-ray / US / CT / MRI / echo findings
     add('visits', 'fee_type', "TEXT DEFAULT ''")            # '' paid · review · free
@@ -202,6 +288,7 @@ def init_schema(conn):
     conn.execute('CREATE INDEX IF NOT EXISTS ix_appt_pat ON appointments(patient_id, date)')
     conn.execute('''CREATE TABLE IF NOT EXISTS ai_usage(day TEXT, task TEXT, model TEXT, calls INTEGER DEFAULT 0, tin INTEGER DEFAULT 0,
                     tout INTEGER DEFAULT 0, secs REAL DEFAULT 0, PRIMARY KEY(day, task, model))''')
+    conn.execute('CREATE TABLE IF NOT EXISTS errlog (id INTEGER PRIMARY KEY, t TEXT, pc TEXT, ver TEXT, src TEXT, msg TEXT, detail TEXT)')
     conn.execute('CREATE TABLE IF NOT EXISTS file_archive (path TEXT PRIMARY KEY, local TEXT, at TEXT)')   # attached file → its place in «صور المرضى»
     conn.execute('CREATE TABLE IF NOT EXISTS ai_summaries (patient_id INTEGER PRIMARY KEY, h TEXT, text TEXT, at TEXT)')
     if not conn.execute("SELECT 1 FROM meta WHERE k='visit_tpl_seeded'").fetchone():
@@ -219,13 +306,24 @@ def init_schema(conn):
     import uuid, time
     for (aid,) in conn.execute('SELECT id FROM appointments WHERE uid IS NULL').fetchall():
         conn.execute('UPDATE appointments SET uid=?, updated_at=? WHERE id=?', (uuid.uuid4().hex, int(time.time() * 1000), aid))
+    try:                                          # a built-in test the doctor deleted does not come back at the next start
+        off = set(json.loads((conn.execute("SELECT v FROM meta WHERE k='labs_removed'").fetchone() or ['[]'])[0] or '[]'))
+    except ValueError:
+        off = set()
     for i, t in enumerate(LAB_TESTS):
-        conn.execute('INSERT OR IGNORE INTO lab_tests(code,name,unit,low,high,target,grp,seq) VALUES(?,?,?,?,?,?,?,?)', t + (i,))
+        if t[0] not in off:
+            conn.execute('INSERT OR IGNORE INTO lab_tests(code,name,unit,low,high,target,grp,seq) VALUES(?,?,?,?,?,?,?,?)', t + (i,))
     for k, v in DEFAULT_META.items():
         conn.execute('INSERT OR IGNORE INTO meta(k,v) VALUES(?,?)', (k, v))
     if not conn.execute("SELECT 1 FROM meta WHERE k='drugs_caps_done'").fetchone():
         caps_all_drugs(conn)
         conn.execute("INSERT INTO meta(k,v) VALUES('drugs_caps_done','1')")
+    if not conn.execute("SELECT 1 FROM meta WHERE k='drugs_partial_done'").fetchone():
+        half_typed_drugs(conn)
+        conn.execute("INSERT INTO meta(k,v) VALUES('drugs_partial_done','1')")
+    if not conn.execute("SELECT 1 FROM meta WHERE k='names_norm2_done'").fetchone():
+        names_again(conn)
+        conn.execute("INSERT INTO meta(k,v) VALUES('names_norm2_done','1')")
     conn.commit()
 
 

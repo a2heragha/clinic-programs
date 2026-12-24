@@ -1,7 +1,7 @@
 """Clinic add-ons: chronic-disease registries, clinic statistics, backup list/restore,
 and the optional AI helpers (lab-sheet reading, visit summary) that need an Anthropic API key."""
 import threading
-import os, re, json, base64, datetime, sqlite3, urllib.request, urllib.error
+import os, re, json, base64, datetime, http.client, socket, sqlite3, urllib.request, urllib.error
 
 # ------------------------------------------------------------------ conditions recognised from chronic list + diagnoses
 COND = {
@@ -296,6 +296,13 @@ def ai_call(key, model, content, max_tokens=2000, system=None):
     return ''.join(b.get('text', '') for b in res.get('content', []) if b.get('type') == 'text')
 
 
+def _line_error(e, what):
+    """a request that broke on the way: a sentence the doctor understands instead of the program's own words"""
+    if isinstance(e, (TimeoutError, socket.timeout)) or 'timed out' in str(e):
+        return RuntimeError('%s took too long to answer (slow internet) — try again' % what)
+    return RuntimeError('The connection to %s was cut — try again (%s)' % (what[0].lower() + what[1:], e))
+
+
 def _http_json(url, body, headers, timeout):
     req = urllib.request.Request(url, data=json.dumps(body).encode('utf-8'), method='POST', headers=headers)
     try:
@@ -309,7 +316,11 @@ def _http_json(url, body, headers, timeout):
             msg = None
         raise RuntimeError('AI service error %s: %s' % (e.code, msg or e.reason))
     except urllib.error.URLError as e:
+        if isinstance(e.reason, (TimeoutError, socket.timeout)):
+            raise _line_error(e.reason, 'The AI service')
         raise RuntimeError('No internet connection to the AI service (%s)' % e.reason)
+    except (OSError, http.client.HTTPException, ValueError) as e:          # cut while the answer was coming
+        raise _line_error(e, 'The AI service')
 
 
 def _post(body, key):
@@ -426,7 +437,11 @@ def ai_stt(model, audio, mime, secs=0, prompt=''):
             msg = None
         raise RuntimeError('Speech service error %s: %s' % (e.code, msg or e.reason))
     except urllib.error.URLError as e:
+        if isinstance(e.reason, (TimeoutError, socket.timeout)):
+            raise _line_error(e.reason, 'The speech service')
         raise RuntimeError('No internet connection to the speech service (%s)' % e.reason)
+    except (OSError, http.client.HTTPException, ValueError) as e:
+        raise _line_error(e, 'The speech service')
     _usage(model or 'gpt-4o-mini-transcribe', 0, 0, secs)
     return (res.get('text') or '').strip()
 

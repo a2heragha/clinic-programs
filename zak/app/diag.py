@@ -38,12 +38,13 @@ def status_line(conn, handoff):
     parts = ['pending %s' % st.get('pending', 0),
              'last sync %s' % (datetime.datetime.fromtimestamp(ok).strftime('%m-%d %H:%M') if ok else '-'),
              'offline' if st.get('offline') else 'online',
-             'patients %d' % conn.execute('SELECT COUNT(*) FROM patients').fetchone()[0],
-             'visits %d' % conn.execute('SELECT COUNT(*) FROM visits').fetchone()[0]]
+             ] + ['%s %d' % (n, conn.execute('SELECT COUNT(*) FROM %s' % t).fetchone()[0]) for n, t in (
+                 ('patients', 'patients'), ('visits', 'visits'), ('meds', 'visit_meds'), ('labs', 'labs'), ('files', 'files'))] + [
+             'change %s' % (_meta(conn, 'ops_cursor') or '-')]
     if st.get('error'):
         parts.append('error: %s' % st['error'])
     now = datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
-    return {'src': 'status', 'msg': ' · '.join(parts), 'n': 1, 'first': now, 'last': now, 'detail': ''}
+    return {'src': 'status', 'msg': handoff.pc_name() + ' · ' + ' · '.join(parts), 'n': 1, 'first': now, 'last': now, 'detail': ''}
 
 
 def send_once(connect, db_path, write_lock):
@@ -62,7 +63,7 @@ def send_once(connect, db_path, write_lock):
             since = (r[0] or 1) - 1
         rows, top = summary(conn, since)
         rows.insert(0, status_line(conn, handoff))
-        cloudsync.call(url, token, 'diag', timeout=60, rows=rows, pc=errlog.PC, ver=errlog.VER)
+        cloudsync.call(url, token, 'diag', timeout=60, rows=rows, pc=handoff.pc_id(), name=errlog.PC, ver=errlog.VER)
         with write_lock:
             conn.execute("INSERT OR REPLACE INTO meta(k,v) VALUES('diag_sent_id',?)", (str(top),))
             conn.commit()
