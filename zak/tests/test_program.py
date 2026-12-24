@@ -145,6 +145,22 @@ def test_merge():
     assert C['d'].post('merge', {'keep': a, 'drop': b})[0] == 404
 
 
+def test_number_of_a_deleted_visit():
+    """the last visit is deleted and its number goes to a new one: a page still open on the first does not write in the second"""
+    a, b = new('رقم اول'), new('رقم ثان')
+    v = ok(C['d'].post('visit', {'patient_id': a}))['id']
+    ok(C['d'].put('visit/%d' % v, {'complaint': 'x'}, headers={'X-Born': 'visits ' + P.db('SELECT created_at c FROM visits WHERE id=?', v)[0]['c']}))
+    old = P.db('SELECT created_at c FROM visits WHERE id=?', v)[0]['c']
+    ok(C['d'].delete('visit/%d' % v))
+    time.sleep(1.1)
+    w = ok(C['d'].post('visit', {'patient_id': b}))['id']
+    assert w == v, 'the number was not used again: nothing tested'
+    assert C['d'].put('visit/%d' % v, {'complaint': 'خطأ'}, headers={'X-Born': 'visits ' + old})[0] == 410
+    assert not P.db('SELECT complaint c FROM visits WHERE id=?', w)[0]['c']
+    i = ok(C['d'].post('lab', {'patient_id': a, 'visit_id': w, 'code': 'HB', 'value': 11}))['ids'][0]        # (a visit of another patient)
+    assert P.db('SELECT visit_id v FROM labs WHERE id=?', i)[0]['v'] is None
+
+
 def test_files():
     pid = new('صورة اختبار')
     f = ok(C['d'].post('file', {'patient_id': pid, 'name': 'a.jpg', 'title': 'CBC', 'mime': 'image/jpeg', 'data': JPG}))['id']

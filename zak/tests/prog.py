@@ -48,7 +48,7 @@ class Client:
 
 class Prog:
     """one computer of a clinic: its own folder, database and port"""
-    def __init__(self, name, port, cfg=None, env=None):
+    def __init__(self, name, port, cfg=None, env=None, app=APP):
         self.name, self.port = name, port
         self.root = tempfile.mkdtemp(prefix='fy_%s_' % name)
         self.env = dict(os.environ, BROWSER='echo', PYTHONIOENCODING='utf-8', PYTHONUTF8='1', FY_SB_URL=SB, FY_BK_URL='http://127.0.0.1:9/none',
@@ -56,7 +56,7 @@ class Prog:
         self.env.update(env or {})
         self.env = {k: v for k, v in self.env.items() if v is not None}
         self.proc = None
-        shutil.copytree(APP, os.path.join(self.root, 'app'), ignore=shutil.ignore_patterns('__pycache__', 'update_source.json'))
+        shutil.copytree(app, os.path.join(self.root, 'app'), ignore=shutil.ignore_patterns('__pycache__', 'update_source.json'))
         self.config(dict({'port': port, 'update': {'repo': ''}}, **(cfg or {'handoff': False, 'activation': False})))
 
     def config(self, c):

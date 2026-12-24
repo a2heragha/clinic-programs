@@ -153,6 +153,11 @@ def merge_patients(conn, keep_id, drop_id):
             conn.execute('UPDATE works SET patient_id=? WHERE id=?', (keep_id, w['id']))
     conn.execute('UPDATE payments SET patient_id=? WHERE patient_id=?', (keep_id, drop_id))
     conn.execute('UPDATE payments SET payer_id=? WHERE payer_id=?', (keep_id, drop_id))
+    # the prescriptions were deleted with the second file, and the laboratory works and appointments lost their patient
+    have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    for t in ('prescriptions', 'lab_works', 'appointments'):
+        if t in have:
+            conn.execute('UPDATE %s SET patient_id=? WHERE patient_id=?' % t, (keep_id, drop_id))
     for l in conn.execute('SELECT * FROM links WHERE a_id=? OR b_id=?', (drop_id, drop_id)).fetchall():
         a = keep_id if l['a_id'] == drop_id else l['a_id']
         b = keep_id if l['b_id'] == drop_id else l['b_id']

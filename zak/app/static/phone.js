@@ -23,6 +23,17 @@
   window.addEventListener('hashchange', () => document.body.classList.remove('navopen'));
   document.addEventListener('click', e => { if (document.body.classList.contains('navopen') && !e.target.closest('#top')) document.body.classList.remove('navopen'); });
 
+  /* the phone's Back button: the app asks here first. What is open over the page is closed, before going to the page before */
+  window.phoneBack = () => {
+    const seen = s => { const e = document.querySelector(s); return e && !e.classList.contains('hidden') ? e : null; };
+    const cam = document.querySelector('.a4c .again, .a4c .x');            // the A4 camera: «again» in the preview, otherwise «cancel»
+    if (cam) { cam.click(); return true; }
+    if (document.body.classList.contains('navopen')) { document.body.classList.remove('navopen'); return true; }
+    if (seen('#combo')) { document.querySelector('#combo').classList.add('hidden'); return true; }
+    if (seen('#modal') && typeof closeModal === 'function') { closeModal(); return true; }
+    return false;
+  };
+
   /* ---------- printing */
   function printCss(css) {
     // @font-face and @page stay as they are; every other rule only applies when printing (so the screen is not changed)

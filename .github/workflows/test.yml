@@ -50,6 +50,7 @@ jobs:
         with: {python-version: '3.11'}
       - run: pip install "psycopg[binary]"
       - run: python zak/tests/test_sync.py
+      - run: python zak/tests/test_dental.py
       - run: python zak/tests/test_numbers.py 150 --sql
 
   # the pages, in a browser

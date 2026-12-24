@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import psycopg
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-DB = 'clinic_tests'
+DB = os.environ.get('TEST_DB') or 'clinic_tests'
 FAULT = {'mode': '', 'n': 0, 'act': ''}
 FILES, GONE, REQ, COUNT = {}, set(), set(), {}
 _l = threading.Lock()
@@ -40,6 +40,8 @@ def make():
             c.execute("insert into clinics(code, name, kind, specialty, schema_name, token_hash, profile) values(%s,%s,'med','internal',%s,_sha(%s),%s)",
                       (code, name, 'c_' + code, tok, json.dumps({'activation': None, 'doctors': [{'name': 'د. تجربة', 'title': 'طب'}]})))
             c.execute('select _mk_med(%s)', ('c_' + code,))
+        c.execute("insert into clinics(code, name, kind, specialty, schema_name, token_hash, profile) values('d1','عيادة اسنان للاختبار','dental','dental','c_d1',_sha('tok-d1'),'{}')")
+        c.execute("select _mk_dental('c_d1', 'tok-d1')")
 
 
 POOL = []

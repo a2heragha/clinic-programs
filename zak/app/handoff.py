@@ -1265,6 +1265,7 @@ def compare_once():
                     return
             with CTX['write_lock']:
                 c.execute("INSERT OR REPLACE INTO meta(k, v) VALUES('numbers_compared', '1')")
+                c.execute("INSERT OR REPLACE INTO meta(k, v) VALUES('numbers_result', ?)", (' '.join('%s %s' % (t, '/'.join(map(str, n))) for t, n in r.items()) or 'same',))
                 c.commit()
         CTX['compared'] = True
     finally:

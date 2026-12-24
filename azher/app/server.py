@@ -19,6 +19,7 @@ import relink
 from common import norm_name, norm_phone, connect, init_schema, merge_patients, doc_styles
 import cloudsync
 import handoff
+import opsync
 
 CONFIG_PATH = os.path.join(ROOT, 'config.json')
 DEFAULT_CONFIG = {
@@ -731,6 +732,7 @@ def dup_decide(conn, cid, action, keep):
         return c['a_id']
     keep = int(keep) if keep else c['a_id']
     drop = c['b_id'] if keep == c['a_id'] else c['a_id']
+    opsync.put_into(conn, drop, keep)
     merge_patients(conn, keep, drop)
     conn.execute("UPDATE dup_candidates SET status='merged' WHERE id=?", (cid,))
     for x in la.split(','):
@@ -758,6 +760,22 @@ MIME = {'.html': 'text/html; charset=utf-8', '.js': 'application/javascript; cha
         '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.png': 'image/png'}
 WRITE_LOCK = threading.Lock()
 
+# A number can change hands: two devices write a new row each before they hear of one another, and one of the rows gets
+# another number while its page is open. Every answer carries the mark of the last such change (X-Rn); the page sends a
+# number back with the mark it had when it learned it, so the row that was meant is found — never another patient's
+REQ = threading.local()
+ID_OF = {'patient': 'patients', 'family_suggest': 'patients', 'work': 'works', 'payment': 'payments', 'link': 'links', 'expense': 'expenses',
+         'labwork': 'lab_works', 'rx_template': 'rx_templates', 'prescription': 'prescriptions'}
+
+
+def follow(conn, t, i):
+    rn, born = getattr(REQ, 'rn', None), getattr(REQ, 'born', None)          # born: when the row the request is about was made
+    if born and born[0] == t:
+        REQ.born = None                                          # (the first number asked for is the one meant)
+    else:
+        born = (t, None)
+    return opsync.number_now(conn, t, int(i), rn if rn is not None else int(time.time() * 1000) - 120000, born[1])
+
 
 class Handler(BaseHTTPRequestHandler):
     server_version = 'Clinic/1.0'
@@ -772,8 +790,24 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(body)))
         self.send_header('Cache-Control', 'no-store')
+        if getattr(self, '_rn', None) is not None:
+            self.send_header('X-Rn', str(self._rn))
         self.end_headers()
         self.wfile.write(body)
+
+    def _follow(self, conn, parts, qs, body):
+        rn = self.headers.get('X-Rn') or ''
+        REQ.rn = int(rn) if rn.isdigit() else None
+        born = (self.headers.get('X-Born') or '').split(' ', 1)
+        REQ.born = tuple(born) if len(born) == 2 and born[1] else None
+        self._rn = opsync.last_renumbering(conn)               # (read before the data)
+        if len(parts) > 1 and parts[1].isdigit() and parts[0] in ID_OF:
+            parts[1] = str(follow(conn, ID_OF[parts[0]], parts[1]))
+        if (qs.get('patient') or '').isdigit():
+            qs['patient'] = str(follow(conn, 'patients', qs['patient']))
+        for k in ('patient_id', 'payer_id', 'a_id', 'b_id', 'keep') if isinstance(body, dict) else ():
+            if str(body.get(k) or '').isdigit():
+                body[k] = follow(conn, 'patients', body[k])
 
     def _body(self):
         n = int(self.headers.get('Content-Length') or 0)
@@ -809,6 +843,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._static(path)
         parts = [p for p in path[5:].split('/') if p]
         p0 = parts[0] if parts else ''
+        self._rn = None
         try:
             body = self._body() if method in ('POST', 'PUT', 'DELETE') else {}
             # the program moved to the other device: this one only shows the data
@@ -834,6 +869,7 @@ class Handler(BaseHTTPRequestHandler):
             elif method == 'GET':
                 conn = db()
                 try:
+                    self._follow(conn, parts, qs, None)
                     res = self._get(conn, parts, qs)
                     conn.commit()
                 finally:
@@ -843,6 +879,7 @@ class Handler(BaseHTTPRequestHandler):
                     conn = db()
                     try:
                         conn.execute('BEGIN IMMEDIATE')
+                        self._follow(conn, parts, qs, body)
                         res = self._write(conn, method, parts, body)
                         conn.commit()
                     except Exception:
@@ -927,6 +964,7 @@ class Handler(BaseHTTPRequestHandler):
                 save_patient(conn, pid, b)
                 return {'id': pid}
             if method == 'DELETE':
+                conn.execute('UPDATE lab_works SET patient_id=NULL WHERE patient_id=?', (pid,))       # (the number can be given to a new patient)
                 conn.execute('DELETE FROM patients WHERE id=?', (pid,))
                 return {'ok': True}
         if p0 == 'work':

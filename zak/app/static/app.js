@@ -96,9 +96,18 @@ function learn(url, d, rn) {
   if (t) { put(t, d.id); (d.ids || []).forEach(i => put(t, i)); return; }
   (Array.isArray(d) ? [d] : Object.values(d).filter(Array.isArray)).forEach(a => a.forEach(x => { if (x && typeof x === 'object') put('patients', 'patient_id' in x ? x.patient_id : x.name != null ? x.id : 0); }));
 }
-function markOf(method, url, b) {
+// … and the moment that row was made: the surest sign that the program finds the same one
+function bornOf(method, url, b) {
+  const [t, id] = aboutRow(url, b), x = t && P && (t === 'patients' ? (P.patient.id === id ? P.patient : null) : (P[t] || []).find(y => y.id === id));
+  return x && x.created_at && /^[\x20-\x7e]+$/.test(x.created_at) ? t + ' ' + x.created_at : '';
+}
+function aboutRow(url, b) {
   const m = /^\/api\/(\w+)\/(\d+)/.exec(url); let t = m && ID_OF[m[1]], id = m ? +m[2] : 0;
   if (!t) for (const [k, x] of [['patient_id', 'patients'], ['visit_id', 'visits'], ['file_id', 'files'], ['keep', 'patients'], ['a_id', 'patients'], ['id', 'visits']]) if (b && +b[k]) { t = x; id = +b[k]; break; }
+  return [t, id];
+}
+function markOf(method, url, b) {
+  const [t, id] = aboutRow(url, b);
   if (!t) return RN_NOW;
   // the file on the screen: its numbers as they were when it was opened
   if (method !== 'GET' && P && P._rn != null && (t === 'patients' ? P.patient.id === id : (P[t] || []).some(x => x.id === id))) return P._rn;
@@ -107,6 +116,7 @@ function markOf(method, url, b) {
 async function api(method, url, body, limit, mark) {
   const rn = mark != null ? mark : markOf(method, url, body), head = body ? { 'Content-Type': 'application/json' } : {};
   if (rn != null) head['X-Rn'] = String(rn);
+  const born = (method !== 'GET' || mark != null) && bornOf(method, url, body); if (born) head['X-Born'] = born;
   const ctl = limit && window.AbortController ? new AbortController() : null, tm = ctl && setTimeout(() => ctl.abort(), limit * 1000);
   let r, data = null;
   try {
@@ -1131,7 +1141,8 @@ function fileDialog(f) {
   let fT0 = null;
   const close = modal(`<h2><input id="fT" value="${esc(f.title || '')}" placeholder="What is it? (CBC, echo report …)" data-lang="en" dir="auto" style="flex:1"><input type="date" id="fD" value="${f.date}">
       <a href="${url}" target="_blank"><button>Open full size</button></a><button id="fAi" title="Read the lab values from this sheet (needs the AI key in Settings)">${ic('spark')} Read lab values</button><button class="danger" id="fDel">Delete</button><button data-close>✕</button></h2>
-    <div class="fview"><div class="fimg">${f.mime === 'application/pdf' ? `<iframe id="fPdf" style="width:100%;height:70vh;border:1px solid var(--line);border-radius:6px"></iframe>` : `<img src="${url}" style="max-width:100%;max-height:72vh;display:block;margin:auto">`}</div>
+    <div class="fview"><div class="fimg">${f.mime === 'application/pdf' ? window.ZakAndroid ? `<div style="text-align:center;padding:50px 10px"><button class="primary" id="fPdfOpen" style="font-size:17px;padding:12px 22px">📄 Open the PDF</button></div>`
+        : `<iframe id="fPdf" style="width:100%;height:70vh;border:1px solid var(--line);border-radius:6px"></iframe>` : `<img src="${url}" style="max-width:100%;max-height:72vh;display:block;margin:auto">`}</div>
     <div class="frep"><div class="row" style="align-items:center"><label>Study<select id="fK">${['', 'PET-CT', 'CT', 'MRI', 'US', 'Bone scan', 'X-ray', 'Mammogram', 'Echo', 'Endoscopy', 'Pathology', 'Lab', 'Referral', 'Other'].map(k => `<option${(f.kind || '') === k ? ' selected' : ''}>${k}</option>`).join('')}</select></label>
       <span class="sp"></span><button class="small" id="fRep" title="Copy the report text from the picture (needs the AI key in Settings)">${ic('spark')} Read the report</button></div>
       <label>Findings / report<textarea id="fF" rows="12" dir="auto" placeholder="The body of the report — sizes, SUVmax, sites, grade, margins, receptors …">${esc(f.findings || '')}</textarea></label>
@@ -1139,6 +1150,7 @@ function fileDialog(f) {
       <div class="muted small" id="fRS"></div></div></div>
     <div class="muted small" style="margin-top:6px">${esc(f.name || '')} · ${Math.round((f.size || 0) / 1024)} KB · added by ${esc(f.created_by || '')}</div>`, () => { if (fT0) { clearTimeout(fT0); putRep(); } });     // (the last words typed before closing)
   $('#mbox').classList.add('wide-labs');
+  if ($('#fPdfOpen')) $('#fPdfOpen').onclick = () => { location.href = url; };       // (the phone's page cannot show a PDF: the app opens it in the phone's reader)
   const pdf = $('#fPdf');
   if (pdf) {                                    // a PDF that is still on another device: said in words, and opened when it arrives
     const show = () => { pdf.src = url; };

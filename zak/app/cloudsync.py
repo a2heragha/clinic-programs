@@ -228,7 +228,8 @@ def call(url, token, action, timeout=60, **payload):
     """pictures on the shared server go to Storage; if that part of the server fails (not the internet), the
     database there takes them as before, for 10 minutes, so no picture is lost"""
     use_db = payload.pop('_db', False)
-    if is_sb(MOVED.get(url, url)) and action in FILE_ACTIONS and not use_db and time.time() - STORE['broken_t'] > 600:
+    if is_sb(MOVED.get(url, url)) and action in FILE_ACTIONS and not use_db and (
+            time.time() - STORE['broken_t'] > 600 or action in ('file_req', 'file_reqs')):         # (these two: only there)
         try:
             return _call(url, token, action, timeout, True, **payload)
         except RuntimeError as e:
@@ -238,7 +239,8 @@ def call(url, token, action, timeout=60, **payload):
             if 'missing file' in msg or action in ('file_req', 'file_reqs'):
                 raise
             # anything else (also «sync code not accepted» by the pictures part): the database decides, as before
-            STORE['broken_t'] = time.time()
+            if 'token' not in msg.lower():             # (a wrong code: nothing is broken there)
+                STORE['broken_t'] = time.time()
             print(' Pictures storage not answering (%s) - using the database for now' % msg)
     return _call(url, token, action, timeout, False, **payload)
 
@@ -369,8 +371,9 @@ def push_appts(conn, url, token, write_lock):
         out.append(d)
     call(url, token, 'push', rows=out)
     with write_lock:
-        for r in rows:          # mark as synced unless edited again meanwhile
-            conn.execute('UPDATE appointments SET synced_at=? WHERE id=? AND updated_at=?', (r['updated_at'], r['id'], r['updated_at']))
+        for r, d in zip(rows, out):          # mark as synced unless edited again meanwhile (the name as the others have it: it is
+            conn.execute('UPDATE appointments SET synced_at=?, name=? WHERE id=? AND updated_at=?',      # all that is left if his file goes)
+                         (r['updated_at'], d['name'], r['id'], r['updated_at']))
         conn.commit()
     return len(rows)
 
@@ -783,6 +786,8 @@ def sync_once(connect, db_path, write_lock, backup=False, full=False):
             if not STATE['enabled']:
                 return {'enabled': False}
             res = {'pushed': push_appts(conn, url, token, write_lock), 'pulled': pull(conn, url, token, write_lock)}
+            if res['pulled'] and conn.execute('SELECT 1 FROM appointments WHERE uid IS NOT NULL AND updated_at > COALESCE(synced_at,0) LIMIT 1').fetchone():
+                WAKE.set()                # what came changed something here (two bookings became one): sent now, not at the next round
             res['patients'] = push_patients(conn, url, token, write_lock, force=full)
             res['config'] = push_config(conn, url, token, write_lock)
             last_c = int(float(meta_get(conn, 'sync_clinical_t', '0') or 0))
@@ -795,12 +800,21 @@ def sync_once(connect, db_path, write_lock, backup=False, full=False):
                     meta_set(conn, 'sync_clinical_t', now_ms())
                     conn.commit()
             last_b = int(float(meta_get(conn, 'sync_backup_t', '0') or 0))
-            if backup or (now_ms() - last_b > 20 * 3600 * 1000 and not (PHONE and is_sb(url))):      # the PCs send the daily copy
-                res['backup'] = upload_backup(db_path, url, token)
-                with write_lock:
-                    meta_set(conn, 'sync_backup_t', now_ms())
-                    meta_set(conn, 'sync_backup_name', res['backup'])
-                    conn.commit()
+            if backup or (now_ms() - last_b > 20 * 3600 * 1000 and not (PHONE and is_sb(url)) and time.time() - LATER.get('backup', 0) > 1800):      # the PCs send the daily copy
+                LATER['backup'] = time.time()
+                try:
+                    res['backup'] = upload_backup(db_path, url, token)
+                    with write_lock:
+                        meta_set(conn, 'sync_backup_t', now_ms())
+                        meta_set(conn, 'sync_backup_name', res['backup'])
+                        conn.commit()
+                except Exception as e:
+                    if backup:                # asked for with the button: said there
+                        raise
+                    # Google Drive (the daily copy) does not answer: tried again in half an hour — the appointments go on
+                    # as usual (this counted as «no internet» and slowed the exchange of the appointments)
+                    import errlog
+                    errlog.log('net', 'the daily copy was not sent: %s' % e)
             STATE.update(last_ok=datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S'), error=None,
                          pushed=STATE['pushed'] + res['pushed'], pulled=STATE['pulled'] + res['pulled'],
                          backup_last=meta_get(conn, 'sync_backup_name'))

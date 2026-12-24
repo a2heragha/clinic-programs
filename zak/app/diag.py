@@ -40,7 +40,7 @@ def status_line(conn, handoff):
              'offline' if st.get('offline') else 'online',
              ] + ['%s %d' % (n, conn.execute('SELECT COUNT(*) FROM %s' % t).fetchone()[0]) for n, t in (
                  ('patients', 'patients'), ('visits', 'visits'), ('meds', 'visit_meds'), ('labs', 'labs'), ('files', 'files'))] + [
-             'change %s' % (_meta(conn, 'ops_cursor') or '-')]
+             'change %s' % (_meta(conn, 'ops_cursor') or '-'), 'numbers %s' % (_meta(conn, 'numbers_result') or '-')]
     if st.get('error'):
         parts.append('error: %s' % st['error'])
     now = datetime.datetime.now().strftime('%Y-%m-%d %H:%M')

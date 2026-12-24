@@ -146,10 +146,47 @@ document.addEventListener('input', e => {
 
 /* ------------------------------------------------------------ API + save queue */
 class HttpError extends Error { }
-async function api(method, url, body) {
-  const r = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+/* A number can change hands between two devices of the clinic while a page is open (server.py, follow): every answer carries
+   the mark of the last such change (X-Rn), and each number goes back with the mark it came with */
+let RN_NOW = null;
+const LEARNED = {}, ID_OF = { patient: 'patients', work: 'works', payment: 'payments', link: 'links', expense: 'expenses', labwork: 'lab_works', rx_template: 'rx_templates', prescription: 'prescriptions' };
+function learn(url, d, rn) {
+  RN_NOW = Math.max(RN_NOW || 0, rn);
+  if (!d || typeof d !== 'object') return;
+  Object.defineProperty(d, '_rn', { value: rn, configurable: true });
+  const put = (t, id) => { if (+id) (LEARNED[t] = LEARNED[t] || new Map()).set(+id, rn); }, k = (/^\/api\/(\w+)/.exec(url) || [])[1];
+  if (d.patient && d.patient.id) { put('patients', d.patient.id); (d.works || []).forEach(x => put('works', x.id)); (d.payments || []).forEach(x => put('payments', x.id)); return; }
+  if (ID_OF[k]) return put(ID_OF[k], d.id);
+  const t = { labworks: 'lab_works', expenses: 'expenses' }[k];
+  (Array.isArray(d) ? [d] : Object.values(d).filter(Array.isArray)).forEach(a => a.forEach(x => {
+    if (!x || typeof x !== 'object') return;
+    if (t) put(t, x.id);
+    put('patients', 'patient_id' in x ? x.patient_id : !t && x.name != null ? x.id : 0);
+  }));
+}
+function aboutRow(url, b) {
+  const m = /^\/api\/(\w+)\/(\d+)/.exec(url), t = m && ID_OF[m[1]], k = !t && ['patient_id', 'a_id', 'keep'].find(x => b && +b[x]);
+  return t ? [t, +m[2]] : k ? ['patients', +b[k]] : [null, 0];
+}
+// … and the moment that row was made: the surest sign that the program finds the same one
+function bornOf(url, b) {
+  const [t, id] = aboutRow(url, b), x = t && CUR && CUR.patient && (t === 'patients' ? (CUR.patient.id === id ? CUR.patient : null) : (CUR[t] || []).find(y => y.id === id));
+  return x && x.created_at && /^[\x20-\x7e]+$/.test(x.created_at) ? t + ' ' + x.created_at : '';
+}
+function markOf(method, url, b) {
+  const [t, id] = aboutRow(url, b);
+  if (!t) return RN_NOW;
+  if (method !== 'GET' && t === 'patients' && CUR && CUR._rn != null && CUR.patient.id === id) return CUR._rn;       // the file on the screen
+  const l = LEARNED[t] && LEARNED[t].get(id); return l != null ? l : RN_NOW;
+}
+async function api(method, url, body, mark) {
+  const rn = mark != null ? mark : markOf(method, url, body), head = body ? { 'Content-Type': 'application/json' } : {};
+  if (rn != null) head['X-Rn'] = String(rn);
+  const born = method !== 'GET' && bornOf(url, body); if (born) head['X-Born'] = born;
+  const r = await fetch(url, { method, headers: head, body: body ? JSON.stringify(body) : undefined });
   let data = null;
   try { data = await r.json(); } catch (e) { }
+  const now = r.headers.get('X-Rn'); if (now != null && r.ok) learn(url, data, +now);
   if (!r.ok) { const e = new HttpError((data && data.error) || ('Error ' + r.status)); e.status = r.status; if (r.status === 423) pcPoll(); throw e; }
   return data;
 }
@@ -1178,7 +1215,7 @@ function scheduleSummary() {
   sumT = setTimeout(() => whenSaved(async () => {
     if (!CUR) return;
     try {
-      const d = await api('GET', '/api/patient/' + CUR.patient.id);
+      const d = await api('GET', '/api/patient/' + CUR.patient.id, null, CUR._rn);
       CUR.totals = d.totals; CUR.family = d.family; CUR.payments = d.payments; CUR.paid_for_others = d.paid_for_others;
       const tb = $('#works tbody');
       if (tb) { $$('tr', tb).forEach(tr => { if (tr._w && tr._w.id) { const w = d.works.find(x => x.id === tr._w.id); if (w) { tr._w.seq = w.seq; const c = $('td.num-col', tr); if (c && c.textContent !== '+') c.textContent = w.seq; } } }); }

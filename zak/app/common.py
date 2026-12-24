@@ -303,6 +303,7 @@ def init_schema(conn):
     conn.execute('CREATE UNIQUE INDEX IF NOT EXISTS ux_appt_uid ON appointments(uid)')
     conn.execute('CREATE INDEX IF NOT EXISTS ix_pat_online ON patients(online_uid)')
     conn.execute('CREATE TABLE IF NOT EXISTS sync_clinical (patient_id INTEGER PRIMARY KEY, h TEXT)')
+    conn.execute('CREATE TABLE IF NOT EXISTS to_tidy (visit_id INTEGER, t INTEGER)')      # empty visits to remove later (server.tidy_visit)
     import uuid, time
     for (aid,) in conn.execute('SELECT id FROM appointments WHERE uid IS NULL').fetchall():
         conn.execute('UPDATE appointments SET uid=?, updated_at=? WHERE id=?', (uuid.uuid4().hex, int(time.time() * 1000), aid))

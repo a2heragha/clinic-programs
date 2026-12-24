@@ -453,6 +453,7 @@ def prepare_multi(c, cursor):
     opsync.install(c, META_KEYS)
     c.execute('DELETE FROM oplog')
     c.execute('DELETE FROM sync_batch')
+    c.execute("DELETE FROM meta WHERE k IN ('ops_mine', 'numbers_compared')")      # nothing in this copy was sent by this device
     set_cursor(c, cursor)
 
 
@@ -585,6 +586,26 @@ def push_snapshot(force=False):
     return True
 
 
+def compare_once():
+    """once on each device (and after each full copy): the numbers of its rows compared with the change list (opsync.compare)"""
+    if CTX.get('compared') or time.time() < CTX.setdefault('compare_t', time.time() + 40):
+        return
+    import opsync
+    CTX['compare_t'] = time.time() + 300                   # (not finished: in five minutes)
+    c = _conn()
+    try:
+        if not c.execute("SELECT 1 FROM meta WHERE k='numbers_compared' AND v='1'").fetchone():
+            r = opsync.compare(c, lambda a, **kw: _call(a, **kw), CTX['write_lock'], lambda: get_cursor(c) or 0, _log_fn)
+            if r is None:
+                return
+            with CTX['write_lock']:
+                c.execute("INSERT OR REPLACE INTO meta(k, v) VALUES('numbers_compared', '1')")
+                c.commit()
+        CTX['compared'] = True
+    finally:
+        c.close()
+
+
 def tick_multi():
     if get_cursor() is None:                  # started without internet before this device joined: restart it online
         STATE['error'] = 'أعد تشغيل البرنامج والإنترنت متصل حتى ينضم هذا الجهاز'
@@ -602,6 +623,10 @@ def tick_multi():
             print(' Sync: %s' % e)
         STATE['error'] = str(e)
         return
+    try:
+        compare_once()
+    except Exception as e:
+        print(' Comparing the numbers: %s' % e)
     if not CTX.get('snap_t'):
         CTX['snap_t'] = time.time()           # the first full copy 3 hours after the start
     try:

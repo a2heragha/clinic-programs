@@ -245,6 +245,10 @@ def cleanup_loop():
                 print(' %d image(s) read by AI kept in «صور المرضى» and taken off Google' % n)
         except Exception as e:
             errlog.log('files', 'Taking old images off Google: %s' % e)
+        try:
+            tidy_later()
+        except Exception as e:
+            errlog.log('server', 'Removing empty visits: %s' % e)
         time.sleep(600)
 
 
@@ -913,13 +917,26 @@ def remember(conn, table, col, value):
 
 
 REQ = threading.local()               # .rn: the mark sent by the page with its numbers (None: a page that knows no marks)
+#                                       .born: (table, when it was made) of the row the request is about, as the page knows it
 
 
 def follow(conn, t, i):
     """the number a row has now, if the sync gave it a new one since the page learned it (opsync.renumber). A page that
     sends no mark: its numbers are at most two minutes old"""
-    rn = getattr(REQ, 'rn', None)
-    return opsync.number_now(conn, t, i, rn if rn is not None else int(time.time() * 1000) - 120000)
+    rn, born = getattr(REQ, 'rn', None), getattr(REQ, 'born', None)
+    if born and born[0] == t:
+        REQ.born = None                                          # (the first number asked for is the one meant)
+    else:
+        born = (t, None)
+    return opsync.number_now(conn, t, i, rn if rn is not None else int(time.time() * 1000) - 120000, born[1])
+
+
+def its_visit(conn, b):
+    """a request about a patient and a visit: the visit must be his"""
+    if b.get('patient_id') and b.get('visit_id'):
+        r = conn.execute('SELECT patient_id FROM visits WHERE id=?', (b['visit_id'],)).fetchone()
+        if not r or r[0] != b['patient_id']:
+            b['visit_id'] = None
 
 
 def moved(conn, t, ids):
@@ -950,18 +967,38 @@ def visit_empty(conn, vid):
     return v
 
 
-def tidy_visit(conn, vid):
+def tidy_visit(conn, vid, later=False):
     """leaving an empty visit: it is removed when the patient has another visit that day (opened twice by mistake)
     or when it has no fee — an empty visit with its fee is a real consultation and stays"""
     v = visit_empty(conn, vid)
-    if not v or v['date'] != today() or (v['created_at'] or '')[:10] != today():     # only a visit made today
+    if not v or (v['created_at'] or '')[:10] != v['date'] or v['date'] < (today() if not later else (datetime.date.today() - datetime.timedelta(1)).isoformat()):     # only a visit made today
         return False
     twin = conn.execute('SELECT 1 FROM visits WHERE patient_id=? AND date=? AND id<>?', (v['patient_id'], v['date'], vid)).fetchone()
-    if twin or not (v['price'] or 0):
-        drop_auto_appt(conn, vid)
-        conn.execute('DELETE FROM visits WHERE id=?', (vid,))
-        return True
-    return False
+    if not (twin or not (v['price'] or 0)):
+        return False
+    if handoff.STATE.get('multi') and not later and not conn.execute("SELECT 1 FROM oplog WHERE tbl='visits' AND k=? AND op='i'", (str(vid),)).fetchone():
+        # the other devices have it, and somebody may have opened it there to write in it: removed in an hour, if it is still empty
+        conn.execute('DELETE FROM to_tidy WHERE visit_id=?', (vid,))
+        conn.execute('INSERT INTO to_tidy(visit_id, t) VALUES(?,?)', (vid, int(time.time())))
+        return False
+    drop_auto_appt(conn, vid)
+    conn.execute('DELETE FROM visits WHERE id=?', (vid,))
+    return True
+
+
+def tidy_later():
+    """the empty visits left more than an hour ago (tidy_visit)"""
+    conn = db()
+    try:
+        old = int(time.time()) - 3600
+        if not handoff.STATE['readonly'] and conn.execute('SELECT 1 FROM to_tidy WHERE t<?', (old,)).fetchone():
+            with WRITE_LOCK:
+                for r in conn.execute('SELECT visit_id FROM to_tidy WHERE t<?', (old,)).fetchall():
+                    tidy_visit(conn, r[0], True)
+                conn.execute('DELETE FROM to_tidy WHERE t<?', (old,))
+                conn.commit()
+    finally:
+        conn.close()
 
 
 def dashboard(conn):
@@ -1679,6 +1716,8 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 rn = self.headers.get('X-Rn') or qs.get('rn') or ''
                 REQ.rn = int(rn) if rn.isdigit() else None
+                born = (self.headers.get('X-Born') or '').split(' ', 1)
+                REQ.born = tuple(born) if len(born) == 2 and born[1] else None
                 self._rn = opsync.last_renumbering(conn)           # (read before the data)
                 user = user_from_token(conn, self._token())
                 if (method, p0) not in PUBLIC:
@@ -1831,6 +1870,7 @@ class Handler(BaseHTTPRequestHandler):
         for k, t in (('patient_id', 'patients'), ('visit_id', 'visits'), ('file_id', 'files')):
             if str(b.get(k) or '').isdigit():              # a page opened before the sync gave the row its number
                 b[k] = follow(conn, t, int(b[k]))
+        its_visit(conn, b)
         if p0 == 'backup2':       # the second backup folder (a USB flash drive): set it and copy now
             path = (b.get('path') or '').strip()
             if path and not os.path.isdir(path):
@@ -2192,6 +2232,7 @@ class Handler(BaseHTTPRequestHandler):
             for k, t in (('patient_id', 'patients'), ('visit_id', 'visits')):
                 if str(b.get(k) or '').isdigit():
                     b[k] = follow(conn, t, int(b[k]))
+            its_visit(conn, b)
         if p0 == 'visit' and arg and method == 'PUT' and not conn.execute('SELECT 1 FROM visits WHERE id=?', (arg,)).fetchone():
             try:                                   # keep what was typed, so nothing is lost silently
                 import errlog
@@ -2296,6 +2337,7 @@ class Handler(BaseHTTPRequestHandler):
             fill = {c: d[c] for c in PAT_BASIC + PAT_CLINICAL + ['phone_norm'] if not k.get(c) and d.get(c)}
             if fill:
                 conn.execute('UPDATE patients SET %s WHERE id=?' % ', '.join('%s=?' % c for c in fill), list(fill.values()) + [keep])
+            opsync.put_into(conn, drop, keep)
             conn.execute('DELETE FROM patients WHERE id=?', (drop,))
             return {'id': keep}
         if p0 == 'visit_ai' and arg and method == 'PUT':     # chat / suggestions kept with the visit
