@@ -585,6 +585,7 @@ def features_used(g, wide):
     g.go('#/p/%d?v=%d' % (a, v), '#delV')
     p.click('#delV')
     wait_for(lambda: not val('SELECT 1 FROM visits WHERE id=?', v) and val('SELECT 1 FROM trash') == 1, 8)
+    p.wait_for_function("v => !location.hash.includes('v=' + v)", arg=v)                    # (the page itself goes back to the file)
     g.go('#/settings?tab=trash', '.trr')
     p.click('.trr [data-back]')
     wait_for(lambda: val('SELECT COUNT(*) FROM visits WHERE patient_id=?', a) == 4, 8)
