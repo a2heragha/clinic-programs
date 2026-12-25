@@ -32,6 +32,16 @@ def once(pw):
         m = f.inner_text('#m')
         print('the server:', m)
         assert 'رمز التفعيل غير صحيح' in m, m
+        # the pictures' part of the server and the AI services answer a page of this address too (a made-up code and keys: refused)
+        ask = '''async ([u, h, b]) => { try { const r = await fetch(u, {method: 'POST', headers: Object.assign({'Content-Type': 'application/json'}, h), body: JSON.stringify(b)});
+            return [r.status, (await r.text()).slice(0, 160)]; } catch (e) { return [0, String(e)]; } }'''
+        for u, h, body in (('https://vttqowlzzfvqjlhskwxo.supabase.co/functions/v1/files', {'apikey': 'sb_publishable_Sr6k_XhMFhS0pBJVt3kIDw_dLUJpuPq'}, {'action': 'files_list', 'token': 'made-up'}),
+                           ('https://api.openai.com/v1/chat/completions', {'Authorization': 'Bearer made-up'}, {}),
+                           ('https://api.openai.com/v1/audio/transcriptions', {'Authorization': 'Bearer made-up'}, {}),
+                           ('https://api.anthropic.com/v1/messages', {'x-api-key': 'made-up', 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true'}, {})):
+            r = p.evaluate(ask, [u, h, body])
+            print(u.split('/')[2], u.split('/')[-1], r)
+            assert r[0], '%s does not answer a page: %s' % (u, r[1])
     finally:
         b.close()
 

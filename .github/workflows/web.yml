@@ -4,7 +4,7 @@ name: Browser version (web/)
 on:
   push:
     branches: [main, try]
-    paths: ['web/**', 'zak/app/**', 'zak/tests/test_web.py', 'zak/tests/web.py', 'zak/tests/cloud.py', '.github/workflows/web.yml']
+    paths: ['web/**', 'zak/app/**', 'zak/tests/test_web.py', 'zak/tests/web.py', 'zak/tests/cloud.py', 'zak/tests/live_web.py', '.github/workflows/web.yml']
   workflow_dispatch:
 
 permissions:
