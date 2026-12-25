@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>فهو يشفين</title>
+<meta name="theme-color" content="#0d5c63">
+<meta name="robots" content="noindex">
+<meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
+<style>
+html,body{margin:0;height:100%;background:#0d5c63;overflow:hidden}
+#app{position:fixed;inset:0;width:100%;height:100%;border:0;background:#f1f5f9;display:none}
+#boot{position:fixed;inset:0;overflow:auto;display:flex;align-items:center;justify-content:center;font:17px/1.75 Tahoma,"Segoe UI",Arial,sans-serif;color:#fff;background:linear-gradient(150deg,#0d5c63,#14808a 60%,#1aa3a0)}
+.b{width:min(420px,88vw);text-align:center;padding:24px 0}
+.b img{width:92px;height:92px;border-radius:22px;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+h1{font-size:32px;line-height:1.3;margin:14px 0 2px}
+#s{min-height:30px;margin-top:20px}
+#p{height:8px;border-radius:8px;background:rgba(255,255,255,.25);overflow:hidden;margin:12px auto 0;width:78%;direction:ltr;visibility:hidden}
+#p i{display:block;height:100%;width:0;background:#fff;border-radius:8px;transition:width .25s}
+#h{font-size:14.5px;opacity:.9;margin-top:20px}
+button{font:inherit;font-weight:700;border:0;border-radius:14px;padding:12px 26px;margin:14px 5px 0;background:#fff;color:#0d5c63;cursor:pointer;min-height:48px}
+button.q{background:rgba(255,255,255,.18);color:#fff}
+#bar{position:fixed;left:0;right:0;bottom:0;background:#b91c1c;color:#fff;font:15px/1.6 Tahoma,Arial,sans-serif;padding:10px 14px;text-align:center;display:none;z-index:5}
+@media (prefers-reduced-motion:reduce){#p i{transition:none}}
+</style>
+</head>
+<body>
+<iframe id="app" title="فهو يشفين" allow="microphone; camera; clipboard-write; fullscreen"></iframe>
+<div id="boot"><div class="b"><img src="icon-192.png" alt=""><h1>فهو يشفين</h1>
+<div id="s" role="status">جارٍ الفتح…</div><div id="p"><i></i></div><div id="b"></div><div id="h"></div></div></div>
+<div id="bar" role="alert"></div>
+<script src="lib.js"></script>
+<script>
+(function () {
+  'use strict';
+  const $ = i => document.getElementById(i), BASE = new URL('./', location.href).pathname, app = $('app');
+  const bc = 'BroadcastChannel' in window ? new BroadcastChannel('fy-web') : null;
+  let W = null, opened = false, ready = false, deaths = [], unlock = null, mine = false;
+
+  function show(text, buttons, hint) {
+    $('boot').style.display = ''; $('s').innerHTML = text; $('b').innerHTML = ''; $('p').style.visibility = 'hidden';
+    if (hint !== undefined) $('h').innerHTML = hint;
+    for (const [t, f, q] of buttons || []) { const b = document.createElement('button'); b.textContent = t; if (q) b.className = 'q'; b.onclick = f; $('b').appendChild(b); }
+  }
+  const progress = (n, all) => { $('p').style.visibility = 'visible'; $('p').firstChild.style.width = Math.min(100, 100 * n / all) + '%'; };
+  const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+  const reload = () => location.reload();
+
+  /* ---------- one page only: two would write in the same place */
+  function hold(steal) {
+    return new Promise((ok, no) => {
+      navigator.locks.request('fy-web', steal ? { steal: true } : { ifAvailable: true }, l => {
+        if (!l) { ok(false); return; }
+        mine = true; ok(true); return new Promise(r => { unlock = r; });
+      }).catch(() => { if (mine) lost(); });
+    });
+  }
+  function lost() {                                                   // taken over by another page
+    mine = false; stop(); app.style.display = 'none'; app.src = 'about:blank'; opened = false;
+    show('البرنامج مفتوح الآن في صفحة أخرى على هذا الجهاز.', [['استعمله هنا', () => takeOver()]], '');
+  }
+  async function takeOver() {
+    show('لحظة…'); if (bc) bc.postMessage({ t: 'leave' });
+    for (let n = 0; n < 8; n++) { if (await hold(false)) return go(); await new Promise(r => setTimeout(r, 250)); }
+    await hold(true); go();
+  }
+
+  /* ---------- the program */
+  function stop() { if (W) { W.onmessage = null; W.terminate(); W = null; } ready = false; }
+  function device() {
+    const u = navigator.userAgent;
+    return /HarmonyOS|OpenHarmony|ArkWeb/i.test(u) ? 'HarmonyOS' : /iPhone/.test(u) ? 'iPhone' : /iPad/.test(u) ? 'iPad' : /Android/.test(u) ? 'Android-Web' : /Windows/.test(u) ? 'Windows-Web' : /Mac/.test(u) ? 'Mac-Web' : 'Web';
+  }
+  async function start() {
+    stop();
+    const R = await FY.get('release');
+    if (R && R.fresh) {                                             // a new version that has not run here yet
+      R.tries = (R.tries || 0) + 1;
+      if (R.tries > 2 && R.prev && await FY.complete(R.prev)) { await FY.set('release', { cur: R.prev, prev: null, staged: null, bad: R.cur.id }); note('النسخة الجديدة لم تعمل على هذا الجهاز، فعاد البرنامج إلى السابقة.'); }
+      else await FY.set('release', R);
+    }
+    let env = {}; if (FY.LOCAL) try { env = await (await fetch('/_env.json')).json(); } catch (e) { }
+    W = new Worker(BASE + 'run/worker.js', { type: 'module' });
+    W.onerror = e => dead(e.message || 'worker');
+    W.onmessage = e => on(e.data);
+    W.postMessage({ t: 'start', device: device(), env });
+  }
+  const STEP = { python: 'جارٍ تجهيز البرنامج…', data: 'جارٍ فتح بيانات العيادة…', program: 'جارٍ فتح البرنامج…' };
+  async function on(m) {
+    if (m.t === 'step' && !opened) { show(STEP[m.text] || '', []); progress({ python: 1, data: 2, program: 2.5 }[m.text], 3); }
+    else if (m.t === 'open') { if (!opened) { opened = true; app.src = BASE + 'app/'; app.onload = () => { app.style.display = 'block'; setTimeout(() => { if (opened) $('boot').style.display = 'none'; }, 250); }; } }
+    else if (m.t === 'ready') {
+      ready = true; const R = await FY.get('release'); if (R && R.fresh) { delete R.fresh; R.tries = 0; await FY.set('release', R); }
+      navigator.serviceWorker.getRegistration().then(r => r && r.update()).catch(() => { });
+    }
+    else if (m.t === 'disk') note(m.error ? 'لا يمكن الحفظ على هذا الهاتف (الذاكرة ممتلئة؟). أفرغ مساحة ولا تغلق الصفحة: ' + m.error : '');
+    else if (m.t === 'tell') alert(m.text);
+    else if (m.t === 'restart') { stop(); await FY.useStaged(); start(); }
+    else if (m.t === 'quit') { stop(); fetch(BASE + '__k/gone').catch(() => { }); opened = false; app.style.display = 'none'; app.src = 'about:blank'; show('أُرسلت آخر البيانات وأُغلق البرنامج.', [['فتح البرنامج', reload]], ''); }
+    else if (m.t === 'moved') { if (mine) { mine = false; if (unlock) unlock(); } lost(); }
+    else if (m.t === 'dead') dead(m.text);
+  }
+  function dead(text) {
+    console.error('program: ' + text); stop();
+    const now = Date.now(); deaths = deaths.filter(t => now - t < 300000); deaths.push(now);
+    if (deaths.length < 3) { setTimeout(start, 400); return; }       // what is saved is on the disk: started again
+    opened = false; app.style.display = 'none'; app.src = 'about:blank'; fetch(BASE + '__k/gone').catch(() => { });
+    show('توقّف البرنامج.', [['إعادة المحاولة', reload]], '<span dir="ltr">' + esc(text).slice(-400) + '</span>');
+  }
+  function note(t) { $('bar').textContent = t; $('bar').style.display = t ? 'block' : 'none'; if (t && !/^لا يمكن/.test(t)) setTimeout(() => note(''), 12000); }
+
+  /* ---------- the first time: the program itself is fetched (once) */
+  async function release() {
+    let R = await FY.get('release');
+    if (R && R.cur && await FY.complete(R.cur)) return;
+    show('جارٍ تنزيل البرنامج إلى هذا الهاتف (مرة واحدة، نحو 10 ميغابايت)…', [], HOME);
+    const n = await FY.newest();
+    await FY.fetchAll(n, progress);
+    await FY.set('release', { cur: n, prev: null, staged: null });
+  }
+  const HOME = matchMedia('(display-mode: standalone)').matches ? '' :
+    'ليفتح كأي برنامج آخر: من قائمة المتصفح اختر<br><b>«إضافة إلى الشاشة الرئيسية»</b> · Add to home screen';
+
+  async function worker() {
+    const reg = await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
+    if (reg.waiting && reg.active) {                                // a newer one was fetched before: used now, before the program starts
+      const c = new Promise(r => navigator.serviceWorker.addEventListener('controllerchange', r, { once: true }));
+      reg.waiting.postMessage('now'); await Promise.race([c, new Promise(r => setTimeout(r, 4000))]);
+      if (!sessionStorage.getItem('fy-new')) { sessionStorage.setItem('fy-new', '1'); location.reload(); await new Promise(() => { }); }
+    }
+    sessionStorage.removeItem('fy-new');
+    await navigator.serviceWorker.ready;
+    for (let n = 0; n < 50 && !navigator.serviceWorker.controller; n++) await new Promise(r => setTimeout(r, 100));
+    if (!navigator.serviceWorker.controller) {                      // (opened with «reload without the cache»)
+      if (sessionStorage.getItem('fy-ctl')) throw new Error('no controller');
+      sessionStorage.setItem('fy-ctl', '1'); location.reload(); await new Promise(() => { });
+    }
+    sessionStorage.removeItem('fy-ctl');
+  }
+
+  async function go() {
+    try {
+      show('جارٍ الفتح…', []);
+      await worker();
+      if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { });
+      await release();
+      await start();
+    } catch (e) {
+      console.error(e);
+      const off = navigator.onLine === false || /fetch|network|load failed|GitHub|damaged/i.test(String(e));
+      show(off ? 'تعذّر التنزيل — تأكد من الإنترنت.' : 'تعذّر فتح البرنامج في هذا المتصفح.', [['إعادة المحاولة', reload]],
+        off ? '' : 'افتح الرابط في متصفح الهاتف نفسه (لا من داخل واتساب أو تلغرام)، وليس في نافذة خاصة.<br><span dir="ltr" style="font-size:12px;opacity:.8">' + esc(e) + '</span>');
+    }
+  }
+
+  const missing = ['serviceWorker' in navigator, 'locks' in navigator, 'caches' in window, !!bc, typeof WebAssembly === 'object', !!window.indexedDB, !!(window.crypto && crypto.subtle)].includes(false);
+  if (missing) return show('هذا المتصفح لا يستطيع تشغيل البرنامج.', [], 'افتح الرابط في متصفح الهاتف نفسه (لا من داخل واتساب أو تلغرام)، وليس في نافذة خاصة، أو حدّث نظام الهاتف.');
+  bc.addEventListener('message', e => {
+    const m = e.data || {};
+    if (m.t === 'leave' && mine) { mine = false; if (unlock) unlock(); lost(); }
+    if (m.t === 'ask' && mine) {
+      $('boot').style.display = ''; const say = yes => { bc.postMessage({ t: 'said', id: m.id, yes }); if (opened) $('boot').style.display = 'none'; else show('لحظة…'); };
+      show(esc(m.text).replace(/\n/g, '<br>'), [['نعم', () => say(true)], ['لا', () => say(false), 1]]);
+    }
+  });
+  document.addEventListener('visibilitychange', () => { if (W && ready) W.postMessage({ t: document.hidden ? 'hide' : 'show' }); });
+  addEventListener('pageshow', e => { if (e.persisted) reload(); });
+  hold(false).then(ok => ok ? go() : lost());
+})();
+</script>
+</body>
+</html>

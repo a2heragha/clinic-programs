@@ -1,0 +1,70 @@
+name: Browser version (web/)
+# The program for phones that take no APK: https://a2heragha.github.io/clinic-programs/web/
+# tested beside a clinic's PC, then published on the branch dl-web (the page itself is given by GitHub Pages from main)
+on:
+  push:
+    branches: [main, try]
+    paths: ['web/**', 'zak/app/**', 'zak/tests/test_web.py', 'zak/tests/web.py', 'zak/tests/cloud.py', '.github/workflows/web.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17
+        env: {POSTGRES_PASSWORD: tests}
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env: {PGHOST: localhost, PGPORT: '5432', PGUSER: postgres, PGPASSWORD: tests}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - run: pip install "psycopg[binary]" playwright && playwright install --with-deps chromium
+      - run: python zak/tests/test_web.py
+
+  publish:
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - name: Build the release and put it on the branch dl-web
+        run: |
+          set -e
+          mkdir /tmp/py /tmp/out && cd /tmp/py
+          npm pack "pyodide@$(python -c "import sys; sys.path.insert(0, '$GITHUB_WORKSPACE/web'); import build; print(build.PY)")" >/dev/null && tar xzf pyodide-*.tgz
+          python "$GITHUB_WORKSPACE/web/build.py" /tmp/out /tmp/py/package
+          cd /tmp/out
+          git init -q -b dl-web
+          git config user.name "github-actions"; git config user.email "actions@github.com"
+          git add -A && git commit -qm "Browser version ${{ github.run_number }}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" dl-web
+
+  # the real address, the real server: opens, and a wrong activation code gets the server's own answer
+  live:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - run: pip install playwright && playwright install --with-deps chromium
+      - run: python zak/tests/live_web.py

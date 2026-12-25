@@ -99,8 +99,18 @@ class H(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header('Content-Type', ct)
         self.send_header('Content-Length', str(len(d)))
+        self.send_header('Access-Control-Allow-Origin', '*')            # as Supabase: the browser version asks from another address
         self.end_headers()
-        self.wfile.write(d)
+        try:
+            self.wfile.write(d)
+        except ConnectionError:                 # who asked is gone (a page closed, a browser that stopped its worker)
+            self.close_connection = True
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        for k, v in (('Origin', '*'), ('Headers', 'content-type, apikey'), ('Methods', 'POST, OPTIONS')):
+            self.send_header('Access-Control-Allow-' + k, v)
+        self.end_headers()
 
     def do_GET(self):
         self.answer(json.dumps(COUNT).encode())
