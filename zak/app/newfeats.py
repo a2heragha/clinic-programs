@@ -2,7 +2,9 @@
 """The features of Settings → «What's new · ما الجديد» (from 25/12/2026).
 
 RULE: every new feature is OFF until the doctor switches it on there. To add one:
-  1. static/news.json — its id, Arabic name and text (the page is made from this file; its switch is the setting f_<id>)
+  1. static/news.json — a new release at the top of «releases» (id, date, corrections), and the feature with that release in «rel»: its id,
+     Arabic name and text (the page is made from this file; its switch is the setting f_<id>). A feature is never taken out of its
+     release, switched on or not: what is on is listed above too
   2. here / in static/new.js — nothing of it runs unless on(conn, '<id>') / NEW.on('<id>')
   3. a new table that the devices exchange: common.init_schema (id: rid) + opsync.ID_TABLES and OWN, or KEY_TABLES; FK; LATE
 Corrections of the program are only listed there («fixes»), without a switch.
@@ -753,7 +755,7 @@ def start():
 def get(conn, p0, arg, qs, user):
     if p0 == 'news':
         m = S.meta(conn)
-        return {'features': [dict(f, on=1 if m.get(KEYS[i]) == '1' else 0) for i, f in FEATS.items()], 'fixes': NEWS.get('fixes') or [], 'bktest': backup_state(conn)}
+        return {'features': [dict(f, on=1 if m.get(KEYS[i]) == '1' else 0) for i, f in FEATS.items()], 'releases': NEWS.get('releases') or [], 'bktest': backup_state(conn)}
     if p0 == 'trash':
         return trash_list(conn)
     if p0 == 'history' and arg:

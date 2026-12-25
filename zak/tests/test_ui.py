@@ -494,6 +494,8 @@ def features_used(g, wide):
     for f in NEWF:
         p.click('.swt[data-f=%s]' % f)
         p.wait_for_selector('.swt[data-f=%s][aria-checked=true]' % f, timeout=8000)
+    assert len(p.query_selector_all('.nwact .nwm')) == len(NEWF) and all(p.query_selector('.nwr .swt[data-f=%s][aria-checked=true]' % f) for f in NEWF), 'what is on must stand in both places'
+    assert len(p.query_selector_all('.nwr .nwrh')) >= 3
     assert val("SELECT COUNT(*) FROM meta WHERE k LIKE 'f\\_%' ESCAPE '\\' AND v='1'") == len(NEWF)
     g.clean()
     # shortcuts: written in the settings, used in the visit

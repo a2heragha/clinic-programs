@@ -50,14 +50,19 @@
     const seen = localStorageGet('newsSeen') || '';
     const st = d.bktest || {};
     const bk = f => f.id !== 'bktest' || !f.on ? '' : `<div class="nwst">${st.t ? (st.ok ? `✅ فُحصت ${at(new Date(st.t * 1000 - new Date().getTimezoneOffset() * 6e4).toISOString())}: النسخة سليمة وتصلح للاسترجاع — ${st.patients} مريض، ${st.visits} زيارة` : '⚠️ ' + esc(st.error || '')) : 'لم تُفحص بعد'} <button class="small" data-bk>افحصها الآن</button></div>`;
-    const row = f => `<div class="nw${f.on ? ' on' : ''}"><span class="nwi">${f.icon}</span><div class="nwt"><b>${esc(f.ar)}</b>${f.date > seen ? ' <span class="nwn">جديد</span>' : ''}<small dir="ltr">${esc(f.en)}</small>
+    const swt = f => `<button class="swt" role="switch" aria-checked="${f.on ? 'true' : 'false'}" data-f="${f.id}" data-key="${esc(f.key || 'f_' + f.id)}" title="${f.on ? 'إيقاف' : 'تفعيل'}"><i></i><span>${f.on ? 'مفعّلة' : 'تفعيل'}</span></button>`;
+    const row = f => `<div class="nw${f.on ? ' on' : ''}"><span class="nwi">${f.icon}</span><div class="nwt"><b>${esc(f.ar)}</b>${f.rel > seen ? ' <span class="nwn">جديد</span>' : ''}<small dir="ltr">${esc(f.en)}</small>
         <p>${esc(f.text)}</p><div class="nww">${esc(f.where || '')}${f.on && f.tab ? ` <button class="link" data-open="${f.tab}">فتح</button>` : ''}</div>${bk(f)}</div>
-        <button class="swt" role="switch" aria-checked="${f.on ? 'true' : 'false'}" data-f="${f.id}" data-key="${esc(f.key || 'f_' + f.id)}" title="${f.on ? 'إيقاف' : 'تفعيل'}"><i></i><span>${f.on ? 'مفعّلة' : 'تفعيل'}</span></button></div>`;
+        ${swt(f)}</div>`;
+    // what is on: listed on top with its switch — and it stays in its release below as well
+    const act = d.features.filter(f => f.on), mini = f => `<div class="nwm"><span class="nwi">${f.icon}</span><div><b>${esc(f.ar)}</b> <span class="nww">${esc(f.where || '')}</span></div>${f.tab ? `<button class="small" data-open="${f.tab}">فتح</button>` : '<span></span>'}${swt(f)}</div>`;
+    const rel = (r, i) => { const fs = d.features.filter(f => f.rel === r.id);
+      return `<section class="nwr"><div class="nwrh"><b>إصدار ${dmy(r.date)}</b>${r.name ? `<span>${esc(r.name)}</span>` : ''}${i ? '' : '<span class="nwn">الأحدث</span>'}<span class="sp"></span><small>${[fs.length ? (fs.length === 1 ? 'ميزة واحدة' : fs.length + (fs.length < 11 ? ' ميزات' : ' ميزة')) : '', (r.fixes || []).length ? 'تصحيحات' : ''].filter(Boolean).join(' · ')}</small></div>
+        ${fs.length ? `<div class="nwl">${fs.map(row).join('')}</div>` : ''}${(r.fixes || []).length ? `<div class="nwfx"><b>تصحيحات — تعمل للجميع</b><ul>${r.fixes.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}</section>`; };
     pane.innerHTML = card("What's new · ما الجديد", `<div class="nwpage" dir="rtl">
       <p class="muted">كل ميزة جديدة تصل <b>مطفأة</b>. فعّل ما تريد، وأوقفه متى شئت — ما سُجّل لا يُحذف عند الإيقاف. الاختيار واحد لكل أجهزة العيادة.</p>
-      <div class="nwl">${d.features.map(row).join('')}</div>
-      <h3 style="margin-top:18px">تصحيحات — تعمل للجميع</h3>
-      ${d.fixes.map(x => `<div class="nwfx"><b>${dmy(x.date)}</b><ul>${x.items.map(i => `<li>${esc(i)}</li>`).join('')}</ul></div>`).join('')}</div>`, ' style="max-width:900px"');
+      ${act.length ? `<div class="nwact"><b>المفعّلة عندك (${act.length})</b>${act.map(mini).join('')}</div>` : ''}
+      ${d.releases.map(rel).join('')}</div>`, ' style="max-width:900px"');
     localStorageSet('newsSeen', L.news || ''); badge();
     $$('.swt', pane).forEach(b => b.onclick = () => once('swt' + b.dataset.f, async () => {
       const v = b.getAttribute('aria-checked') !== 'true';

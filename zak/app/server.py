@@ -1482,7 +1482,7 @@ def lists(conn, user):
         out['diagnoses'] = [r[0] for r in conn.execute('SELECT name FROM diagnoses ORDER BY uses DESC, name')]
         out['templates'] = [dict(r, lines=json.loads(r['lines'] or '[]')) for r in conn.execute('SELECT * FROM rx_templates ORDER BY name')]
         out['labreq'] = vocab(conn, 'labreq')
-        out['news'] = max([x.get('date') or '' for x in newfeats.FEATS.values()] or [''])
+        out['news'] = max([x.get('rel') or '' for x in newfeats.FEATS.values()] or [''])
         out['users'] = [dict(id=r['id'], name=r['name'], role=r['role'], active=r['active']) for r in conn.execute('SELECT * FROM users ORDER BY role, name')]
     return out
 

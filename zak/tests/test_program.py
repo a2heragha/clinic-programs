@@ -193,7 +193,8 @@ def switch(*names, v='1'):
 def test_new_features_are_off():
     n = ok(C['d'].get('news'))
     assert len(n['features']) >= 17 and not any(f['on'] for f in n['features']), n['features']
-    assert all(f['ar'] and f['text'] and f['en'] and f['date'] for f in n['features']) and n['fixes']
+    rel = [r['id'] for r in n['releases']]
+    assert all(f['ar'] and f['text'] and f['en'] and f['rel'] in rel for f in n['features']) and rel == sorted(rel, reverse=True) and len(set(rel)) == len(rel), rel
     assert C['s'].get('news')[0] == 403
     p = new('ميزات مطفأة', phone='07701110000')
     v = ok(C['d'].post('visit', {'patient_id': p, 'complaint': 'first text', 'plan': 'x'}))['id']
