@@ -33,11 +33,13 @@ jobs:
           $bad = 0
           function Look($p) {
             $o = & $mp -Scan -ScanType 3 -File $p -DisableRemediation 2>&1 | Out-String
-            if ($LASTEXITCODE -ne 0) { Write-Host "!!! $p"; Write-Host $o; $script:bad++ } else { Write-Host "clean  $p" }
+            if ($LASTEXITCODE -ne 0) { Write-Host "::error title=found::$p $(($o -replace '\s+', ' ').Substring(0, [Math]::Min(700, ($o -replace '\s+', ' ').Length)))"; $script:bad++ } else { Write-Host "clean  $p" }
           }
           # the check itself must be able to find something: the harmless test text of all antiviruses
           Set-Content "$d\eicar.txt" ('X5O!P%@AP[4\PZX54(P^)7CC)7}$' + 'EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*') -NoNewline
           & $mp -Scan -ScanType 3 -File "$d\eicar.txt" -DisableRemediation; Write-Host "test text: exit $LASTEXITCODE (2 = found)"
+          $st = Get-MpComputerStatus
+          Write-Host "::notice title=scanner::test text exit $LASTEXITCODE (2 = found) · signatures $($st.AntivirusSignatureVersion) of $($st.AntivirusSignatureLastUpdated) · mode $($st.AMRunningMode) · live $($st.RealTimeProtectionEnabled)"
           foreach ($u in 'https://github.com/a2heragha/clinic-programs/raw/dl-pc/FahuYashfin-PC.zip', 'https://github.com/a2heragha/clinic-programs/raw/dl-apk/FahuYashfin.apk') {
             $f = "$d\" + $u.Split('/')[-1]
             Invoke-WebRequest $u -OutFile $f
@@ -49,4 +51,24 @@ jobs:
           Get-ChildItem "$d\pc" -Recurse -File | ForEach-Object { Look $_.FullName }
           Get-MpThreatDetection | Format-List ThreatID, Resources, InitialDetectionTime
           Get-MpThreat | Format-List ThreatName, SeverityID, Resources
+          # as in a clinic: live protection with Microsoft's cloud on, the program unpacked as «from the internet» and started
+          Set-MpPreference -DisableRealtimeMonitoring $false -MAPSReporting Advanced -SubmitSamplesConsent SendAllSamples -CloudBlockLevel High -DisableIOAVProtection $false -DisableScriptScanning $false -DisableBehaviorMonitoring $false
+          Start-Sleep 5
+          Invoke-WebRequest 'https://github.com/a2heragha/clinic-programs/raw/dl-pc/FahuYashfin-PC.zip' -OutFile "$d\live.zip"
+          Set-Content "$d\live.zip" -Stream Zone.Identifier "[ZoneTransfer]`nZoneId=3`nHostUrl=https://github.com/"
+          Expand-Archive "$d\live.zip" "$d\live"
+          $a = "$d\live\FahuYashfin"
+          Get-ChildItem $a -Recurse -File | ForEach-Object { Set-Content -LiteralPath $_.FullName -Stream Zone.Identifier "[ZoneTransfer]`nZoneId=3" }
+          Remove-Item "$env:USERPROFILE\Desktop\*.lnk" -ErrorAction SilentlyContinue
+          Set-Content "$a\config.json" '{"port": 8090, "clinic_token": "x", "sb_url": "http://127.0.0.1:9/supabase.co/x"}'
+          $env:FY_SB_URL = 'http://127.0.0.1:9/supabase.co/x'
+          $q = Start-Process "$a\python\python.exe" -ArgumentList "`"$a\app\server.py`"", '--no-browser' -PassThru -RedirectStandardOutput "$d\out.txt" -RedirectStandardError "$d\err.txt"
+          Start-Sleep 60
+          $l = (Get-ChildItem "$env:USERPROFILE\Desktop\*.lnk" -ErrorAction SilentlyContinue | ForEach-Object Name) -join ','
+          Write-Host "::notice title=started::running $(-not $q.HasExited) · desktop: $l · live protection $((Get-MpComputerStatus).RealTimeProtectionEnabled)"
+          Get-Content "$d\out.txt", "$d\err.txt" -ErrorAction SilentlyContinue | Select-Object -Last 25
+          foreach ($t in Get-MpThreat) { if ($t.ThreatName -notmatch 'EICAR') { $bad++; Write-Host "::error title=live::$($t.ThreatName) $($t.Resources -join ' ')" } }
+          if (-not (Test-Path "$d\live.zip")) { $bad++; Write-Host '::error title=live::the package was taken away' }
+          Stop-Process -Id $q.Id -Force -ErrorAction SilentlyContinue
+          Write-Host "::notice title=result::$bad found"
           if ($bad) { Write-Host "$bad found"; exit 1 }
