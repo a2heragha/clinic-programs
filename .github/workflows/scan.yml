@@ -17,7 +17,7 @@ permissions:
 jobs:
   scan:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - name: Scan
         shell: pwsh
@@ -27,7 +27,8 @@ jobs:
           Get-MpPreference | Select-Object ExclusionPath, DisableRealtimeMonitoring | Format-List
           foreach ($x in (Get-MpPreference).ExclusionPath) { Remove-MpPreference -ExclusionPath $x -ErrorAction SilentlyContinue }
           $mp = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
-          & $mp -SignatureUpdate
+          $u = Start-Process $mp -ArgumentList '-SignatureUpdate' -PassThru -NoNewWindow
+          if (-not $u.WaitForExit(240000)) { $u.Kill() }                    # (Microsoft's update sometimes never ends)
           Get-MpComputerStatus | Select-Object AMRunningMode, AntivirusEnabled, RealTimeProtectionEnabled, AntivirusSignatureVersion, AntivirusSignatureLastUpdated | Format-List
           $d = 'C:\fyscan'; New-Item -ItemType Directory $d | Out-Null
           $bad = 0
@@ -43,7 +44,7 @@ jobs:
           foreach ($u in 'https://github.com/a2heragha/clinic-programs/raw/dl-pc/FahuYashfin-PC.zip', 'https://github.com/a2heragha/clinic-programs/raw/dl-apk/FahuYashfin.apk') {
             $f = "$d\" + $u.Split('/')[-1]
             Invoke-WebRequest $u -OutFile $f
-            Get-FileHash $f | Format-List
+            Write-Host "::notice title=file::$($u.Split('/')[-1]) $((Get-FileHash $f).Hash.ToLower())"
             Look $f
           }
           Expand-Archive "$d\FahuYashfin-PC.zip" "$d\pc"
