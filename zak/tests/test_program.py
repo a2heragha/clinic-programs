@@ -3,7 +3,7 @@
 (power cut, damaged files, the icon clicked twice, another program on the port).   python test_program.py [test name …]"""
 import base64, datetime, os, signal, socket, sqlite3, subprocess, sys, threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from prog import Client, Prog, run, wait_for
+from prog import APP, Client, Prog, run, wait_for
 
 P = Prog('one', 8811)
 C = {}
@@ -468,6 +468,32 @@ def test_icon_clicked_twice():
     assert P.up() and P.proc.poll() is None, 'the first one must go on'
 
 
+def test_what_is_asked_of_windows():
+    """the desktop's icon and the program's own browser window, without PowerShell"""
+    src = ''.join(open(os.path.join(APP, f), encoding='utf-8').read() for f in os.listdir(APP) if f.endswith('.py'))
+    assert "'powershell'" not in src and 'EncodedCommand' not in src
+    if os.name != 'nt':
+        return
+    sys.path.insert(0, APP)
+    import winos
+    d = os.path.join(P.root, 'مجلد العيادة')
+    os.makedirs(d, exist_ok=True)
+    bat, lnk = os.path.join(d, 'تشغيل فهو يشفين.bat'), os.path.join(d, 'فهو يشفين.lnk')
+    open(bat, 'w').write('@echo off\r\necho started> "%~dp0started.txt"\r\n')
+    winos.shortcut(lnk, bat, d, os.path.join(APP, 'static', 'icon.ico'))
+    os.startfile(lnk)
+    wait_for(lambda: os.path.exists(os.path.join(d, 'started.txt')), 20, what='the icon to start the program')
+    assert os.path.isdir(winos.desktop()), winos.desktop()
+    q = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)', os.path.join(d, 'Browser-Profile')])
+    exe = os.path.basename(sys.executable).lower()
+    me = wait_for(lambda: winos.processes((exe,), os.path.join(d, 'browser-profile')), 10, what='the command line to be read')
+    assert q.pid in me or len(me) == 1, (q.pid, me)               # (a virtual environment starts the real Python as another process)
+    assert not winos.processes(('chrome.exe',), os.path.join(d, 'browser-profile'))
+    for pid in me:
+        winos.end(pid)
+    assert q.wait(10) is not None
+
+
 def test_restart_itself():
     """the update button's restart: the new program takes over from the old one"""
     code = ("import sys, os; sys.argv=['app/server.py']; sys.path.insert(0,'app'); import subprocess, time\n"
@@ -525,7 +551,7 @@ def test_no_errors_were_logged():
 TESTS = [test_first_start, test_localhost_both_addresses, test_patient_and_numbers, test_visit_saves_only_changes, test_sugar_in_the_lab_chart_once,
          test_follow_up_and_delete, test_appointments, test_deleted_patient, test_merge, test_files, test_lab_tests_stay_deleted, test_new_features_are_off, test_recycle_bin, test_record_of_changes, test_secretary_permissions,
          test_requests_without_a_result, test_waiting_time_and_home_readings, test_monthly_report_and_backup_test, test_backup_of_an_older_version_put_back, test_prescription_code, test_every_page_answers,
-         test_many_at_once, test_closed_page_is_not_an_error, test_icon_clicked_twice, test_restart_itself, test_damaged_settings_file, test_backup,
+         test_many_at_once, test_closed_page_is_not_an_error, test_icon_clicked_twice, test_what_is_asked_of_windows, test_restart_itself, test_damaged_settings_file, test_backup,
          test_no_errors_were_logged]
 if __name__ == '__main__':
     try:

@@ -191,14 +191,9 @@ def desktop_shortcut():
     bat = os.path.join(ROOT, 'تشغيل فهو يشفين.bat')
     if os.path.exists(mark) or not os.path.exists(bat):
         return
-    import base64, subprocess
-    ico = os.path.join(HERE, 'static', 'icon.ico')
-    q = lambda x: "'" + x.replace("'", "''") + "'"
-    ps = ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Desktop')+'\\فهو يشفين.lnk');"
-          "$s.TargetPath=%s;$s.WorkingDirectory=%s;$s.IconLocation=%s;$s.Save()" % (q(bat), q(ROOT), q(ico)))
     try:
-        subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand',
-                        base64.b64encode(ps.encode('utf-16-le')).decode()], timeout=30, creationflags=0x08000000)
+        import winos
+        winos.shortcut(os.path.join(winos.desktop(), 'فهو يشفين.lnk'), bat, ROOT, os.path.join(HERE, 'static', 'icon.ico'))
         os.makedirs(os.path.dirname(mark), exist_ok=True)
         open(mark, 'w').write('1')
     except Exception as e:
@@ -2716,13 +2711,10 @@ def close_browser():
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except Exception:
             pass
-    prof = os.path.join(ROOT, 'data', 'browser-profile').replace("'", "''")   # opened earlier / by another start
-    ps = ("Get-CimInstance Win32_Process -Filter \"Name='chrome.exe' or Name='msedge.exe'\" | "
-          "Where-Object { $_.CommandLine -and $_.CommandLine.Contains('%s') } | "
-          "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" % prof)
-    try:
-        subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-Command', ps], timeout=20, creationflags=NOWIN,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:                                              # opened earlier / by another start
+        import winos
+        for pid in winos.processes(('chrome.exe', 'msedge.exe'), os.path.join(ROOT, 'data', 'browser-profile')):
+            winos.end(pid)
     except Exception as e:
         try:
             errlog.log('close', 'browser window not closed: %s' % e)

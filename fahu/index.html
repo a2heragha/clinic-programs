@@ -30,6 +30,7 @@ h2{font-size:21px;color:var(--a);margin-bottom:10px;display:flex;align-items:cen
 .dl{display:grid;gap:10px}
 .btn{display:flex;align-items:center;gap:14px;text-decoration:none;color:#fff;border-radius:16px;padding:15px 16px;background:linear-gradient(135deg,var(--a),var(--a3));box-shadow:0 6px 16px rgba(13,92,99,.25)}
 .btn.m{background:linear-gradient(135deg,#1f3b57,#2f6690)}
+.btn.w{background:linear-gradient(135deg,#7a4b12,#a9691c)}
 .btn .ic{width:44px;height:44px;border-radius:12px;background:rgba(255,255,255,.18);display:grid;place-items:center;flex:none}
 .btn b{display:block;font-size:19px}.btn span{font-size:14px;opacity:.9}
 .code{margin-top:4px;border:2px dashed #e0b84a;background:var(--goldbg);border-radius:14px;padding:11px 14px;display:flex;justify-content:space-between;align-items:center}
@@ -220,8 +221,9 @@ footer b{color:var(--a)}
     <div class="dl">
       <a class="btn" id="pcLink" href="#"><span class="ic"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg></span><span><b>إصدار الحاسبة</b><span>Windows 10 / 11 — ملف ZIP واحد</span></span></a>
       <a class="btn m" id="phLink" href="#"><span class="ic"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg></span><span><b>إصدار الموبايل</b><span>Android — تطبيق APK</span></span></a>
+      <a class="btn w" data-only="internal oncology" href="../web/"><span class="ic"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg></span><span><b>من المتصفح بلا تنزيل</b><span>هواوي وآيفون، أو حاسبة ترفض التنزيل</span></span></a>
     </div>
-    <p class="note">افتح رابط الحاسبة من الحاسبة نفسها، ورابط الموبايل من الهاتف.</p>
+    <p class="note">افتح رابط الحاسبة من الحاسبة نفسها، ورابط الموبايل من الهاتف.<span data-only="internal oncology"> إذا رفض المتصفح أو مضاد الفيروسات ملف الحاسبة، فافتح البرنامج من المتصفح مباشرة.</span></p>
   </section>
 
   <footer>للمساعدة والأرقام السرية: <b>د. أزهر مازن</b></footer>

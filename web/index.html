@@ -149,7 +149,7 @@ button.q{background:rgba(255,255,255,.18);color:#fff}
       await start();
     } catch (e) {
       console.error(e);
-      const off = navigator.onLine === false || /fetch|network|load failed|GitHub|damaged/i.test(String(e));
+      const off = navigator.onLine === false || (!/ServiceWorker/i.test(String(e)) && /fetch|network|load failed|GitHub|damaged/i.test(String(e)));
       show(off ? 'تعذّر التنزيل — تأكد من الإنترنت.' : 'تعذّر فتح البرنامج في هذا المتصفح.', [['إعادة المحاولة', reload]],
         off ? '' : 'افتح الرابط في متصفح الهاتف نفسه (لا من داخل واتساب أو تلغرام)، وليس في نافذة خاصة.<br><span dir="ltr" style="font-size:12px;opacity:.8">' + esc(e) + '</span>');
     }

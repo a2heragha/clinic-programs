@@ -6,7 +6,7 @@
        middle never leaves half of a change
    The worker asks with synchronous requests (/__k/…): no special headers are needed, so GitHub Pages can hold this page. */
 importScripts('lib.js');
-const LOADER = 'fy-loader-1';                                   // changed together with the files below
+const LOADER = 'fy-loader-2';                                   // changed together with the files below
 const OWN = ['./', 'lib.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 const BASE = new URL('./', self.location).pathname, APP = BASE + 'app', K = BASE + '__k/';
 const bc = new BroadcastChannel('fy-web');
