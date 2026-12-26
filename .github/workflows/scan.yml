@@ -1,0 +1,52 @@
+name: Antivirus (Windows Defender)
+# the files the clinics download, looked at by Windows Defender with today's signatures; every part by itself too
+on:
+  push:
+    branches: [main, try]
+    paths: ['.github/workflows/scan.yml', 'shared/pc/**']
+  workflow_run:
+    workflows: ['PC package (فهو يشفين)']
+    types: [completed]
+  schedule:
+    - cron: '20 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: Scan
+        shell: pwsh
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          Set-Service WinDefend -StartupType Automatic -ErrorAction SilentlyContinue; Start-Service WinDefend -ErrorAction SilentlyContinue
+          Get-MpPreference | Select-Object ExclusionPath, DisableRealtimeMonitoring | Format-List
+          foreach ($x in (Get-MpPreference).ExclusionPath) { Remove-MpPreference -ExclusionPath $x -ErrorAction SilentlyContinue }
+          $mp = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+          & $mp -SignatureUpdate
+          Get-MpComputerStatus | Select-Object AMRunningMode, AntivirusEnabled, RealTimeProtectionEnabled, AntivirusSignatureVersion, AntivirusSignatureLastUpdated | Format-List
+          $d = 'C:\fyscan'; New-Item -ItemType Directory $d | Out-Null
+          $bad = 0
+          function Look($p) {
+            $o = & $mp -Scan -ScanType 3 -File $p -DisableRemediation 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 0) { Write-Host "!!! $p"; Write-Host $o; $script:bad++ } else { Write-Host "clean  $p" }
+          }
+          # the check itself must be able to find something: the harmless test text of all antiviruses
+          Set-Content "$d\eicar.txt" ('X5O!P%@AP[4\PZX54(P^)7CC)7}$' + 'EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*') -NoNewline
+          & $mp -Scan -ScanType 3 -File "$d\eicar.txt" -DisableRemediation; Write-Host "test text: exit $LASTEXITCODE (2 = found)"
+          foreach ($u in 'https://github.com/a2heragha/clinic-programs/raw/dl-pc/FahuYashfin-PC.zip', 'https://github.com/a2heragha/clinic-programs/raw/dl-apk/FahuYashfin.apk') {
+            $f = "$d\" + $u.Split('/')[-1]
+            Invoke-WebRequest $u -OutFile $f
+            Get-FileHash $f | Format-List
+            Look $f
+          }
+          Expand-Archive "$d\FahuYashfin-PC.zip" "$d\pc"
+          Look "$d\pc"
+          Get-ChildItem "$d\pc" -Recurse -File | ForEach-Object { Look $_.FullName }
+          Get-MpThreatDetection | Format-List ThreatID, Resources, InitialDetectionTime
+          Get-MpThreat | Format-List ThreatName, SeverityID, Resources
+          if ($bad) { Write-Host "$bad found"; exit 1 }
