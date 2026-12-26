@@ -334,7 +334,7 @@ def newest_backup():
     return max(fs, key=os.path.getmtime) if fs else None
 
 
-def backup_test():
+def backup_test(again=False):
     """a rehearsal of a restore: the newest copy is copied aside, opened, checked page by page and counted"""
     out, f, tmp = {'t': int(time.time())}, newest_backup(), None
     try:
@@ -362,6 +362,8 @@ def backup_test():
         finally:
             live.close()
         if out['now_patients'] > 20 and out['patients'] < out['now_patients'] * 0.8:
+            if not again and any(p != f for p in S.do_backup('check')):        # many arrived since that copy was made (a new device, an import): a new copy is judged
+                return backup_test(again=True)
             raise ValueError('النسخة ناقصة: فيها %d مريضاً وفي البرنامج %d' % (out['patients'], out['now_patients']))
         out['ok'] = True
     except Exception as e:

@@ -132,6 +132,7 @@ def test_deleted_patient():
     assert C['d'].post('visit', {'patient_id': pid})[0] == 410
     assert C['d'].post('lab', {'patient_id': pid, 'code': 'RBS', 'value': 120})[0] == 410
     assert C['s'].post('weight', {'patient_id': pid, 'weight': 80})[0] == 410
+    assert C['s'].post('appt', {'patient_id': pid, 'name': 'محذوف اختبار', 'date': day(4)})[0] == 410
 
 
 def test_merge():
@@ -364,6 +365,11 @@ def test_monthly_report_and_backup_test():
     r = ok(C['d'].post('backup_test'))
     assert r['ok'] and r['patients'] == r['now_patients'] > 0, r
     assert ok(C['d'].get('health'))['bktest']['ok']
+    many = [new('بعد النسخة %d' % i) for i in range(r['patients'] + 25)]             # an import after the copy: not «the copy is incomplete»
+    r = ok(C['d'].post('backup_test'))
+    assert r['ok'] and r['patients'] == r['now_patients'], r
+    for i in many:
+        ok(C['d'].delete('patient/%d' % i))
     f = max((os.path.join(P.path('backups'), f) for f in os.listdir(P.path('backups')) if f.endswith('.db')), key=os.path.getmtime)
     with open(f, 'r+b') as x:                                                     # a damaged copy is noticed
         x.seek(5000)

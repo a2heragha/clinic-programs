@@ -1359,6 +1359,8 @@ def save_appt(conn, aid, b, user):
         if dup:
             raise ApiError('This patient already has an appointment on %s (%s). One appointment per patient per day.'
                            % (d0, (dup['time'] or 'no time')))
+    if f.get('patient_id') and not conn.execute('SELECT 1 FROM patients WHERE id=?', (f['patient_id'],)).fetchone():
+        raise gone('patient')
     if aid is None:
         d = f.get('date') or today()
         seq = conn.execute('SELECT COALESCE(MAX(seq),0)+1 FROM appointments WHERE date=?', (d,)).fetchone()[0]
