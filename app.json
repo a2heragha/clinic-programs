@@ -1,0 +1,49 @@
+{
+ "id": "ec6437e67fba4656",
+ "sha": "791a0436b85ecb88dc7397fdc48aadc42af2a01c",
+ "when": "2026-12-26T13:51:11Z",
+ "files": {
+  "app.zip": {
+   "at": "app-a171a9360d.zip",
+   "sha": "a171a9360d038e6f90121ec5a32fbd4e5f2153e3cd961230323a560765c16fb8",
+   "size": 665470,
+   "type": "application/zip"
+  },
+  "worker.js": {
+   "at": "worker-171529cafc.js",
+   "sha": "171529cafc7230816da6fa2332c835a3325ebe2a5129a10fa3aa64acdd5a7783",
+   "size": 10493,
+   "type": "text/javascript"
+  },
+  "python_stdlib.zip": {
+   "at": "std-79a333d2f4.zip",
+   "sha": "79a333d2f4fb73328e59bcd0abb1ae6d395dcecd87e128643ec263523df054ff",
+   "size": 4467618,
+   "type": "application/zip"
+  },
+  "pyodide.mjs": {
+   "py": "314.0.8/pyodide.mjs",
+   "sha": "1bb8cc14f9405aaa7cd4e00c12edd0a8539de9cc026618d6ee5a9663f367dc70",
+   "size": 17758,
+   "type": "text/javascript"
+  },
+  "pyodide.asm.mjs": {
+   "py": "314.0.8/pyodide.asm.mjs",
+   "sha": "22514b8be6980e28a02c8b1d6387ce8dfe666fc4edf8d547cff5dce29ff4d972",
+   "size": 1250259,
+   "type": "text/javascript"
+  },
+  "pyodide.asm.wasm": {
+   "py": "314.0.8/pyodide.asm.wasm",
+   "sha": "e14d49ceca9b4a0e274ea918f3a898de2d3880b6e5573a6cfe1a2267ecc70329",
+   "size": 9597892,
+   "type": "application/wasm"
+  },
+  "pyodide-lock.json": {
+   "py": "314.0.8/pyodide-lock.json",
+   "sha": "5dc2fc119108bc148c7457dc86e7675b5c87e1cafd420b9c34c1eaef7b36c010",
+   "size": 119077,
+   "type": "application/json"
+  }
+ }
+}
