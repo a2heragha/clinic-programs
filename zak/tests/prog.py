@@ -162,5 +162,7 @@ def run(tests, only=None):
             print('FAIL  %-42s %5.1f s' % (t.__name__, time.time() - t0), flush=True)
             traceback.print_exc()
             sys.stderr.flush()
+            if os.environ.get('GITHUB_ACTIONS'):               # readable on the run's page without opening the log
+                print('::error title=%s::%s' % (t.__name__, traceback.format_exc()[-1500:].replace('%', '%25').replace('\r', '').replace('\n', '%0A')), flush=True)
     print('%d test(s) failed' % bad if bad else 'all passed', flush=True)
     return bad
