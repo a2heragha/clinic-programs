@@ -550,7 +550,8 @@ def test_backup():
 
 
 def test_no_errors_were_logged():
-    e = [x for x in P.errors() if not x.startswith(('lost:', 'server: POST /api/lab', 'server: POST /api/file'))]
+    e = [x for x in P.errors() if not x.startswith(('lost:', 'server: POST /api/lab', 'server: POST /api/file'))
+         and not (x.startswith('backup: The test of the backup failed') and ('malformed' in x or 'تالفة' in x))]          # (the copy this test damaged)
     assert not e, '\n'.join(e)
 
 
