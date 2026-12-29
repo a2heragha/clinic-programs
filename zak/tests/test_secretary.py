@@ -130,7 +130,19 @@ def test_new_appointment():
     assert g.input_value('#fp') == '07701112223' and g.input_value('#fa') == '34' and 'مسجّل' in g.inner_text('#fl')
     assert 'نور الهدى' in g.inner_text('#slots [data-t="17:00"]') and 'عمر خالد' in g.inner_text('#slots [data-t="16:15"]') and '4:20' in g.inner_text('#slots [data-t="16:15"]')
     assert 'العصر' in g.inner_text('#slots [data-t="16:45"]') and g.locator('#tfree button').first.get_attribute('data-t') == '17:15'
+    q = g.locator('#slots button')                                           # from the hour of the day's first one (4:00) to the hour of its last (7:00)
+    assert q.first.get_attribute('data-t') == '16:00' and q.last.get_attribute('data-t') == '19:45' and q.count() == 16
     shot(g, '4_free')
+    g.click('#tear')
+    assert q.first.get_attribute('data-t') == '15:00'
+    g.click('#fday [data-d="%s"]' % D(1))                                   # tomorrow: one appointment, at five
+    assert (q.first.get_attribute('data-t'), q.last.get_attribute('data-t')) == ('17:00', '17:45')
+    g.click('#fday [data-d="%s"]' % D(5))                                   # nobody yet: the hours of the other days
+    assert (q.first.get_attribute('data-t'), q.last.get_attribute('data-t')) == ('16:00', '19:45')
+    g.click('#fday [data-d="%s"]' % D(0))
+    g.locator('#tbox').scroll_into_view_if_needed()
+    g.evaluate("document.querySelector('#fday').scrollIntoView()")
+    shot(g, '4_grid')
     g.click('#slots [data-t="17:00"]')
     assert 'تضارب مع: نور الهدى' in g.inner_text('#fc') and g.locator('#slots .on .cf').count() == 1                        # Dr. Ali has somebody at five
     shot(g, '4_new')
@@ -208,7 +220,7 @@ def test_without_internet_nothing_is_lost():
     card('نور الهدى').locator('[data-s=arrived]').click()
     g.click('#add')
     g.fill('#fn', 'مراجع بلا إنترنت')
-    g.click('#tper [data-p="3"]')
+    g.click('#tlat')
     g.click('#slots [data-t="20:00"]')
     g.click('#fsave')
     assert card('مراجع بلا إنترنت').is_visible()
@@ -230,7 +242,7 @@ def test_unfinished_one_comes_back():
     g = X['g']
     g.click('#add')
     g.fill('#fn', 'لم يكتمل')
-    g.click('#tper [data-p="3"]')
+    g.click('#tlat')
     g.click('#slots [data-t="21:00"]')
     ctx = g.context
     g.close()
