@@ -41,7 +41,7 @@ jobs:
           & $mp -Scan -ScanType 3 -File "$d\eicar.txt" -DisableRemediation; Write-Host "test text: exit $LASTEXITCODE (2 = found)"
           $st = Get-MpComputerStatus
           Write-Host "::notice title=scanner::test text exit $LASTEXITCODE (2 = found) · signatures $($st.AntivirusSignatureVersion) of $($st.AntivirusSignatureLastUpdated) · mode $($st.AMRunningMode) · live $($st.RealTimeProtectionEnabled)"
-          foreach ($u in 'https://github.com/a2heragha/clinic-programs/raw/dl-pc/FahuYashfin-PC.zip', 'https://github.com/a2heragha/clinic-programs/raw/dl-apk/FahuYashfin.apk') {
+          foreach ($u in 'https://github.com/a2heragha/clinic-programs/raw/dl-pc/FahuYashfin-PC.zip', 'https://github.com/a2heragha/clinic-programs/raw/dl-apk/FahuYashfin.apk', 'https://github.com/a2heragha/clinic-programs/raw/dl-apk-dental/Asnan.apk') {
             $f = "$d\" + $u.Split('/')[-1]
             Invoke-WebRequest $u -OutFile $f
             Write-Host "::notice title=file::$($u.Split('/')[-1]) $((Get-FileHash $f).Hash.ToLower())"
@@ -102,7 +102,8 @@ jobs:
           mkdir /tmp/s && cd /tmp/s
           curl -fsSLO https://github.com/a2heragha/clinic-programs/raw/dl-pc/FahuYashfin-PC.zip
           curl -fsSLO https://github.com/a2heragha/clinic-programs/raw/dl-apk/FahuYashfin.apk
-          unzip -q FahuYashfin-PC.zip -d pc && unzip -q FahuYashfin.apk -d apk
+          curl -fsSLO https://github.com/a2heragha/clinic-programs/raw/dl-apk-dental/Asnan.apk
+          unzip -q FahuYashfin-PC.zip -d pc && unzip -q FahuYashfin.apk -d apk && unzip -q Asnan.apk -d apk2
           clamscan -r --infected --detect-pua=yes --heuristic-alerts=yes --max-filesize=200M --max-scansize=400M . | tee /tmp/r.txt || true
           grep FOUND /tmp/r.txt | sort -u | head -20 | while read -r l; do echo "::error title=clamav::$l"; done
           echo "::notice title=clamav::$(grep -E 'Known viruses|Infected|Scanned files' /tmp/r.txt | tr '\n' ' ')"

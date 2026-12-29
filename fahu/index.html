@@ -99,7 +99,7 @@ footer b{color:var(--a)}
       <li><b>اكتب رمز التفعيل</b><p>يُطلب مرة واحدة على كل جهاز، ويصلك من د. أزهر مع هذه الرسالة.</p>
         <div class="code"><span>رمز التفعيل</span><i>____-____</i></div></li>
       <li><b>ادخل برقمك السري</b><p>لكل شخص رقمه: <span data-only="oncology">لكل طبيب رقمه، وكل زيارة تُحفظ باسمه وتظهر في رأسها. </span>الأرقام يعطيها د. أزهر.</p></li>
-      <li><b>الهاتف</b><p><span data-only="internal oncology">ثبّت إصدار الموبايل من الرابط في الأسفل، ثم نفس رمز التفعيل ورقمك السري. لهواوي الحديث والآيفون استعمل زر «من المتصفح بلا تنزيل».</span><span data-only="dental">تطبيق الهاتف لعيادات الأسنان يرسله د. أزهر.</span></p></li>
+      <li><b>الهاتف</b><p><span data-only="internal oncology">ثبّت إصدار الموبايل من الرابط في الأسفل، ثم نفس رمز التفعيل ورقمك السري. لهواوي الحديث والآيفون استعمل زر «من المتصفح بلا تنزيل».</span><span data-only="dental">ثبّت «برنامج الأسنان» من الرابط في الأسفل (أيقونته هلال بداخله سن)، ثم اكتب نفس رمز التفعيل. وهو مستقل عن تطبيق «فهو يشفين» للأطباء، ويعمل الاثنان معاً على هاتف واحد.</span></p></li>
       <li><b>حاسبة ثانية؟</b><p>نفس الخطوات ونفس الرمز. الحاسبات والهاتف تعمل معاً في الوقت نفسه، وكل تعديل يصل إلى الجميع.</p></li>
     </ol>
   </section>
@@ -221,9 +221,10 @@ footer b{color:var(--a)}
     <div class="dl">
       <a class="btn" id="pcLink" href="#"><span class="ic"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg></span><span><b>إصدار الحاسبة</b><span>Windows 10 / 11 — ملف ZIP واحد</span></span></a>
       <a class="btn m" id="phLink" data-only="internal oncology" href="#"><span class="ic"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg></span><span><b>إصدار الموبايل</b><span>Android — تطبيق APK</span></span></a>
+      <a class="btn m" id="dnLink" data-only="dental" href="#"><span class="ic"><svg width="30" height="30" viewBox="40 60 400 390" fill="#fff"><path d="M246.3 80.3 A176 176 0 1 0 375.1 363.8 A156 156 0 1 1 246.3 80.3 Z"/><path d="M318 180 C301 167 285 157 266 159 C235 162 223 190 227 222 C230 246 240 258 244 282 C248 308 251 342 271 342 C293 342 289 282 318 282 C347 282 343 342 365 342 C385 342 388 308 392 282 C396 258 406 246 409 222 C413 190 401 162 370 159 C351 157 335 167 318 180 Z"/></svg></span><span><b>برنامج الأسنان للهاتف</b><span>Android — تطبيق APK</span></span></a>
       <a class="btn w" data-only="internal oncology" href="https://a2heragha.github.io/clinic-programs/web/"><span class="ic"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg></span><span><b>من المتصفح بلا تنزيل</b><span>هواوي وآيفون، أو حاسبة ترفض التنزيل</span></span></a>
     </div>
-    <p class="note">افتح رابط الحاسبة من الحاسبة نفسها.<span data-only="internal oncology"> ورابط الموبايل من الهاتف. إذا رفض المتصفح أو مضاد الفيروسات ملف الحاسبة، فافتح البرنامج من المتصفح مباشرة.</span></p>
+    <p class="note">افتح رابط الحاسبة من الحاسبة نفسها، ورابط الموبايل من الهاتف.<span data-only="internal oncology"> إذا رفض المتصفح أو مضاد الفيروسات ملف الحاسبة، فافتح البرنامج من المتصفح مباشرة.</span></p>
   </section>
 
   <footer>للمساعدة والأرقام السرية: <b>د. أزهر مازن</b></footer>
@@ -233,10 +234,12 @@ footer b{color:var(--a)}
 // the two download links (the same file for every clinic; the clinic comes from the activation code)
 const LINKS = {
   pc: 'https://github.com/a2heragha/clinic-programs/raw/dl-pc/FahuYashfin-PC.zip',
-  phone: 'https://github.com/a2heragha/clinic-programs/raw/dl-apk/FahuYashfin.apk'
+  phone: 'https://github.com/a2heragha/clinic-programs/raw/dl-apk/FahuYashfin.apk',
+  dental: 'https://github.com/a2heragha/clinic-programs/raw/dl-apk-dental/Asnan.apk'
 };
 document.getElementById('pcLink').href = LINKS.pc;
 document.getElementById('phLink').href = LINKS.phone;
+document.getElementById('dnLink').href = LINKS.dental;
 // version chooser: shows only what belongs to it; remembered; also from the link (#oncology)
 const seg = document.querySelectorAll('.seg button');
 function pick(v) {
