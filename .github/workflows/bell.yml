@@ -1,0 +1,16 @@
+name: Quick line (Realtime of the real server)
+on:
+  push:
+    branches: [try]
+    paths: ['zak/app/bell.py', 'zak/tests/live_bell.py', '.github/workflows/bell.yml']
+  workflow_dispatch:
+permissions: {contents: read}
+jobs:
+  bell:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - run: python zak/tests/live_bell.py
