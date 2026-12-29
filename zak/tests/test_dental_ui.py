@@ -9,6 +9,10 @@ from playwright.sync_api import sync_playwright                          # noqa:
 APP = os.path.join(os.path.dirname(os.path.dirname(HERE)), 'azher', 'app')
 T = datetime.date.today()
 D = lambda n: (T + datetime.timedelta(days=n)).isoformat()
+# the innermost elements without which the page would fit
+BLAME = '''w => { const o = [], sw = () => document.documentElement.scrollWidth; document.querySelectorAll('body *').forEach(e => { const d = e.style.cssText;
+  e.style.setProperty('display', 'none', 'important'); if (sw() <= w + 1) o.push(e); e.style.cssText = d; });
+  return o.filter(e => !o.some(x => x !== e && e.contains(x))).map(e => e.tagName + '#' + e.id + '.' + e.className).join(' '); }'''
 X, SHOTS = {}, os.environ.get('SHOTS')
 PAGES = ['home', 'today', 'new', 'debts', 'expenses', 'labs', 'report', 'review', 'settings']
 
@@ -70,15 +74,26 @@ def test_start():
 
 
 def test_every_page_every_width():
+    wide = []
+    c = X['c']                                                              # 29/12/2026, the debts slid sideways: long names, two phones in one box
+    for i, n in enumerate(('عبد الرحمن عبد القادر عبد الوهاب الطائي الموصلي', 'محمدعبدالرحمنعبدالقادرعبدالوهابالطائيالموصليالحسيني')):
+        q = X['long'] = ok(c.post('patient', {'name': n}))['id']
+        ok(c.put('patient/%d' % q, {'phone': '+964 770 123 4504 - 0770 123 4567 (الأب)', 'area': 'حي الزهور قرب جامع الصابرين'}))
+        ok(c.post('work', {'patient_id': q, 'date': T.isoformat(), 'tooth': 'UR 12345  UL 12345', 'work_type': 'Endo', 'doctor': 'Dhahi', 'price_orig': 12750, 'paid': 1250, 'details': 'Obturation of three canals, back to back restorations'}))
+        ok(c.post('appt', {'date': T.isoformat(), 'time': '19:00', 'patient_id': q, 'name': n, 'doctor': 'Dhahi', 'phone': '0770 123 4504 / 0751 999 8888', 'note': 'موعد طويل الملاحظة يحتاج أشعة قبل الحضور'}))
+        ok(c.post('expense', {'date': D(-1), 'item': n, 'amount': 12500, 'paid': 100, 'doctor': 'Mazin'}))
+        ok(c.post('labwork', {'date': D(-1), 'lab': 'مختبر الأمل الحديث للتعويضات', 'patient': n, 'amount': 12500, 'doctor': 'Dhahi'}))
     for phone, w, h in ((True, 390, 844), (True, 320, 640), (True, 820, 1180), (False, 1024, 768), (False, 1366, 768), (False, 1920, 1080)):
         g = page(phone, w, h)
-        for n in PAGES + ['p/%d' % X['p'], 'rx/%d' % X['p']]:
+        for n in PAGES + ['p/%d' % X['p'], 'rx/%d' % X['p'], 'p/%d' % X['long'], 'rx/%d' % X['long']]:
             go(g, '#/' + n)
-            sw = g.evaluate('() => document.documentElement.scrollWidth')
-            assert sw <= w + 1, '%s is %d wide on a screen of %d' % (n, sw, w)
+            sw = g.evaluate('() => Math.max(document.documentElement.scrollWidth, innerWidth)')      # (a phone widens its window to what does not fit)
+            if sw > w + 1:
+                wide.append('%s is %d wide on a screen of %d: %s' % (n, sw, w, g.evaluate(BLAME, w)))
             assert g.evaluate('() => document.documentElement.classList.contains("m")') == (w <= 900)
         clean(g)
         g.context.close()
+    assert not wide, '\n'.join(wide)
 
 
 def test_appointment_on_the_phone():
@@ -259,7 +274,7 @@ def test_on_the_computer():
     clean(g)
 
 
-TESTS = [test_start, test_every_page_every_width, test_appointment_on_the_phone, test_work_on_the_phone, test_a_planned_work_with_money_says_why, test_money_on_the_phone, test_on_the_computer]
+TESTS = [test_start, test_appointment_on_the_phone, test_work_on_the_phone, test_a_planned_work_with_money_says_why, test_money_on_the_phone, test_on_the_computer, test_every_page_every_width]
 if __name__ == '__main__':
     bad = 1
     try:
