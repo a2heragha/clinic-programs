@@ -43,6 +43,7 @@ main{padding:10px 12px 110px;max-width:720px;margin:0 auto}
 .card.cancelled .nm span{text-decoration:line-through}
 .pill{border:0;border-radius:999px;height:36px;padding:0 13px;font-size:14px;font-weight:700;color:#fff;flex:none;background:#64748b}.pill.arrived{background:#15803d}.pill.noshow{background:#c26a08}
 .pr{display:flex;align-items:center;gap:10px;color:var(--accent);font-size:14px;font-weight:600;margin:3px 4px 11px}.pr::before,.pr::after{content:"";flex:1;border-top:1px dashed #9cc5c6}
+.cf{width:19px;height:19px;fill:#fbbf24;stroke:#7c3a00;stroke-width:2;stroke-linejoin:round;stroke-linecap:round;vertical-align:-3px;flex:none}.slots button{position:relative}.slots .cf{position:absolute;top:3px;inset-inline-end:3px;width:17px;height:17px}.tm .cf{display:block;margin:2px auto 0}
 .up{font-size:13px;color:var(--amber);font-weight:600}.closed .up{color:#fcd34d}
 .empty{text-align:center;color:var(--muted);padding:46px 14px}.empty button{margin-top:14px;height:48px;padding:0 24px;border:0;border-radius:12px;background:var(--accent);color:#fff;font-weight:700}
 .sk{height:92px;border-radius:16px;margin-bottom:9px;background:#e2eaec}
@@ -118,6 +119,8 @@ const P = { menu: 'M4 7h16M4 12h16M4 17h16', find: 'M11 4a7 7 0 1 0 0 14 7 7 0 0
   call: 'M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a1.5 1.5 0 0 1-1.5 1.5A15 15 0 0 1 3.5 5.5 1.5 1.5 0 0 1 5 4z', wa: 'M4 20l1.3-4A8 8 0 1 1 8.3 19zM9 9.5c0 3 2.5 5.5 5.5 5.5', bell: 'M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 21h4', user: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8M4.5 20.5a7.5 7.5 0 0 1 15 0', re: 'M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6' };
 const many = n => n === 1 ? 'موعد' : n === 2 ? 'موعدان' : n + (n < 11 ? ' مواعيد' : ' موعداً');
 const ic = n => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${P[n]}"/></svg>`;
+// two at the same time with the same doctor: allowed, only marked
+const CF = '<svg class="cf" viewBox="0 0 24 24" role="img" aria-label="تضارب"><path d="M12 3 22 20.5H2z"/><path d="M12 9.5v5M12 17.3v.2"/></svg>';
 const ST = [['arrived', 'حضر'], ['noshow', 'تأجيل'], ['cancelled', 'ألغى']], STN = Object.fromEntries(ST);
 // the clinic's doctors: [code used by the clinic program, label, row colour, text colour]
 let DEFDOC = '';
@@ -221,7 +224,7 @@ const took = (date, rows) => { DAYS[date] = Object.assign(DAYS[date] || {}, { ro
 function change(a, patch, del) {                                        // a: the appointment as shown; no uid = a new one
   const isNew = !a.uid, u = a.uid || uid(), last = OUT.filter(o => o.uid === u && !o.on && !o.del).pop();
   if (last && !del) Object.assign(last.patch, patch);
-  else { const base = Object.assign({}, a, { uid: u }); delete base._w; OUT.push({ uid: u, date: a.date || patch.date || DATE, base, patch: patch || {}, isNew, del: !!del }); }
+  else { const base = Object.assign({}, a, { uid: u }); delete base._w; delete base._cf; OUT.push({ uid: u, date: a.date || patch.date || DATE, base, patch: patch || {}, isNew, del: !!del }); }
   keepOut(); draw(); send();
   return u;
 }
@@ -294,7 +297,7 @@ function card(a, next, now) {
   const nm = `<span>${esc(a.name) || 'بدون اسم'}</span>${a.age ? ` <small>${esc(a.age)} سنة</small>` : ''}`, up = a._w && MISS ? '<div class="up">بانتظار الاتصال</div>' : '';
   if (s) return `<div class="card closed ${s}" data-u="${u}" style="--c:${d ? d.fg : '#b7c6cb'}"><div class="r1"><div class="tm">${t12(a.time)}</div><div class="bd"><div class="nm">${nm}</div>${up}</div><button class="pill ${s}" data-s="${s}" ${EDIT ? '' : 'disabled'}>${STN[s] || esc(s)}</button></div></div>`;
   const pr = prayerAt(a.date, a.time);
-  return `<div class="card${next ? ' next' : ''}" data-u="${u}" style="--c:${d ? d.fg : '#b7c6cb'}"><div class="r1"><div class="tm">${t12(a.time)}${late >= 10 ? `<small>تأخر ${late < 60 ? late + ' د' : Math.floor(late / 60) + ' س'}</small>` : next ? '<small class="nx">التالي</small>' : pr ? '<small>وقت صلاة</small>' : ''}</div>
+  return `<div class="card${next ? ' next' : ''}" data-u="${u}" style="--c:${d ? d.fg : '#b7c6cb'}"><div class="r1"><div class="tm">${t12(a.time)}${a._cf ? CF : ''}${late >= 10 ? `<small>تأخر ${late < 60 ? late + ' د' : Math.floor(late / 60) + ' س'}</small>` : next ? '<small class="nx">التالي</small>' : pr ? '<small>وقت صلاة</small>' : ''}</div>
     <div class="bd"><div class="nm">${nm}</div>${a.work || a.note ? `<div class="det">${esc([a.work, a.note].filter(Boolean).join(' — '))}</div>` : ''}${a.area || (a.phone && !ph.length) ? `<div class="det mu">${esc([a.area, ph.length ? '' : a.phone].filter(Boolean).join(' · '))}</div>` : ''}${up}</div>
     ${ph.length ? `<div class="rb"><button data-c aria-label="اتصال">${ic('call')}</button><button class="wa" data-w aria-label="واتساب">${ic('wa')}</button></div>` : ''}</div>
     ${EDIT ? `<div class="st">${ST.map(([k, l]) => `<button data-s="${k}">${l}</button>`).join('')}</div>` : ''}</div>`;
@@ -313,6 +316,7 @@ function draw() {
   put('#chips', ch); $('#chips').classList.toggle('hidden', !ch);
   if (!DAYS[DATE] && !all.length) return void put('#list', MISS ? '<div class="empty">لا يوجد اتصال، ولم تُحفظ مواعيد هذا اليوم في الهاتف بعد</div>' : '<div class="sk"></div><div class="sk"></div><div class="sk"></div>');
   const rows = mine.filter(a => !FS || (FS === 'open' ? !stOf(a.status) : stOf(a.status) === FS)), now = DATE === todayISO() ? nowT() : '', G = [];
+  all.forEach(a => { a._cf = a.time && going(a) && all.some(x => x !== a && going(x) && x.time === a.time && (x.doctor || '') === (a.doctor || '')); });
   rows.forEach(a => { const g = a.doctor || ''; if (!G.length || G[G.length - 1].g !== g) G.push({ g, r: [] }); G[G.length - 1].r.push(a); });
   let h = '';
   G.forEach(({ g, r }) => {
@@ -421,15 +425,15 @@ function openForm(a, title) {
     let g = ''; const early = [tm0, ...busyT].filter(t => t && +t.slice(0, 2) < 6).map(t => +t.slice(0, 2));
     for (let h = per ? PER[per][1] : Math.min(6, ...early); h < end(per); h++) for (let m = 0; m < 60; m += 15) {
       const t = q(h * 60 + m), b = at(t), on = tm0 && quar(tm0) === t, pr = prayerAt(date, t), old = nw && mins(t) + 15 <= mins(nw), odd = on ? tm0 : b.length === 1 ? b[0].time : t;
-      g += `<button type="button" data-t="${t}" class="${on ? 'on ' : ''}${b.length ? 'bk' : pr ? 'pry' : ''}${old ? ' old' : ''}"><b>${t12(odd)}</b>${b.length ? `<small>${esc((b[0].name || 'محجوز').split(' ').slice(0, 2).join(' '))}${b.length > 1 ? ' +' + (b.length - 1) : ''}</small>` : pr ? `<small>${esc(pr.label)}</small>` : ''}</button>`;
+      g += `<button type="button" data-t="${t}" class="${on ? 'on ' : ''}${b.length ? 'bk' : pr ? 'pry' : ''}${old ? ' old' : ''}"><b>${t12(odd)}</b>${b.length > 1 || (on && b.length) ? CF : ''}${b.length ? `<small>${esc((b[0].name || 'محجوز').split(' ').slice(0, 2).join(' '))}${b.length > 1 ? ' +' + (b.length - 1) : ''}</small>` : pr ? `<small>${esc(pr.label)}</small>` : ''}</button>`;
     }
     $('#slots', sh).innerHTML = g;
-    $('#leg', sh).innerHTML = '<span><i></i>فارغ</span><span><i class="k2"></i>محجوز</span>' + (prayers(date).length ? '<span><i class="k3"></i>صلاة</span>' : '');
+    $('#leg', sh).innerHTML = '<span><i></i>فارغ</span><span><i class="k2"></i>محجوز</span><span>' + CF + ' تضارب</span>' + (prayers(date).length ? '<span><i class="k3"></i>صلاة</span>' : '');
     $$('#fd button', sh).forEach(x => x.classList.toggle('on', x.dataset.d === doc));
     const t = tm0, w = [], same = t && here.filter(x => x.time === t), p = prayerAt(date, t), me = others.find(x => pid ? String(x.patient_id) === String(pid) : norm(x.name) && norm(x.name) === norm($('#fn', sh).value));
-    if (same && same.length) w.push(`هذا الوقت محجوز: ${same.map(x => x.name || 'بدون اسم').join('، ')}`);
+    if (same && same.length) w.push(`تضارب مع: ${same.map(x => x.name || 'بدون اسم').join('، ')} (يمكنك الحفظ)`);
     if (p) w.push(`ضمن وقت ${p.label}`); if (me) w.push(`لهذا المريض موعد آخر في اليوم نفسه${me.time ? ' الساعة ' + t12(me.time) : ''}`);
-    $('#fc', sh).innerHTML = w.map(x => `<div class="warnb">${esc(x)}</div>`).join('');
+    $('#fc', sh).innerHTML = w.map(x => `<div class="warnb">${CF} ${esc(x)}</div>`).join('');
   };
   const cen = () => { const o = $('#fday .on', sh), p = $('#fday', sh); if (o) { const x = o.getBoundingClientRect(), y = p.getBoundingClientRect(); p.scrollLeft += x.left + x.width / 2 - y.left - y.width / 2; } };
   const needDay = () => { if (!DAYS[date]) { const d = date; load(d).then(() => { if (sh.isConnected && d === date) { const s = $('#fday', sh).scrollLeft; paint(); $('#fday', sh).scrollLeft = s; } }); } };

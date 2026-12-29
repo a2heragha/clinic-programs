@@ -132,19 +132,36 @@ def test_new_appointment():
     assert 'العصر' in g.inner_text('#slots [data-t="16:45"]') and g.locator('#tfree button').first.get_attribute('data-t') == '17:15'
     shot(g, '4_free')
     g.click('#slots [data-t="17:00"]')
-    assert 'محجوز: نور الهدى' in g.inner_text('#fc')                        # Dr. Ali has somebody at five
+    assert 'تضارب مع: نور الهدى' in g.inner_text('#fc') and g.locator('#slots .on .cf').count() == 1                        # Dr. Ali has somebody at five
     shot(g, '4_new')
     g.click('#fd [data-d=Mazin]')
-    assert 'مريم' in g.inner_text('#slots [data-t="17:30"]') and 'محجوز' not in g.inner_text('#fc')
+    assert 'مريم' in g.inner_text('#slots [data-t="17:30"]') and 'تضارب' not in g.inner_text('#fc')
     g.click('#fd [data-d=Dhahi]')
     g.click('#slots [data-t="17:30"]')
-    assert 'محجوز' not in g.inner_text('#fc')
+    assert 'تضارب' not in g.inner_text('#fc')
     g.fill('#fw', 'Scaling')
     g.click('#fsave')
     assert card('زينب محمد علي').is_visible()
     r = soon(lambda: db('زينب محمد علي'), 'the new one on the server')
     assert len(r) == 1 and r[0]['time'] == '17:30' and r[0]['doctor'] == 'Dhahi' and r[0]['date'] == D(0), r
     assert S.sql("select patient_id from c_d1.appts where name='زينب محمد علي'") == [['77']]
+
+
+def test_two_at_the_same_time_are_allowed_and_marked():
+    g = X['g']
+    g.click('#add')
+    g.fill('#fn', 'حجز ثان')
+    g.click('#slots [data-t="17:30"]')
+    g.click('#fsave')
+    r = soon(lambda: db('حجز ثان'), 'the second one')
+    assert r[0]['time'] == '17:30'
+    assert g.locator('.card .cf').count() == 2 and card('زينب').locator('.cf').count() == 1
+    g.click('#add')
+    assert '+1' in g.inner_text('#slots [data-t="17:30"]') and g.locator('#slots .cf').count() == 1
+    shot(g, '4_two')
+    g.click('.sheet:not(#menu) [data-x]')
+    card('حجز ثان').scroll_into_view_if_needed()
+    shot(g, '4_list')
 
 
 def test_postponed_gets_a_new_day():
