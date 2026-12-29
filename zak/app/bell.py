@@ -204,7 +204,7 @@ def _loop():
 
 
 def start(cfg):
-    if (cfg.get('clinic_code') or '') not in CLINICS or sys.platform == 'emscripten':
+    if not ((cfg.get('clinic_code') or '') in CLINICS or os.environ.get('FY_BELL')) or sys.platform == 'emscripten':
         return False
     STATE['on'] = True
     threading.Thread(target=_loop, name='bell', daemon=True).start()

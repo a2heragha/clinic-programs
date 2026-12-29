@@ -12,7 +12,7 @@ Corrections of the program are only listed there («fixes»), without a switch.
 The switches are settings of the clinic: they reach every device."""
 import base64, datetime, html, json, os, re, shutil, sqlite3, subprocess, sys, tempfile, threading, time, zlib
 
-import errlog, opsync
+import errlog, opsync, sheets
 from common import connect, read_json
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -24,7 +24,14 @@ META = sorted(set(KEYS.values())) + ['sec_perm', 'shortcuts', 'wa_after']       
 TRASH_DAYS = 30
 
 
+def here(x):
+    """some features and releases are made for one clinic («only»): the others do not see them"""
+    return not x.get('only') or (S.CFG.get('clinic_code') or '') in x['only']
+
+
 def on(conn, fid):
+    if not here(FEATS.get(fid) or {}):
+        return False
     r = conn.execute('SELECT v FROM meta WHERE k=?', (KEYS.get(fid) or 'f_' + fid,)).fetchone()
     return bool(r and r[0] == '1')
 
@@ -757,7 +764,9 @@ def start():
 def get(conn, p0, arg, qs, user):
     if p0 == 'news':
         m = S.meta(conn)
-        return {'features': [dict(f, on=1 if m.get(KEYS[i]) == '1' else 0) for i, f in FEATS.items()], 'releases': NEWS.get('releases') or [], 'bktest': backup_state(conn)}
+        return {'features': [dict(f, on=1 if m.get(KEYS[i]) == '1' else 0) for i, f in FEATS.items() if here(f)], 'releases': [r for r in NEWS.get('releases') or [] if here(r)], 'bktest': backup_state(conn)}
+    if p0 in ('sheets', 'sheet'):
+        return sheets.get(conn, p0, arg)
     if p0 == 'trash':
         return trash_list(conn)
     if p0 == 'history' and arg:
@@ -790,6 +799,8 @@ def get(conn, p0, arg, qs, user):
 
 
 def write(conn, method, p0, arg, b, user):
+    if p0 == 'sheet' and arg:
+        return sheets.write(conn, method, S.follow(conn, 'files', arg), b, user)
     if p0 == 'trash':
         if method == 'POST' and arg:
             return trash_back(conn, arg)

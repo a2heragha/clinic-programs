@@ -277,6 +277,7 @@ def init_schema(conn):
     add('files', 'kind', 'TEXT')                           # the study: PET-CT, CT, MRI, US, bone scan, X-ray, pathology, lab, other
     add('files', 'findings', 'TEXT')                       # the report text of an imaging / pathology result
     add('files', 'conclusion', 'TEXT')                     # its conclusion / impression
+    add('files', 'ai', 'TEXT')                             # what the AI read on it, waiting for the doctor's look (sheets.py, JSON)
     conn.execute('CREATE TABLE IF NOT EXISTS file_mirror (path TEXT PRIMARY KEY, local TEXT, at TEXT)')   # this PC's copy under the patient's name
     add('visits', 'referral', 'TEXT')                      # oncology: what the referral letter says (step 1 of the visit)
     move_referrals(conn)

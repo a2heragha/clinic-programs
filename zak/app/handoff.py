@@ -13,7 +13,7 @@ Nothing changes on a PC with no online link configured: the program works exactl
 """
 import base64, datetime, gzip, hashlib, http.client, json, os, shutil, socket, sqlite3, sys, tempfile, threading, time, urllib.error, uuid
 
-import cloudsync
+import bell, cloudsync
 
 PUSH_EVERY = 30           # seconds between uploads (only when the database changed); old copies are deleted for good by the script
 ALIVE_MS = 90 * 1000      # a holder silent for longer than this is considered switched off
@@ -438,7 +438,7 @@ def sync_files(files_dir, up=True, down=True, limit=None):
         skip = skip_up(files_dir)
         bad = CTX.setdefault('up_bad', {})              # a picture the server refused: tried again later, the others go on
         for name, full in local.items():
-            if name not in names and name not in gone and name not in skip:
+            if name not in names and name not in gone and name not in skip and name not in bell.SENDING:
                 k, t = bad.get(name, (0, 0))
                 if k and time.time() - t < min(60 * 2 ** k, 3600):
                     continue
@@ -473,9 +473,10 @@ def sync_files(files_dir, up=True, down=True, limit=None):
                 STATE['files_down'] += 1
 
 
-def files_changed():
-    """a picture was attached on this device (server.save_file): sent in the next round"""
-    CTX['up_t'] = 0
+def files_changed(rel=None):
+    """a picture was attached on this device (server.save_file): sent at once (bell.py), or in the next round"""
+    if not (rel and bell.send_picture(rel)):
+        CTX['up_t'] = 0
     wake()
 
 
@@ -485,7 +486,7 @@ def upload_new_files(limit=3):
     if time.time() - CTX.get('up_t', 0) < 180:
         return
     if 'remote' in CTX:
-        new = set(local_files(CTX['files'])) - CTX['remote'] - skip_up(CTX['files'])
+        new = set(local_files(CTX['files'])) - CTX['remote'] - skip_up(CTX['files']) - bell.SENDING
         bad, now = CTX.get('up_bad', {}), time.time()
         if not [x for x in new if x not in bad or now - bad[x][1] >= min(60 * 2 ** bad[x][0], 3600)]:
             CTX['up_t'] = time.time()
@@ -876,8 +877,10 @@ def tick():
 WAKE = threading.Event()
 
 
-def wake():
-    """something was saved or attached on this device: send it now, not at the next round"""
+def wake(now=False):
+    """something was saved or attached on this device: send it now, not at the next round (now: without waiting for more)"""
+    if now:
+        CTX['now'] = True
     WAKE.set()
 
 
@@ -918,7 +921,8 @@ def loop(every=20):
             if WAKE.wait(min(left, look) if f else left):
                 WAKE.clear()
                 if not f:
-                    time.sleep(1.5)            # a few saves together in one round
+                    if not CTX.pop('now', None):
+                        time.sleep(0.4 if bell.STATE['line'] else 1.5)            # a few saves together in one round
                     break
                 limit = min(limit, 15)         # something was saved: tried again 15 s after the last try, not at every save
             elif f and left > look and NET.get('line') is False and (not PHONE or time.time() - UI['t'] < 300) and reachable(3):
@@ -1320,8 +1324,10 @@ def _sync_round():
     STATE['last_sync'] = datetime.datetime.now().strftime('%H:%M:%S')
     if got:
         CTX['files_t'] = 0                 # rows of new pictures may have come with them: fetched in this round
+        bell.ticked()
     if sent:
         STATE.update(last_push=datetime.datetime.now().strftime('%H:%M'), push_t=time.time())
+        bell.ring()
     return sent, got
 
 
@@ -1405,6 +1411,25 @@ def fetch_from_peers(rel):
         except Exception:
             continue
     return False
+
+
+def quick_peers(rel):
+    """a picture attached a moment ago on another PC of the clinic's network. PCs that did not answer are left alone for 10 minutes"""
+    all_, dead = CTX.get('peers') or [], CTX.setdefault('peers_dead', {})
+    live = [p for p in all_ if time.time() - dead.get(p, 0) > 600]
+    if not live:
+        return False
+    import urllib.request
+    for p in live:
+        try:
+            urllib.request.build_opener(urllib.request.ProxyHandler({})).open(p.rstrip('/') + '/api/version', timeout=1.5).read()
+        except Exception:
+            dead[p] = time.time()
+    CTX['peers'] = [p for p in live if p not in dead or time.time() - dead[p] > 600]
+    try:
+        return bool(CTX['peers']) and fetch_from_peers(rel)
+    finally:
+        CTX['peers'] = all_
 
 
 def on_server(name):
@@ -1534,6 +1559,32 @@ def prefetch_today(limit=3):
     return n
 
 
+def fetch_new(limit=8):
+    """the phone, with the quick line: the pictures brought today and not opened yet, before they are asked for"""
+    if not bell.STATE['line'] or time.time() - CTX.get('files_t', 0) < 20:
+        return 0
+    CTX['files_t'] = time.time()
+    c = _conn()
+    try:
+        rows = c.execute("SELECT path FROM files WHERE COALESCE(seen,1)=0 AND created_at >= date('now','localtime','-1 day') ORDER BY id DESC LIMIT 30").fetchall()
+    finally:
+        c.close()
+    n, miss = 0, CTX.setdefault('miss', {})
+    for (rel,) in rows:
+        if os.path.exists(os.path.normpath(os.path.join(CTX['files'], rel))) or time.time() - miss.get(rel, 0) < 30:
+            continue
+        try:
+            fetch_file(rel)
+            n += 1
+        except RuntimeError:
+            miss[rel] = time.time()                       # on its way: the bell rings again when it is there
+        if n >= limit:
+            break
+    if n:
+        bell.ticked()
+    return n
+
+
 def serve_requests():
     """a phone (or a PC that was off) asked for a file the server no longer has: this PC brings it back for a day"""
     if 'ANDROID_ROOT' in os.environ or not CTX.get('locate'):
@@ -1585,14 +1636,17 @@ def download_missing(limit=10):
             try:
                 fetch_file(rel)
             except RuntimeError:
-                miss[rel] = time.time()                   # not on the server yet (the other device uploads it soon)
-                tries[rel] = tries.get(rel, 0) + 1
-                continue
+                if not (bell.STATE['on'] and quick_peers(rel)):          # not on the server yet: straight from the PC that has it, on a weak line
+                    miss[rel] = time.time()               # (the other device uploads it soon)
+                    tries[rel] = tries.get(rel, 0) + 1
+                    continue
         miss.pop(rel, None)
         tries.pop(rel, None)
         n += 1
         if n >= limit:
             break
+    if n:
+        bell.ticked()
     return n
 
 
@@ -1635,7 +1689,7 @@ def tick_multi():
         STATE['error'] = str(e)
         return
     # the phone fetches a picture only when it is opened
-    for job in (lambda: upload_new_files(limit=3), (lambda: prefetch_today(limit=3)) if PHONE else (lambda: download_missing(limit=10)), compare_once, push_snapshot, serve_tick):
+    for job in (lambda: upload_new_files(limit=3), (lambda: fetch_new() + prefetch_today(limit=3)) if PHONE else (lambda: download_missing(limit=10)), compare_once, push_snapshot, serve_tick):
         try:
             job()
         except (urllib.error.URLError, http.client.HTTPException, OSError) as e:

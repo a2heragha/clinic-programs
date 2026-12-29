@@ -52,6 +52,8 @@ jobs:
       - run: python zak/tests/test_sync.py
       - run: python zak/tests/test_dental.py
       - run: python zak/tests/test_numbers.py 150 --sql
+      - run: pip install playwright && playwright install --with-deps chromium
+      - run: python zak/tests/test_fast.py
 
   # the pages, in a browser
   pages:

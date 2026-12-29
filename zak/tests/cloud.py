@@ -44,7 +44,7 @@ def make():
         c.execute("select _mk_dental('c_d1', 'tok-d1')")
 
 
-POOL = []
+POOL, ROOM = [], []
 
 
 def api2(req):
@@ -113,7 +113,51 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
+        if (self.headers.get('Upgrade') or '').lower() == 'websocket':
+            return self.realtime()
         self.answer(json.dumps(COUNT).encode())
+
+    def realtime(self):
+        """the «Realtime» part: what one device sends to a topic goes to the others that joined it"""
+        import base64, hashlib, struct
+        self.close_connection = True
+        if FAULT['mode'] == 'off':
+            return self.connection.close()
+        acc = base64.b64encode(hashlib.sha1((self.headers['Sec-WebSocket-Key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode()).digest()).decode()
+        self.wfile.write(('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n' % acc).encode())
+        me = {'w': self.wfile, 'l': threading.Lock(), 't': set()}
+
+        def put(o, m):
+            d = json.dumps(m).encode()
+            with o['l']:
+                o['w'].write(bytes([0x81]) + (bytes([len(d)]) if len(d) < 126 else bytes([126]) + struct.pack('>H', len(d))) + d)
+                o['w'].flush()
+        ROOM.append(me)
+        try:
+            while True:
+                a = self.rfile.read(2)
+                if len(a) < 2 or a[0] & 15 == 8:
+                    return
+                n = a[1] & 127
+                n = struct.unpack('>H', self.rfile.read(2))[0] if n == 126 else n
+                k, d = self.rfile.read(4), self.rfile.read(n)
+                m = json.loads(bytes(b ^ k[i & 3] for i, b in enumerate(d)))
+                if m['event'] == 'broadcast':
+                    COUNT['ring'] = COUNT.get('ring', 0) + 1
+                    for o in list(ROOM):
+                        if o is not me and m['topic'] in o['t']:
+                            try:
+                                put(o, dict(m, ref=None))
+                            except (OSError, ValueError):
+                                pass
+                    continue
+                if m['event'] == 'phx_join':
+                    me['t'].add(m['topic'])
+                put(me, {'topic': m['topic'], 'event': 'phx_reply', 'ref': m['ref'], 'payload': {'status': 'ok', 'response': {}}})
+        except (OSError, ValueError):
+            pass
+        finally:
+            ROOM.remove(me)
 
     def do_POST(self):
         b = json.loads(self.rfile.read(int(self.headers.get('Content-Length') or 0)) or b'{}')

@@ -553,6 +553,38 @@ def ai_read_labs(key, model, data, mime, tests, extra=''):
     return out
 
 
+def ai_read_sheet(key, model, data, mime, tests, extra=''):
+    """any sheet a patient brings: the AI says what it is, and reads the numbers of a laboratory sheet and the text of a report"""
+    codes = '\n'.join('%s = %s (%s)' % (t['code'], t['name'], t['unit'] or '') for t in tests)
+    block = ({'type': 'document', 'source': {'type': 'base64', 'media_type': 'application/pdf', 'data': base64.b64encode(data).decode()}}
+             if mime == 'application/pdf' else
+             {'type': 'image', 'source': {'type': 'base64', 'media_type': mime if mime in ('image/jpeg', 'image/png', 'image/gif', 'image/webp') else 'image/jpeg',
+                                           'data': base64.b64encode(data).decode()}})
+    prompt = ('This is a paper from a patient in Iraq. Say what it is in "type": lab (laboratory results), report (imaging such as X-ray, ultrasound, CT, MRI, '
+              'echo, endoscopy, or a pathology / biopsy report), both, or other (a prescription, an identity card, a film without text, anything else). '
+              'Copy only what is written; never guess a value that cannot be read — leave it out and name it in "unclear".\n\n'
+              'LABORATORY: every result that matches one of these test codes goes in "labs":\n' + codes +
+              '\n\nConvert to the unit shown when the sheet uses another unit (e.g. creatinine µmol/L ÷ 88.4 → mg/dL, glucose mmol/L × 18 → mg/dL, '
+              'cholesterol mmol/L × 38.67, TG mmol/L × 88.57, urea mmol/L × 6.006, Hb g/L ÷ 10); as_written keeps the text of the sheet with its unit. '
+              'A result in words (Positive, Negative, Trace …) is given as that word. Results without a code go in "other" with their name, value, unit and normal range as written.\n\n'
+              'REPORT: copy the body faithfully in its own language into findings and the conclusion / impression / final diagnosis into conclusion; keep sizes, '
+              'grades, percentages and sides. kind is one of: PET-CT, CT, MRI, US, Bone scan, X-ray, Mammogram, Echo, Endoscopy, Pathology, Other. '
+              'title is a short name, e.g. "Abdominal ultrasound".\n\n'
+              'DATE: the date the sample was taken or the study was performed, as written on the sheet (not a printing date or the date of birth). '
+              'Iraqi sheets write the day first: 05/03/2026 is 2026-03-05. YYYY-MM-DD, or null if none is written. '
+              'patient: the name of the patient as written on the sheet, or null. Answer with the answer tool.') + doctor_says(extra)
+    text = {'type': ['string', 'null']}
+    schema = {'type': 'object', 'properties': {
+        'type': {'type': 'string', 'enum': ['lab', 'report', 'both', 'other']}, 'date': text, 'patient': text,
+        'labs': {'type': 'array', 'items': {'type': 'object', 'properties': {'code': {'type': 'string'}, 'value': {'type': ['number', 'string']}, 'as_written': {'type': 'string'}},
+                                            'required': ['code', 'value']}},
+        'other': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'value': {'type': ['number', 'string']}, 'unit': text, 'range': text},
+                                             'required': ['name', 'value']}},
+        'kind': text, 'title': text, 'findings': text, 'conclusion': text,
+        'unclear': {'type': 'array', 'items': {'type': 'string'}}}, 'required': ['type', 'labs']}
+    return ai_tool(key, model, [block, {'type': 'text', 'text': prompt}], schema, 6000)
+
+
 def ai_read_report(key, model, data, mime, extra=''):
     """an imaging or pathology report (PET-CT, CT, MRI, US, bone scan, biopsy …): its kind, date, findings and conclusion, as written"""
     block = ({'type': 'document', 'source': {'type': 'base64', 'media_type': 'application/pdf', 'data': base64.b64encode(data).decode()}}

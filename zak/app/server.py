@@ -30,6 +30,8 @@ from common import norm_name, norm_phone, connect, init_schema, hash_pin, check_
 import cloudsync
 import features
 import handoff
+import sheets
+import bell            # the quick line between the devices
 import opsync
 import newfeats         # the features of Settings → «What's new»
 
@@ -687,7 +689,7 @@ def save_file(conn, b, user):
     with open(full + '.part', 'wb') as fh:
         fh.write(data)
     os.replace(full + '.part', full)
-    handoff.files_changed()
+    handoff.files_changed(rel)
     return conn.execute('INSERT INTO files(patient_id,visit_id,date,name,title,mime,path,size,created_by,seen) VALUES(?,?,?,?,?,?,?,?,?,?)',
                         (pid, b.get('visit_id') or None, iso(b.get('date')) or today(), s(b.get('name')), s(b.get('title')) or
                          ('Result from the secretary' if user['role'] != 'doctor' else None), mime,
@@ -1486,7 +1488,7 @@ def lists(conn, user):
         out['diagnoses'] = [r[0] for r in conn.execute('SELECT name FROM diagnoses ORDER BY uses DESC, name')]
         out['templates'] = [dict(r, lines=json.loads(r['lines'] or '[]')) for r in conn.execute('SELECT * FROM rx_templates ORDER BY name')]
         out['labreq'] = vocab(conn, 'labreq')
-        out['news'] = max([x.get('rel') or '' for x in newfeats.FEATS.values()] or [''])
+        out['news'] = max([x.get('rel') or '' for x in newfeats.FEATS.values() if newfeats.here(x)] or [''])
         out['users'] = [dict(id=r['id'], name=r['name'], role=r['role'], active=r['active']) for r in conn.execute('SELECT * FROM users ORDER BY role, name')]
     return out
 
@@ -1707,7 +1709,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _route(self, method):
         t0 = time.time()
-        if self.path.startswith('/api/') and not self.path.startswith(('/api/version', '/api/peer_file', '/api/hello')):
+        if self.path.startswith('/api/') and not self.path.startswith(('/api/version', '/api/peer_file', '/api/hello', '/api/pulse')):
             handoff.ui_used()
         try:
             return self._route2(method)
@@ -1725,6 +1727,8 @@ class Handler(BaseHTTPRequestHandler):
         qs = {k: v[0] for k, v in parse_qs(u.query).items()}
         if u.path == '/api/version':        # program version for the top bar (no sign-in needed)
             return self._send(200, updater.version_info(HERE))
+        if u.path == '/api/pulse':          # a number that grows with everything new here: the open pages look at it every second
+            return self._send(200, {'n': bell.STATE['n'], 'line': bell.STATE['line'], 'on': bell.STATE['on']})
         if not u.path.startswith('/api/'):
             return self._static(u.path)
         parts = [p for p in u.path[5:].split('/') if p]
@@ -1756,7 +1760,7 @@ class Handler(BaseHTTPRequestHandler):
                 if p0 == 'errors' and method == 'GET':
                     return self._send(200, {'pc': errlog.PC, 'ver': errlog.VER, 'rows': errlog.recent(int(qs.get('n') or 300)),
                                             'state': {k: (v or {}).get('error') for k, v in (('sync', cloudsync.STATE), ('handoff', handoff.STATE), ('update', updater.STATE), ('backup', BACKUP_STATE))}})
-                if handoff.STATE['readonly'] and method != 'GET' and p0 not in ('login', 'logout', 'shutdown') and p0 not in ('ai_ocr', 'ai_report', 'ai_summary', 'ai_test', 'ai_plan', 'ai_doc', 'ai_chat', 'ai_chat_apply', 'ai_stt', 'ai_scribe', 'ai_usage', 'relink'):
+                if handoff.STATE['readonly'] and method != 'GET' and p0 not in ('login', 'logout', 'shutdown') and p0 not in ('ai_ocr', 'ai_sheet', 'ai_report', 'ai_summary', 'ai_test', 'ai_plan', 'ai_doc', 'ai_chat', 'ai_chat_apply', 'ai_stt', 'ai_scribe', 'ai_usage', 'relink'):
                     raise ApiError('البرنامج انتقل إلى الحاسبة %s — هذه الحاسبة للقراءة فقط. أعد تشغيل البرنامج هنا لاستلامه. '
                                    '(The program moved to another PC — read-only here.)' % (handoff.STATE.get('other') or 'الأخرى'), 423)
                 if p0 == 'shutdown' and method == 'POST':
@@ -1818,7 +1822,7 @@ class Handler(BaseHTTPRequestHandler):
                         res = {'ok': True, 'rows': diag.send_once(connect, DB_PATH, WRITE_LOCK)}
                     except Exception as e:
                         raise ApiError('Not sent: %s' % e)
-                elif p0 in ('restore', 'move_server', 'ai_ocr', 'ai_report', 'ai_summary', 'ai_test', 'ai_plan', 'ai_doc', 'ai_chat', 'ai_chat_apply', 'ai_stt', 'ai_scribe', 'ai_usage', 'relink', 'backup2', 'ai_home', 'backup_test') and method == 'POST':
+                elif p0 in ('restore', 'move_server', 'ai_ocr', 'ai_sheet', 'ai_report', 'ai_summary', 'ai_test', 'ai_plan', 'ai_doc', 'ai_chat', 'ai_chat_apply', 'ai_stt', 'ai_scribe', 'ai_usage', 'relink', 'backup2', 'ai_home', 'backup_test') and method == 'POST':
                     res = self._special(conn, p0, body, user)
                 elif method == 'GET':
                     res = self._get(conn, parts, qs, user)
@@ -1910,7 +1914,7 @@ class Handler(BaseHTTPRequestHandler):
             return newfeats.backup_test()
         m = meta(conn)
         features.set_keys(m)                     # Claude and / or OpenAI: each task goes to the key of its model
-        features.CTX.task = {'ai_ocr': 'ocr', 'ai_home': 'ocr', 'ai_report': 'ocr', 'ai_summary': 'sum', 'ai_plan': 'plan', 'ai_chat': 'chat',
+        features.CTX.task = {'ai_ocr': 'ocr', 'ai_home': 'ocr', 'ai_report': 'ocr', 'ai_sheet': 'ocr', 'ai_summary': 'sum', 'ai_plan': 'plan', 'ai_chat': 'chat',
                              'ai_chat_apply': 'chat', 'ai_stt': 'stt', 'ai_scribe': 'scribe', 'ai_test': 'test'}.get(p0) or \
             ((b or {}).get('kind') if p0 == 'ai_doc' else p0)
         if p0 == 'restore':
@@ -2009,6 +2013,8 @@ class Handler(BaseHTTPRequestHandler):
                     return features.ai_read_report(m.get('ai_key'), m.get('ai_model_ocr') or m.get('ai_model'), fh.read(), r['mime'], m.get('ai_prompt_ocr'))
             if p0 == 'ai_home':            # the sheet of readings at home, written by the patient
                 return newfeats.ai_read_home(conn, b, m)
+            if p0 == 'ai_sheet':           # a result sheet, read again or for the first time because the doctor asks
+                return sheets.read_now(conn, int(b.get('file_id') or 0), True)
             if p0 == 'ai_test':
                 if b.get('provider') == 'openai':
                     return {'text': features.ai_call('', 'gpt-6-luna', 'Reply with the single word OK.', 20)}
@@ -2553,7 +2559,11 @@ class Handler(BaseHTTPRequestHandler):
                 fid = save_file(conn, b, user)
                 if user['role'] != 'doctor':
                     conn.commit()
-                    auto_read(fid)              # the secretary's result sheet: values read at once
+                    if not newfeats.on(conn, 'aisheet'):
+                        auto_read(fid)          # the secretary's result sheet: values read at once
+                if newfeats.on(conn, 'aisheet'):
+                    conn.commit()
+                    sheets.read_later(fid)      # read now, shown to the doctor, filed when he agrees
                 return {'id': fid}
             if method == 'PUT':
                 if set(b) == {'seen'}:                 # the doctor opened a result brought by the secretary
@@ -2935,6 +2945,7 @@ def main():
     if handoff.STATE['enabled']:
         threading.Thread(target=handoff.loop, daemon=True).start()
         handoff.install_close_handler()
+        bell.start(CFG)
     try:
         import diag
         diag.start(connect, DB_PATH, WRITE_LOCK)         # hourly error summary to the Google sheet "diag"
@@ -2970,7 +2981,7 @@ class _Here:
             raise AttributeError(k)
 
 
-newfeats.S = _Here()
+newfeats.S = sheets.S = _Here()
 
 
 if __name__ == '__main__':

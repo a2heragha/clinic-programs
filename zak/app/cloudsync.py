@@ -786,6 +786,11 @@ def sync_once(connect, db_path, write_lock, backup=False, full=False):
             if not STATE['enabled']:
                 return {'enabled': False}
             res = {'pushed': push_appts(conn, url, token, write_lock), 'pulled': pull(conn, url, token, write_lock)}
+            if res['pushed'] or res['pulled']:
+                import bell
+                bell.ticked()
+                if res['pushed']:
+                    bell.ring()
             if res['pulled'] and conn.execute('SELECT 1 FROM appointments WHERE uid IS NOT NULL AND updated_at > COALESCE(synced_at,0) LIMIT 1').fetchone():
                 WAKE.set()                # what came changed something here (two bookings became one): sent now, not at the next round
             res['patients'] = push_patients(conn, url, token, write_lock, force=full)
