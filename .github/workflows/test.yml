@@ -65,3 +65,4 @@ jobs:
         with: {python-version: '3.11'}
       - run: pip install playwright && playwright install --with-deps chromium
       - run: python zak/tests/test_ui.py
+      - run: python zak/tests/test_dental_ui.py

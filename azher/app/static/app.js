@@ -378,6 +378,7 @@ async function route() {
   const m = h.match(/^#\/p\/(\d+)/);
   try {
     if (m) await renderPatient(+m[1]);
+    else if (h.startsWith('#/home')) await renderHome();              // (ui.js)
     else if (h.startsWith('#/new')) await renderNew();
     else if (h === '#/debts') await renderDebts();
     else if (h.startsWith('#/report')) await renderReport();
@@ -454,7 +455,7 @@ async function renderToday() {
       const fresh = await api('GET', '/api/appts?date=' + date);
       if (!$('#appts') || JSON.stringify(fresh) === JSON.stringify(rows)) return;
       const ae = document.activeElement;
-      const busyTr = ae && ae.closest ? ae.closest('#appts tbody tr') : null;
+      const busyTr = $('#appts tr.sheet') || (ae && ae.closest ? ae.closest('#appts tbody tr') : null);      // (a row open in its own window: ui.js)
       const byId = new Map(fresh.map(x => [x.id, x]));
       $$('tr', tb).forEach(t => { if (t._a && t._a.id && !byId.has(t._a.id) && t !== busyTr) t.remove(); });
       const have = new Map($$('tr', tb).filter(t => t._a && t._a.id).map(t => [t._a.id, t]));
@@ -500,7 +501,7 @@ function prayerRow(p) {
   return tr;
 }
 function apptResort(tb) {
-  if (!tb) return;
+  if (!tb || $('tr.sheet', tb)) return;                    // (sorted when the window of the row is closed)
   const cur = $$('tr', tb).filter(t => (t._a && t._a.id) || t._p);
   const appts = cur.filter(t => t._a).sort((x, y) => apptCmp(x._a, y._a));
   // the prayer rows go into each doctor's group (or once, when the day has no appointments yet)
@@ -612,7 +613,7 @@ function drawNow() {
 // the list scrolls inside its own box, so the bars and the column titles stay in view
 function apptFit() {
   const sc = $('#apScroll'); if (!sc) return;
-  if (innerWidth < 760) { sc.style.maxHeight = ''; return; }
+  if (document.documentElement.classList.contains('m')) { sc.style.maxHeight = ''; return; }
   sc.style.maxHeight = Math.max(240, innerHeight - sc.getBoundingClientRect().top - 12) + 'px';
 }
 addEventListener('resize', () => apptFit());
@@ -708,7 +709,7 @@ function apptRow(a, date, n) {
   tr._a = a;
   const paint = () => {
     const ds = docStyle(a.doctor), st = stOf(a.status), pr = prayerAt(a.time);
-    tr.className = (isNew && !a.id ? 'newrow ' : '') + (st ? 'ap-' + st + ' ap-closed' : '') + (ds ? ' has-doc' : '') + (pr ? ' in-prayer' : '') + (a.inside && a.status === 'arrived' ? ' ap-inside' : '');
+    tr.className = (isNew && !a.id ? 'newrow ' : '') + (st ? 'ap-' + st + ' ap-closed' : '') + (ds ? ' has-doc' : '') + (pr ? ' in-prayer' : '') + (a.inside && a.status === 'arrived' ? ' ap-inside' : '') + (tr.classList.contains('sheet') ? ' sheet' : '');
     tr.title = pr ? 'ضمن وقت ' + pr.label + ' (' + t12(pr.time) + ' – ' + t12(pr.end) + ')' : '';
     tr.style.setProperty('--docbg', ds ? ds.bg : '');
     tr.style.setProperty('--docfg', ds ? ds.fg : '');
@@ -875,7 +876,7 @@ async function renderNew() {
   const preDob = /^\d{1,3}$/.test(preAge) ? String(new Date().getFullYear() - +preAge) : '';
   let next = '';
   try { next = (await api('GET', '/api/next_form_no')).next; } catch (e) { }
-  view.innerHTML = `<div class="card slim"><b>مريض جديد</b> <span class="muted">— اكتب الاسم ثم اضغط <kbd>Tab</kbd>، ويُنشأ الملف تلقائياً.</span></div>
+  view.innerHTML = `<div class="card slim"><b>مريض جديد</b> <span class="muted">— اكتب الاسم وانتقل إلى الخانة التالية، فيُنشأ الملف وحده.</span></div>
     <div id="dupWarn"></div>` + patientHeaderHTML({ form_no: next, name: preName, phone: prePhone, dob: preDob, area: preArea }, true);
   const nameI = $('[data-f=name]', view);
   let creating = false, allowDup = false;
@@ -977,8 +978,8 @@ async function renderPatient(id, focusField) {
   $('[data-f=p_factor]', view).addEventListener('input', pfColor);
   $('[data-f=p_factor]', view).addEventListener('change', pfColor);
   $('#delPat').addEventListener('click', async () => {
-    if (!confirm('Permanently delete "' + p.name + '" with all works and payments?')) return;
-    if (!confirm('Final confirmation: this cannot be undone.')) return;
+    if (!confirm('حذف «' + p.name + '» نهائياً مع كل أعماله ودفعاته؟')) return;
+    if (!confirm('تأكيد أخير: لا يمكن التراجع عن الحذف.')) return;
     await api('DELETE', '/api/patient/' + id); toast('حُذف'); location.hash = '#/';
   });
 
@@ -1201,7 +1202,7 @@ function workRow(w) {
   });
   $('.del', tr).addEventListener('click', () => {
     if (!w.id) { if (!tr.classList.contains('newrow')) tr.remove(); else $$('input', tr).forEach(i => i.value = ''); return; }
-    if (!confirm('Delete this work?')) return;
+    if (!confirm('حذف هذا العمل؟')) return;
     const id = w.id;
     tr.remove();
     enqueue(() => api('DELETE', '/api/work/' + id), scheduleSummary);
@@ -1216,7 +1217,7 @@ function scheduleSummary() {
     if (!CUR) return;
     try {
       const d = await api('GET', '/api/patient/' + CUR.patient.id, null, CUR._rn);
-      CUR.totals = d.totals; CUR.family = d.family; CUR.payments = d.payments; CUR.paid_for_others = d.paid_for_others;
+      CUR.totals = d.totals; CUR.now = d.works; CUR.family = d.family; CUR.payments = d.payments; CUR.paid_for_others = d.paid_for_others;
       const tb = $('#works tbody');
       if (tb) { $$('tr', tb).forEach(tr => { if (tr._w && tr._w.id) { const w = d.works.find(x => x.id === tr._w.id); if (w) { tr._w.seq = w.seq; const c = $('td.num-col', tr); if (c && c.textContent !== '+') c.textContent = w.seq; } } }); }
       renderSummary();
@@ -1232,15 +1233,24 @@ function renderSummary() {
     <span>الصافي <b>${money(t.final) || 0}</b></span>
     <span>المدفوع <b>${money(t.paid) || 0}</b></span>
     <span class="bal ${t.balance > 0 ? '' : 'zero'}">${t.balance < 0 ? 'رصيد له' : 'المتبقي'} <b>${moneyD(Math.abs(t.balance))}</b></span>`;
-  $('#totals').title = 'Only new works marked "Done" count. Archive and Plan rows are excluded.';
+  $('#totals').title = 'تُحسب الأعمال المنجزة الجديدة فقط، دون الأرشيف والمخطط.';
   // debt alerts
   const parts = [];
-  if (t.balance > 0) parts.push(`This patient owes ${moneyD(t.balance)}`);
-  d.family.filter(f => f.balance > 0).forEach(f => parts.push(`<a data-open="${f.id}" dir="auto">${esc(f.name)}</a> (${esc(relLabel(f))}) owes ${moneyD(f.balance)}`));
-  const credit = t.balance < 0 ? `<div class="alert credit">⚠ This patient paid more than his works — credit ${moneyD(-t.balance)}</div>` : '';
-  $('#alerts').innerHTML = (parts.length ? `<div class="alert">⚠ ${parts.join(' &nbsp;·&nbsp; ')}</div>` : '') + credit;
+  if (t.balance > 0) parts.push(`على هذا المريض ${moneyD(t.balance)}`);
+  d.family.filter(f => f.balance > 0).forEach(f => parts.push(`<a data-open="${f.id}" dir="auto">${esc(f.name)}</a> (${esc(relLabel(f))}) عليه ${moneyD(f.balance)}`));
+  const credit = t.balance < 0 ? `<div class="alert credit">⚠ دفع المريض أكثر من أعماله — له رصيد ${moneyD(-t.balance)}</div>` : '';
+  $('#alerts').innerHTML = (parts.length ? `<div class="alert">⚠ ${parts.join(' &nbsp;·&nbsp; ')}</div>` : '') + credit + planPaid(d.now || d.works);
+  $$('#alerts [data-done]').forEach(b => b.addEventListener('click', () => {
+    const tr = $$('#works tr').find(x => x._w && x._w.id === +b.dataset.done), s = tr && $('.status-btn', tr); if (!s) return;
+    b.disabled = true; s.disabled = false; s.click(); lockWorks();
+  }));
   $$('#alerts [data-open]').forEach(a => a.addEventListener('click', () => location.hash = '#/p/' + a.dataset.open));
   renderFamily();
+}
+
+// a planned work has no price in the account, but the money taken for it is there: the balance looks wrong, so the reason is said (29/12/2026)
+function planPaid(works) {
+  return (works || []).filter(w => !w.legacy && w.status === 'plan' && w.paid > 0).map(w => `<div class="alert credit why"><span>العمل ${w.seq || ''} <bdi>${esc([w.work_type, w.tooth].filter(Boolean).join(' '))}</bdi> حالته «مخطط»: دُفع فيه ${moneyD(w.paid)} لكن سعره${w.price_final ? ' ' + moneyD(w.price_final) : ''} غير محسوب.</span><button class="small" data-done="${w.id}">اجعله منجزاً</button></div>`).join('');
 }
 
 function relLabel(f) {
@@ -1264,7 +1274,7 @@ async function renderFamily() {
   }));
   $$('[data-unlink]', c).forEach(x => x.addEventListener('click', async e => {
     e.stopPropagation();
-    if (!confirm('Unlink?')) return;
+    if (!confirm('إلغاء الربط؟')) return;
     await api('DELETE', '/api/link/' + x.dataset.unlink); scheduleSummary();
   }));
   $('#linkBtn').addEventListener('click', () => openLinker());
@@ -1279,9 +1289,9 @@ async function renderFamily() {
 function openLinker(pre) {
   const l = $('#linker'); l.classList.remove('hidden');
   l.innerHTML = `<span>ربط بـ</span>
-    <span style="position:relative"><input id="lkQ" data-lang="ar" dir="auto" placeholder="search patient…" style="width:260px" value="${pre ? esc(pre.name) : ''}"><div id="lkRes" class="dropdown hidden"></div></span>
+    <span style="position:relative"><input id="lkQ" data-lang="ar" dir="auto" placeholder="ابحث عن المريض…" style="width:260px" value="${pre ? esc(pre.name) : ''}"><div id="lkRes" class="dropdown hidden"></div></span>
     <span>صلته بهذا المريض</span><input id="lkRel" data-combo="relation" data-lang="en" placeholder="Father, Wife, Son…" style="width:130px">
-    <button class="primary small" id="lkOk">Link</button><button class="small" id="lkCancel">Cancel</button>`;
+    <button class="primary small" id="lkOk">ربط</button><button class="small" id="lkCancel">إلغاء</button>`;
   let chosen = pre || null, items = [], sel = 0, t;
   const q = $('#lkQ'), res = $('#lkRes');
   const show = async () => {
