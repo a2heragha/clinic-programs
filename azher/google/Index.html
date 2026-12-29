@@ -4,80 +4,71 @@
 <base target="_top">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<title>المواعيد</title>
 <style>
-:root{--accent:#0f6e74;--ink:#1d2733;--muted:#6b7785;--line:#dde3e9;--bg:#f2f5f7;--warn:#c62f3c}
+/* the secretary's appointments (30/12/2026): what is touched is shown at once and sent behind; it works without internet too */
+:root{--accent:#0f6e74;--accent-d:#0a4f54;--soft:#e2f2f1;--ink:#14252b;--muted:#5d7078;--line:#d9e3e6;--bg:#eef3f4;--warn:#b91c3c;--ok:#15803d;--amber:#b45309;--fs:16px}
+html[data-fs=l]{--fs:18px}html[data-fs=xl]{--fs:20px}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 "Segoe UI",Tahoma,Arial,sans-serif}
-button,input,select,textarea{font:inherit;color:inherit}
-header{position:sticky;top:0;z-index:5;background:var(--accent);color:#fff;padding:10px 12px 8px}
-header h1{margin:0 0 6px;font-size:17px;font-weight:700;display:flex;justify-content:space-between;align-items:center;gap:8px}
-header h1 small{font-weight:400;opacity:.85;font-size:12px}
-.dbar{display:flex;gap:6px;align-items:center}
-.dbar button{background:rgba(255,255,255,.18);border:0;color:#fff;border-radius:8px;padding:8px 12px;font-size:16px}
-.dbar input{flex:1;min-width:0;border:0;border-radius:8px;padding:8px;font-size:16px;text-align:center;background:#fff;color:var(--ink)}
-.count{font-size:13px;opacity:.9;margin-top:6px;display:flex;justify-content:space-between}
-main{padding:10px 10px 90px;max-width:560px;margin:0 auto}
-.card{background:#fff;border-radius:12px;padding:10px 12px;margin-bottom:8px;box-shadow:0 1px 3px rgba(0,0,0,.08);border-right:5px solid #c9d2db}
-.card.arrived{border-right-color:#2563c9}.card.done{border-right-color:#1f8a3b}.card.noshow{border-right-color:var(--warn)}
-.card.cancelled{opacity:.55}.card.cancelled .nm{text-decoration:line-through}
-.row1{display:flex;align-items:center;gap:10px}
-.tm{font-size:20px;font-weight:800;min-width:56px;direction:ltr;text-align:center}
-.nm{font-size:17px;font-weight:700;flex:1}
-.nm small{font-weight:400;color:var(--muted);font-size:13px}
-.edit{border:1px solid var(--line);background:#fff;border-radius:8px;padding:4px 10px;font-size:14px}
-.det{color:var(--muted);font-size:14px;margin:2px 66px 0 0}
-.tel{display:inline-block;margin:6px 66px 0 0;color:var(--accent);font-weight:700;text-decoration:none;direction:ltr;border:1px solid var(--accent);border-radius:16px;padding:2px 12px;font-size:15px}
-.st{display:flex;gap:5px;margin:8px 66px 0 0;flex-wrap:wrap}
-.st button{border:1px solid var(--line);background:#f6f8fa;border-radius:14px;padding:3px 10px;font-size:13px;color:var(--muted)}
-.st button.on[data-s=arrived]{background:#2563c9;color:#fff;border-color:#2563c9}
-.st button.on[data-s=done]{background:#1f8a3b;color:#fff;border-color:#1f8a3b}
-.st button.on[data-s=noshow]{background:var(--warn);color:#fff;border-color:var(--warn)}
-.st button.on[data-s=cancelled]{background:#6b7785;color:#fff;border-color:#6b7785}
-.st button:disabled{opacity:1}
-.empty,.msg{text-align:center;color:var(--muted);padding:40px 10px}
-.fab{position:fixed;left:16px;bottom:16px;z-index:6;background:var(--accent);color:#fff;border:0;border-radius:28px;padding:14px 22px;font-size:17px;font-weight:700;box-shadow:0 6px 18px rgba(0,0,0,.25)}
-.sheet{position:fixed;inset:0;z-index:10;background:rgba(0,0,0,.4);display:flex;align-items:flex-end}
-.sheet .box{background:#fff;width:100%;border-radius:16px 16px 0 0;padding:14px;max-height:92vh;overflow:auto}
-.box h2{margin:0 0 10px;font-size:18px}
-.f{display:block;margin-bottom:10px;font-size:13px;color:var(--muted)}
-.f input,.f select,.f textarea{display:block;width:100%;margin-top:3px;border:1px solid #c9d2db;border-radius:9px;padding:10px;font-size:17px;color:var(--ink);background:#fff}
-.two{display:flex;gap:8px}.two .f{flex:1}.two .f.sm{flex:.45}
-.tsel{display:flex;gap:6px;direction:ltr;align-items:center}
-.tsel select{flex:1;text-align:center}
-.sug{border:1px solid var(--line);border-radius:9px;margin-top:4px;overflow:hidden}
-.sug div{padding:9px 10px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:8px}
-.sug div:last-child{border-bottom:0}
-.sug small{color:var(--muted);direction:ltr}
-.linked{font-size:12px;color:var(--accent);margin-top:3px}
-.btns{display:flex;gap:8px;margin-top:6px}
-.btns button{flex:1;border:0;border-radius:10px;padding:12px;font-size:17px;font-weight:700}
-.save{background:var(--accent);color:#fff}.cancel{background:#eef1f4}.delete{background:#fde0e3;color:var(--warn);flex:.6!important}
-.toast{position:fixed;top:12px;left:50%;transform:translateX(-50%);background:#222;color:#fff;padding:8px 16px;border-radius:8px;z-index:20;font-size:15px}
-.toast.err{background:var(--warn)}
-.ro{background:rgba(255,255,255,.2);border-radius:10px;padding:1px 8px;font-size:12px}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:var(--fs)/1.45 "Segoe UI","Noto Sans Arabic",Tahoma,Arial,sans-serif}
+button,input,select,textarea{font:inherit;color:inherit}button{cursor:pointer;touch-action:manipulation}
+.ic{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
 .hidden{display:none!important}
-.card.doc{background:var(--docbg)}
-.dchip{display:inline-block;border-radius:10px;padding:0 8px;font-size:12px;font-weight:700;margin-inline-start:4px;vertical-align:middle}
-.dsel{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
-.dsel button{flex:1;min-width:70px;border:2px solid transparent;border-radius:9px;padding:9px 4px;font-size:15px;font-weight:700}
-.dsel button.on{border-color:currentColor;box-shadow:0 0 0 1px currentColor inset}
-.dcount{display:flex;gap:6px;flex-wrap:wrap;margin-top:5px}
-.dcount span{border-radius:10px;padding:0 8px;font-size:12px;font-weight:700}
-button.tel{background:transparent;font-family:inherit}
-.pact{display:block;text-decoration:none;color:var(--ink);font-size:18px;font-weight:700;padding:14px;border:1px solid var(--line);border-radius:12px;margin-bottom:8px;text-align:center}
-.pact small{display:block;font-size:12px;font-weight:400;color:var(--muted);margin-top:2px}
-.pact.wa{color:#128c4b;border-color:#bfe5cf}
-.card.closed,.card.doc.closed{background:#40464f;color:#f3f5f7;border-right-color:#262a30}
-.card.closed .nm small,.card.closed .det{color:#cfd6dd!important}
-.card.closed .dchip{background:#59606a!important;color:#fff!important}
-.card.closed .tel{color:#9fe3e8;border-color:#9fe3e8}
-.card.closed .edit{background:#59606a;color:#fff;border-color:transparent}
-.card.closed .st button:not(.on){background:rgba(255,255,255,.14);color:#dfe4e9;border-color:transparent}
-.card.closed.cancelled{opacity:.8}
-.card.prayer{background:#0f6e74;color:#fff;border-right-color:#0b5257;font-weight:700;text-align:center;font-size:16px}
-.prm{font-size:14px;margin-inline-start:4px}
-.card.in-prayer .tm{color:#0f6e74}
-.card.closed.in-prayer .tm{color:#9fe3e8}
+header{position:sticky;top:0;z-index:5;background:var(--accent);color:#fff;padding:8px 0 9px;box-shadow:0 2px 10px rgba(10,60,66,.25)}
+.hin{max-width:720px;margin:auto}
+.top{display:flex;align-items:center;gap:8px;padding:0 12px}
+.top h1{flex:1;min-width:0;margin:0;font-size:17px;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.top h1 small{display:block;font-weight:400;font-size:13px;opacity:.85}
+.hb{width:44px;height:44px;border:0;border-radius:13px;background:rgba(255,255,255,.15);color:#fff;display:grid;place-items:center;padding:0;position:relative;flex:none}
+.hb input{position:absolute;inset:0;width:100%;height:100%;opacity:0;border:0}
+#sync i{width:13px;height:13px;border-radius:50%;background:#86efac}#sync.wait i{background:#fde047}#sync.bad i{background:#f87171;box-shadow:0 0 0 4px rgba(248,113,113,.35)}
+.note{background:#fde68a;color:#5c4300;font-size:14px;font-weight:600;padding:6px 12px;margin-top:8px;text-align:center}
+.srch{padding:8px 12px 0}.srch input{width:100%;border:0;border-radius:999px;padding:10px 18px;font-size:16px;background:#fff;color:var(--ink)}
+.days{display:flex;gap:7px;overflow-x:auto;scrollbar-width:none;padding:9px 12px 0}.days::-webkit-scrollbar,.chips::-webkit-scrollbar{display:none}
+.days button{flex:0 0 56px;border:0;border-radius:14px;background:rgba(255,255,255,.13);color:#fff;padding:5px 0 6px;line-height:1.25;position:relative}
+.days small{display:block;font-size:12px;opacity:.9}.days b{display:block;font-size:19px}.days i{display:block;font-style:normal;font-size:12px;font-weight:700;height:16px;opacity:.95}
+.days .on{background:#fff;color:var(--accent-d)}
+main{padding:10px 12px 110px;max-width:720px;margin:0 auto}
+.chips{display:flex;gap:7px;overflow-x:auto;scrollbar-width:none;margin:0 -12px 10px;padding:0 12px}
+.chips button{flex:none;border:1px solid var(--line);background:#fff;border-radius:999px;padding:0 14px;height:40px;font-size:15px;font-weight:600}.chips b{margin-inline-start:5px}
+.chips .on{background:var(--accent-d);border-color:var(--accent-d);color:#fff}.chips .d.on{outline:2px solid currentColor;outline-offset:-2px}
+.gh{display:flex;align-items:center;gap:8px;margin:14px 2px 7px;font-weight:700}.gh:first-child{margin-top:0}.gh span{border-radius:999px;padding:3px 14px}.gh small{color:var(--muted);font-weight:400}
+.card{background:#fff;border:1px solid var(--line);border-inline-start:6px solid var(--c,#b7c6cb);border-radius:16px;padding:11px 12px;margin-bottom:9px;box-shadow:0 1px 2px rgba(16,42,48,.05)}
+.card.next{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
+.r1{display:flex;align-items:flex-start;gap:11px}.tm{min-width:54px;text-align:center;font-weight:800;font-size:calc(var(--fs) + 6px);line-height:1.25}.tm small{display:block;font-size:12px;font-weight:700;color:var(--amber)}.tm .nx{color:var(--accent)}
+.bd{flex:1;min-width:0;overflow-wrap:anywhere}.nm{font-size:calc(var(--fs) + 2px);font-weight:700;line-height:1.35}.nm small{font-weight:400;color:var(--muted);font-size:14px;white-space:nowrap}.det{color:#38505a;font-size:calc(var(--fs) - 1px);margin-top:2px}.det.mu{color:var(--muted)}
+.rb{display:flex;gap:7px}.rb button,.rb a{width:44px;height:44px;border-radius:50%;border:0;background:var(--soft);color:var(--accent-d);display:grid;place-items:center;padding:0}.rb .wa{background:#dff5e6;color:#128c4b}
+.st{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin-top:10px}.st button{height:44px;border:0;border-radius:11px;background:#eff4f5;font-weight:600;padding:0}
+.st button:active{background:var(--soft)}
+.card.closed{background:#46525a;border-color:#46525a;color:#f1f5f6;padding:7px 12px;box-shadow:none}.card.closed .r1{align-items:center}.card.closed .tm{font-size:calc(var(--fs) + 1px)}.card.closed .nm{font-size:var(--fs)}.card.closed .nm small{color:#c9d3d7}
+.card.cancelled .nm span{text-decoration:line-through}
+.pill{border:0;border-radius:999px;height:36px;padding:0 13px;font-size:14px;font-weight:700;color:#fff;flex:none;background:#64748b}.pill.arrived{background:#15803d}.pill.noshow{background:#c26a08}
+.pr{display:flex;align-items:center;gap:10px;color:var(--accent);font-size:14px;font-weight:600;margin:3px 4px 11px}.pr::before,.pr::after{content:"";flex:1;border-top:1px dashed #9cc5c6}
+.up{font-size:13px;color:var(--amber);font-weight:600}.closed .up{color:#fcd34d}
+.empty{text-align:center;color:var(--muted);padding:46px 14px}.empty button{margin-top:14px;height:48px;padding:0 24px;border:0;border-radius:12px;background:var(--accent);color:#fff;font-weight:700}
+.sk{height:92px;border-radius:16px;margin-bottom:9px;background:#e2eaec}
+.fab{position:fixed;inset-inline-end:16px;bottom:calc(18px + env(safe-area-inset-bottom));z-index:6;background:var(--accent-d);color:#fff;border:0;border-radius:999px;padding:0 24px;height:58px;font-size:18px;font-weight:700;box-shadow:0 8px 24px rgba(10,60,66,.4);display:flex;align-items:center;gap:8px}
+@media(min-width:760px){.fab{inset-inline-end:calc(50% - 350px)}}
+.sheet{position:fixed;inset:0;z-index:10;background:rgba(10,30,34,.5);display:flex;align-items:flex-end;justify-content:center}
+.box{background:#fff;width:100%;max-width:720px;border-radius:22px 22px 0 0;max-height:94vh;overflow-y:auto;padding:0 14px;animation:up .16s ease-out}
+@keyframes up{from{transform:translateY(36px);opacity:.5}to{transform:none;opacity:1}}
+.bh{position:sticky;top:0;background:#fff;z-index:2;display:flex;align-items:center;gap:10px;padding:13px 0 9px}.bh h2{margin:0;flex:1;font-size:19px}.bh button{width:44px;height:44px;border:0;border-radius:50%;background:#eef3f4;display:grid;place-items:center;padding:0}
+.f{display:block;margin-bottom:13px}.f>span,.lb{display:block;font-size:14px;font-weight:600;color:var(--muted);margin-bottom:5px}
+.f input,.f textarea{display:block;width:100%;border:1px solid #c5d3d7;border-radius:12px;padding:11px 12px;font-size:17px;background:#fff}.f input:focus,.f textarea:focus{outline:3px solid var(--soft);border-color:var(--accent)}
+.two{display:grid;grid-template-columns:90px minmax(0,1fr);gap:9px}
+.pick{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;direction:ltr}.pick.m{grid-template-columns:repeat(4,1fr);margin-top:7px}
+.pick button{height:44px;border:1px solid transparent;border-radius:11px;background:#eff4f5;font-weight:700;font-size:17px;padding:0;position:relative}.pick .on{background:var(--accent);color:#fff}
+.pick i{position:absolute;bottom:4px;left:0;right:0;display:flex;justify-content:center;gap:3px}.pick i u{width:5px;height:5px;border-radius:50%;background:#e07b00}.pick .on i u{background:#fff}
+.lk{border:0;background:none;color:var(--accent);font-weight:600;font-size:14px;padding:6px 0;height:36px}
+.dd{display:flex;gap:7px;flex-wrap:wrap}.dd button{flex:1;min-width:84px;height:46px;border:2px solid transparent;border-radius:12px;font-weight:700;padding:0 6px;opacity:.75}.dd .on{border-color:currentColor;opacity:1}
+.fdays{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 -14px;padding:0 14px}.fdays button{flex:0 0 58px;border:0;border-radius:12px;background:#eff4f5;padding:5px 0;line-height:1.25}.fdays small{display:block;font-size:12px;color:var(--muted)}.fdays b{font-size:17px}.fdays .on{background:var(--accent);color:#fff}.fdays .on small{color:#d5ebec}
+.warnb{background:#fff4e0;color:#8a4b00;border-radius:11px;padding:8px 12px;font-size:14px;font-weight:600;margin-top:8px}.linked{font-size:14px;color:var(--ok);font-weight:600;margin-top:4px}
+.sug{border:1px solid var(--line);border-radius:12px;margin-top:5px;overflow:hidden}.sug button{width:100%;min-height:48px;border:0;border-bottom:1px solid var(--line);background:#f8fbfb;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 12px;text-align:start}.sug button:last-child{border:0}.sug small{color:var(--muted);direction:ltr;flex:none}
+.btns{position:sticky;bottom:0;background:#fff;display:flex;gap:9px;padding:10px 0 calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}.btns button{height:52px;border:0;border-radius:13px;font-size:18px;font-weight:700;padding:0 18px}
+.save{background:var(--accent);color:#fff;flex:1}.delete{background:#fdecef;color:var(--warn)}
+.act{display:flex;align-items:center;gap:12px;width:100%;min-height:54px;border:1px solid var(--line);border-radius:14px;background:#fff;margin-bottom:9px;padding:8px 16px;font-size:17px;font-weight:600;text-decoration:none;color:var(--ink);text-align:start}.act .ic{color:var(--accent)}.act.wa .ic{color:#128c4b}.act small{display:block;font-weight:400;font-size:13px;color:var(--muted)}
+.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin-bottom:14px}.seg button{height:46px;border:0;border-radius:12px;background:#eff4f5;font-weight:700}.seg .on{background:var(--accent);color:#fff}
+.toast{position:fixed;inset-inline:12px;bottom:calc(88px + env(safe-area-inset-bottom));margin:auto;width:fit-content;max-width:calc(100vw - 24px);background:#14252b;color:#fff;padding:6px 8px 6px 8px;padding-inline-start:18px;min-height:48px;border-radius:16px;z-index:40;font-size:15px;display:flex;align-items:center;gap:8px}.toast.err{background:var(--warn)}.toast button{border:0;background:rgba(255,255,255,.18);color:#fff;border-radius:11px;height:38px;padding:0 13px;font-weight:700;white-space:nowrap}
+.fh{font-weight:700;margin:12px 2px 6px}
 .pin{position:fixed;inset:0;z-index:30;background:var(--accent);display:flex;align-items:center;justify-content:center}
 .pbox{background:#fff;border-radius:16px;padding:18px;width:min(92vw,340px);text-align:center}
 .pbox h2{margin:0 0 4px;font-size:20px}.pbox p{margin:0 0 10px;color:var(--muted)}
@@ -86,35 +77,47 @@ button.tel{background:transparent;font-family:inherit}
 .pkeys button{font-size:22px;padding:12px 0;border:0;border-radius:10px;background:#eef1f4}
 .pkeys button[data-k="✓"]{background:var(--accent);color:#fff}
 .pmsg{min-height:22px;margin-top:8px;color:var(--warn);font-size:15px}
-.out{background:rgba(255,255,255,.18);border:0;color:#fff;border-radius:8px;padding:2px 10px;font-size:12px}
 </style>
 </head>
 <body>
-<header>
-  <h1><span id="clinic">مواعيد العيادة</span><small id="day"></small></h1>
-  <div class="dbar">
-    <button id="prev" aria-label="اليوم السابق">▶</button>
-    <input type="date" id="date">
-    <button id="next" aria-label="اليوم التالي">◀</button>
-    <button id="today">اليوم</button>
+<header><div class="hin">
+  <div class="top">
+    <button class="hb" id="menuB" aria-label="القائمة"></button>
+    <h1><span id="clinic">مواعيد العيادة</span><small id="day"></small></h1>
+    <button class="hb" id="findB" aria-label="بحث في المواعيد"></button>
+    <span class="hb" id="calB"><input type="date" id="date" aria-label="اختيار تاريخ"></span>
+    <button class="hb" id="sync" aria-label="حالة الحفظ"><i></i></button>
   </div>
-  <div class="count"><span id="count"></span><span id="who"></span></div>
-</header>
-<main id="list"><div class="msg">جارٍ التحميل…</div></main>
-<button class="fab hidden" id="add">+ موعد</button>
+  <div class="srch hidden" id="srch"><input id="q" type="search" dir="auto" autocomplete="off" placeholder="ابحث في المواعيد: اسم أو هاتف"></div>
+  <div class="days" id="days"></div>
+  <div class="note hidden" id="note"></div>
+</div></header>
+<main><div class="chips" id="chips"></div><div id="list"><div class="sk"></div><div class="sk"></div><div class="sk"></div></div></main>
+<button class="fab hidden" id="add"></button>
+<div id="menu" class="sheet hidden"><div class="box"><div class="bh"><h2>القائمة</h2><button data-x aria-label="إغلاق"></button></div>
+  <div class="lb">حجم الخط</div><div class="seg" id="fsz"><button data-f="">عادي</button><button data-f="l">كبير</button><button data-f="xl">أكبر</button></div>
+  <div id="menuA"></div></div></div>
 <div id="toast" class="toast hidden"></div>
 
 <script>
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const todayISO = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
-const shift = (iso, n) => { const d = new Date(iso + 'T00:00'); d.setDate(d.getDate() + n); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
+const isoOf = d => { d = new Date(d); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
+const todayISO = () => isoOf(new Date());
+const shift = (iso, n) => { const d = new Date(iso + 'T12:00'); d.setDate(d.getDate() + n); return isoOf(d); };
 const norm = s => String(s || '').trim().replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ');
-const ST = [['arrived', 'حضر'], ['noshow', 'تأجيل'], ['cancelled', 'ألغى']];
+const WD = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+const wd = iso => WD[new Date(iso + 'T12:00').getDay()], dm = iso => +iso.slice(8) + '/' + +iso.slice(5, 7);
+const dayName = iso => iso === todayISO() ? 'اليوم' : iso === shift(todayISO(), 1) ? 'غداً' : wd(iso);
+const P = { menu: 'M4 7h16M4 12h16M4 17h16', find: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14M16.2 16.2 20.5 20.5', cal: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4', x: 'M6 6l12 12M18 6 6 18', plus: 'M12 5v14M5 12h14',
+  call: 'M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a1.5 1.5 0 0 1-1.5 1.5A15 15 0 0 1 3.5 5.5 1.5 1.5 0 0 1 5 4z', wa: 'M4 20l1.3-4A8 8 0 1 1 8.3 19zM9 9.5c0 3 2.5 5.5 5.5 5.5', bell: 'M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 21h4', user: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8M4.5 20.5a7.5 7.5 0 0 1 15 0', re: 'M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6' };
+const many = n => n === 1 ? 'موعد' : n === 2 ? 'موعدان' : n + (n < 11 ? ' مواعيد' : ' موعداً');
+const ic = n => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${P[n]}"/></svg>`;
+const ST = [['arrived', 'حضر'], ['noshow', 'تأجيل'], ['cancelled', 'ألغى']], STN = Object.fromEntries(ST);
 // the clinic's doctors: [code used by the clinic program, label, row colour, text colour]
 let DEFDOC = '';
-let DOCS = [['Dhahi', 'د. علي', '#ece3fb', '#6b3fbf'], ['Mazin', 'د. أزهر', '#fde5cc', '#c2620f'], ['Harith', 'د. حارث', '#cfefe9', '#0f8a78']];
+let DOCS = [];
 const docOf = c => { if (!c) return null; const d = DOCS.find(x => x[0] === c); return d ? { code: d[0], label: d[1], bg: d[2], fg: d[3] } : { code: c, label: c, bg: '#e6ebf1', fg: '#3d4b5c' }; };
 // Iraqi numbers → international form for WhatsApp (07701234567 → 9647701234567)
 function intlPhone(p) {
@@ -134,17 +137,6 @@ function phonesOf(p) {   // one or more numbers in one field ("0770… 0750…",
   }
   if (cur.replace(/\D/g, '').length >= 6) out.push(cur);
   return out;
-}
-function phoneSheet(phone) {
-  const sh = document.createElement('div'); sh.className = 'sheet';
-  sh.innerHTML = `<div class="box">${phonesOf(phone).map(n => { const intl = intlPhone(n); return `<h2 style="direction:ltr;text-align:center">${esc(n)}</h2>
-    <a class="pact" href="tel:${esc(n)}" target="_top">📞 اتصال</a>
-    <a class="pact wa" href="https://wa.me/${esc(intl)}" target="_blank" rel="noopener">💬 رسالة واتساب</a>
-    <a class="pact wa" href="https://wa.me/${esc(intl)}" target="_blank" rel="noopener">📹 اتصال واتساب<small>تُفتح المحادثة، ثم اضغط زر الاتصال في أعلاها</small></a>`; }).join('<hr style="border:0;border-top:1px solid #dde3e9;margin:10px 0">')}
-    <div class="btns"><button class="cancel">إغلاق</button></div></div>`;
-  document.body.appendChild(sh);
-  const close = () => sh.remove();
-  sh.addEventListener('click', e => { if (e.target === sh || e.target.closest('.cancel') || e.target.closest('.pact')) setTimeout(close, 300); });
 }
 // the same page runs on Google (google.script.run) and in the phone app (window.AZ: Supabase + PIN)
 const AZ = window.AZ || null;
@@ -192,202 +184,355 @@ function pinScreen(note) {
     try {
       const r = await sb('who', { pin: v });
       if (r.role === 'doctor' && AZ) { $('#pinMsg').textContent = 'جارٍ فتح البرنامج الكامل…'; AZ.full(r.token); return; }
-      PIN = v; ls.set('az_pin', v); d.remove(); init();
+      PIN = v; ls.set('az_pin', v); d.remove(); start();
     } catch (e) { $('#pinMsg').textContent = e.message; inp.value = ''; }
   };
   d.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; const k = b.dataset.k;
     if (k === '⌫') inp.value = inp.value.slice(0, -1); else if (k === '✓') go(); else inp.value += k; });
   inp.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
 }
-let DATE = todayISO(), ROWS = [], EDIT = false, busy = false, SEQ = 0;
+
+/* ---------------------------------------------------------------- the days: what the server last said, and on top of it what was
+   touched here and is still on its way (OUT). Both are kept on the phone: the page opens at once, and nothing is lost without internet. */
+const CK = 'az_c_' + ((SB && SB.clinic) || ''), OK_ = 'az_o_' + ((SB && SB.clinic) || '');
+const KEEP = !!AZ;                                                      // the days are kept in the app only, not in a browser
+const J = (k, d) => { try { return JSON.parse(ls.get(k) || '') || d; } catch (e) { return d; } };
+let DAYS = {}, OUT = J(OK_, []), DATE = todayISO(), EDIT = false, busy = false, SAVES = 0, MISS = 0, NAME = '', FD = ls.get('az_fd'), FS = '';
+const keep = () => { if (!KEEP) return; const o = {}, a = shift(todayISO(), -1), b = shift(todayISO(), 14); Object.keys(DAYS).forEach(d => { if (d >= a && d <= b) o[d] = DAYS[d]; });
+  ls.set(CK, JSON.stringify({ name: NAME, docs: DOCS, def: DEFDOC, edit: EDIT, days: o })); };
+const keepOut = () => ls.set(OK_, OUT.length ? JSON.stringify(OUT) : '');
+const uid = () => { const b = new Uint8Array(16); crypto.getRandomValues(b); return Array.from(b, x => x.toString(16).padStart(2, '0')).join(''); };
+
+function rowsOf(date) {
+  let r = ((DAYS[date] || {}).rows || []).slice();
+  OUT.forEach(o => {
+    const i = r.findIndex(a => a.uid === o.uid), to = o.del ? '' : (o.patch.date || o.date);
+    if (i >= 0) { if (to === date) r[i] = Object.assign({}, r[i], o.patch, { _w: 1 }); else r.splice(i, 1); }
+    else if (to === date) r.push(Object.assign({}, o.base, o.patch, { _w: 1 }));
+  });
+  return r;
+}
+const took = (date, rows) => { DAYS[date] = Object.assign(DAYS[date] || {}, { rows: rows || [], t: Date.now() }); };
+
+function change(a, patch, del) {                                        // a: the appointment as shown; no uid = a new one
+  const isNew = !a.uid, u = a.uid || uid(), last = OUT.filter(o => o.uid === u && !o.on && !o.del).pop();
+  if (last && !del) Object.assign(last.patch, patch);
+  else { const base = Object.assign({}, a, { uid: u }); delete base._w; OUT.push({ uid: u, date: a.date || patch.date || DATE, base, patch: patch || {}, isNew, del: !!del }); }
+  keepOut(); draw(); send();
+  return u;
+}
+let sending = false, tSend;
+async function send() {
+  if (sending || !OUT.length || (SB && !PIN)) return state();
+  sending = true; clearTimeout(tSend); state();
+  while (OUT.length) {
+    const o = OUT[0]; o.on = 1;
+    try {
+      if (o.del) { const r = await gs('apiDelete', o.uid, o.date); SAVES++; took(o.date, r); }
+      else {
+        // what another device wrote in the meantime stays: only what was touched here is changed
+        let cur = o.base;
+        if (!o.isNew) {
+          if (o.tries || !DAYS[o.date] || Date.now() - DAYS[o.date].t > 8000) took(o.date, await gs('apiList', o.date));
+          cur = DAYS[o.date].rows.find(a => a.uid === o.uid);
+        }
+        if (cur) {
+          const sent = JSON.stringify(o.patch), n = Object.assign({}, cur, o.patch), r = await gs('apiSave', n); SAVES++;
+          took(n.date, r); if (n.date !== o.date && DAYS[o.date]) DAYS[o.date].rows = DAYS[o.date].rows.filter(a => a.uid !== o.uid);
+          if (JSON.stringify(o.patch) !== sent) { o.isNew = false; o.date = n.date; continue; }
+        } else toast('هذا الموعد حُذف أو نُقل من جهاز آخر', { err: 1 });
+      }
+      OUT.shift(); MISS = 0; keepOut(); keep(); draw();
+    } catch (e) {
+      delete o.on; o.tries = (o.tries || 0) + 1; MISS++; keepOut();
+      LASTERR = e.message; tSend = setTimeout(send, Math.min(30000, 3000 * o.tries)); break;
+    }
+  }
+  sending = false; state();
+}
+let LASTERR = '';
+OUT.forEach(o => delete o.on);
+function state() {
+  const n = OUT.length, bad = MISS > 0;
+  $('#sync').className = 'hb' + (bad ? ' bad' : n ? ' wait' : '');
+  const t = !bad ? '' : (n ? `${n === 1 ? 'تغيير واحد محفوظ' : n === 2 ? 'تغييران محفوظان' : n < 11 ? n + ' تغييرات محفوظة' : n + ' تغييراً محفوظاً'} في الهاتف، يُرسل عند عودة الاتصال` : 'لا يوجد اتصال — المعروض آخر ما وصل');
+  $('#note').textContent = t; $('#note').classList.toggle('hidden', !t);
+}
 
 let tT;
-function toast(m, err) { const t = $('#toast'); t.textContent = m; t.className = 'toast' + (err ? ' err' : ''); clearTimeout(tT); tT = setTimeout(() => t.classList.add('hidden'), 2800); }
-const t12 = t => { if (!t) return '—'; const [h, m] = t.split(':').map(Number); return (h > 12 ? h - 12 : h) + ':' + String(m).padStart(2, '0'); };
-// statuses: حضر / تأجيل (code noshow) / ألغى — any of them gives the card the same dark colour for every doctor
+function toast(m, o = {}) {
+  const t = $('#toast'); t.innerHTML = `<span>${esc(m)}</span>`; t.className = 'toast' + (o.err ? ' err' : '');
+  (o.acts || []).forEach(([l, f]) => { const b = document.createElement('button'); b.textContent = l; b.onclick = () => { t.classList.add('hidden'); f(); }; t.appendChild(b); });
+  if (!o.acts) t.style.paddingInlineEnd = '18px'; else t.style.paddingInlineEnd = '';
+  clearTimeout(tT); tT = setTimeout(() => t.classList.add('hidden'), o.acts ? 6000 : 2600);
+}
+const t12 = t => { if (!t) return '—'; const [h, m] = t.split(':').map(Number); return (h > 12 ? h - 12 : h || 12) + ':' + String(m).padStart(2, '0'); };
 const stOf = s => s === 'done' ? 'arrived' : (s || '');
-// prayer times of the shown day: a card at its time in each doctor's list; appointments inside it get 🕌
-let PRAYERS = [];
-const prayerAt = t => t ? PRAYERS.find(p => t >= p.time && t < p.end) : null;
-function withPrayers(rows) {
-  if (!PRAYERS.length) return rows;
-  const out = [], groups = [];
-  rows.forEach(a => { const g = a.doctor || ''; if (!groups.length || groups[groups.length - 1].g !== g) groups.push({ g, rows: [] }); groups[groups.length - 1].rows.push(a); });
-  if (!groups.length) groups.push({ g: '', rows: [] });
-  // a prayer shows in a doctor's list only inside his working span (an appointment before its end and one after its start)
-  const single = groups.length === 1 && !groups[0].rows.some(a => a.time);
-  groups.forEach(({ rows }) => {
-    const times = rows.map(a => a.time).filter(Boolean);
-    const ps = PRAYERS.filter(p => single || (times.some(t => t < p.end) && times.some(t => t >= p.time)));
-    let i = 0;
-    rows.forEach(a => { const tm = a.time || '99:99'; while (i < ps.length && ps[i].time <= tm) out.push(Object.assign({ _prayer: true }, ps[i++])); out.push(a); });
-    while (i < ps.length) out.push(Object.assign({ _prayer: true }, ps[i++]));
-  });
-  return out;
-}
-const prayerCard = p => `<div class="card prayer">🕌 ${esc(p.label)} <span dir="ltr">${t12(p.time)} – ${t12(p.end)}</span></div>`;
+const nowT = () => { const d = new Date(); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+const mins = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+const prayers = d => (DAYS[d] || {}).pr || [];
+const prayerAt = (d, t) => t ? prayers(d).find(p => t >= p.time && t < p.end) : null;
 
-
-async function init() {
-  try {
-    const r = await gs('apiInit', DATE);
-    EDIT = r.edit; ROWS = r.appts; PRAYERS = r.prayers || []; PRAYERS._date = DATE;
-    if (r.docs && r.docs.length) DOCS = r.docs;   // colours and order from the clinic program's Settings
-    DEFDOC = r.def_doc || (DOCS.length === 1 ? DOCS[0][0] : '');
-    $('#clinic').textContent = 'مواعيد ' + r.clinic;
-    $('#who').innerHTML = EDIT ? '' : '<span class="ro">مشاهدة فقط</span>';
-    $('#add').classList.toggle('hidden', !EDIT);
-    draw();
-  } catch (e) { $('#list').innerHTML = `<div class="msg">${esc(e.message)}</div>`; }
-}
-async function loadPrayers() { try { PRAYERS = (await gs('apiPrayers', DATE)) || []; } catch (e) { PRAYERS = []; } PRAYERS._date = DATE; }
-async function load() {
-  try { const pd = PRAYERS._date === DATE ? null : loadPrayers(); ROWS = await gs('apiList', DATE); if (pd) await pd; draw(); }
-  catch (e) { toast('تعذر التحميل: ' + e.message, true); }
-}
-// by doctor (in the doctors' order; no doctor last), then by time
+/* ---------------------------------------------------------------- the screen */
 const docIdx = c => { if (!c) return 999; const i = DOCS.findIndex(x => x[0] === c); return i < 0 ? 900 : i; };
 const apptCmp = (x, y) => (docIdx(x.doctor) - docIdx(y.doctor)) || String(x.doctor || '').localeCompare(String(y.doctor || '')) || (x.time || '99:99').localeCompare(y.time || '99:99');
-function draw() {
-  ROWS.sort(apptCmp);
-  $('#date').value = DATE;
-  $('#day').textContent = new Date(DATE + 'T00:00').toLocaleDateString('ar-IQ', { weekday: 'long' });
-  const live = ROWS.filter(a => a.status !== 'cancelled');
-  $('#count').innerHTML = `${live.length} موعد · حضر ${ROWS.filter(a => a.status === 'arrived' || a.status === 'done').length}` +
-    '<span class="dcount">' + DOCS.map(([c]) => { const k = live.filter(a => a.doctor === c).length, d = docOf(c); return k ? `<span style="background:${d.bg};color:${d.fg}">${esc(d.label)} ${k}</span>` : ''; }).join('') + '</span>';
-  $('#list').innerHTML = (ROWS.length || PRAYERS.length) ? withPrayers(ROWS).map(a => { if (a._prayer) return prayerCard(a); const d = docOf(a.doctor), pr = prayerAt(a.time); return `<div class="card ${stOf(a.status)}${a.status ? ' closed' : ''}${d ? ' doc' : ''}${pr ? ' in-prayer' : ''}" ${d ? `style="--docbg:${d.bg}"` : ''}>
-      <div class="row1"><span class="tm">${t12(a.time)}${pr ? `<span class="prm" title="ضمن وقت ${esc(pr.label)}">🕌</span>` : ''}</span>
-        <span class="nm">${esc(a.name) || '<span style="color:#999">بدون اسم</span>'} ${a.age ? `<small>${esc(a.age)} سنة</small>` : ''}${d ? `<span class="dchip" style="background:#fff;color:${d.fg}">${esc(d.label)}</span>` : ''}</span>
-        ${EDIT ? `<button class="edit" data-edit="${esc(a.uid)}">تعديل</button>` : ''}</div>
-      ${a.work || a.note || a.area ? `<div class="det">${esc(a.work || '')}${a.work && a.note ? ' — ' : ''}${esc(a.note || '')}${a.area ? ` · ${esc(a.area)}` : ''}</div>` : ''}
-      ${phonesOf(a.phone).length ? phonesOf(a.phone).map(n => `<button class="tel" data-ph="${esc(n)}">📞 ${esc(n)}</button>`).join(' ') : (a.phone ? `<div class="det">${esc(a.phone)}</div>` : '')}
-      <div class="st">${ST.map(([k, l]) => `<button data-s="${k}" data-uid="${esc(a.uid)}" class="${stOf(a.status) === k ? 'on' : ''}" ${EDIT ? '' : 'disabled'}>${l}</button>`).join('')}</div>
-    </div>`; }).join('') : '<div class="empty">لا توجد مواعيد في هذا اليوم</div>';
-}
-$('#list').addEventListener('click', async e => {
-  const b = e.target.closest('button'); if (!b) return;
-  if (b.dataset.ph) return phoneSheet(b.dataset.ph);
-  if (!EDIT) return;
-  if (b.dataset.edit) return openForm(ROWS.find(a => a.uid === b.dataset.edit));
-  if (b.dataset.s) {
-    const a = ROWS.find(x => x.uid === b.dataset.uid);
-    const o = Object.assign({}, a, { status: stOf(a.status) === b.dataset.s ? '' : b.dataset.s });
-    a.status = o.status; draw();
-    try { ROWS = await gs('apiSave', o); draw(); } catch (err) { toast(err.message, true); load(); }
+const going = a => !['cancelled', 'noshow'].includes(stOf(a.status));
+let shown = {};
+const put = (id, h) => { if (shown[id] === h) return false; shown[id] = h; $(id).innerHTML = h; return true; };      // only what changed is drawn again
+function strip() {
+  const t = todayISO(), l = Array.from({ length: 14 }, (_, i) => shift(t, i)); if (!l.includes(DATE)) DATE < t ? l.unshift(DATE) : l.push(DATE);
+  if (put('#days', l.map(d => { const n = DAYS[d] || OUT.length ? rowsOf(d).filter(going).length : 0; return `<button data-d="${d}" class="${d === DATE ? 'on' : ''}"><small>${dayName(d)}</small><b>${+d.slice(8)}</b><i>${n ? (n === 1 ? '1 ' : '') + many(n) : ''}</i></button>`; }).join(''))) {
+    const o = $('#days .on'); if (o && strip.d !== DATE) { strip.d = DATE; const p = $('#days'), a = o.getBoundingClientRect(), b = p.getBoundingClientRect(); p.scrollLeft += a.left + a.width / 2 - b.left - b.width / 2; }
   }
+}
+function card(a, next, now) {
+  const s = stOf(a.status), d = docOf(a.doctor), ph = phonesOf(a.phone), late = !s && now && a.time ? mins(now) - mins(a.time) : 0, u = esc(a.uid);
+  const nm = `<span>${esc(a.name) || 'بدون اسم'}</span>${a.age ? ` <small>${esc(a.age)} سنة</small>` : ''}`, up = a._w && MISS ? '<div class="up">بانتظار الاتصال</div>' : '';
+  if (s) return `<div class="card closed ${s}" data-u="${u}" style="--c:${d ? d.fg : '#b7c6cb'}"><div class="r1"><div class="tm">${t12(a.time)}</div><div class="bd"><div class="nm">${nm}</div>${up}</div><button class="pill ${s}" data-s="${s}" ${EDIT ? '' : 'disabled'}>${STN[s] || esc(s)}</button></div></div>`;
+  const pr = prayerAt(a.date, a.time);
+  return `<div class="card${next ? ' next' : ''}" data-u="${u}" style="--c:${d ? d.fg : '#b7c6cb'}"><div class="r1"><div class="tm">${t12(a.time)}${late >= 10 ? `<small>تأخر ${late < 60 ? late + ' د' : Math.floor(late / 60) + ' س'}</small>` : next ? '<small class="nx">التالي</small>' : pr ? '<small>وقت صلاة</small>' : ''}</div>
+    <div class="bd"><div class="nm">${nm}</div>${a.work || a.note ? `<div class="det">${esc([a.work, a.note].filter(Boolean).join(' — '))}</div>` : ''}${a.area || (a.phone && !ph.length) ? `<div class="det mu">${esc([a.area, ph.length ? '' : a.phone].filter(Boolean).join(' · '))}</div>` : ''}${up}</div>
+    ${ph.length ? `<div class="rb"><button data-c aria-label="اتصال">${ic('call')}</button><button class="wa" data-w aria-label="واتساب">${ic('wa')}</button></div>` : ''}</div>
+    ${EDIT ? `<div class="st">${ST.map(([k, l]) => `<button data-s="${k}">${l}</button>`).join('')}</div>` : ''}</div>`;
+}
+function draw() {
+  strip(); state();
+  $('#day').textContent = `${dayName(DATE)}${dayName(DATE) === wd(DATE) ? '' : ' ' + wd(DATE)} ${dm(DATE)}`;
+  $('#date').value = DATE;
+  if (!$('#srch').classList.contains('hidden') && norm($('#q').value)) return found();
+  const all = rowsOf(DATE).sort(apptCmp), has = [...new Set(all.map(a => a.doctor || ''))];
+  if (FD && !has.includes(FD) && !DOCS.some(d => d[0] === FD)) FD = '';
+  const mine = all.filter(a => !FD || (a.doctor || '') === FD), cnt = k => mine.filter(a => k === 'open' ? !stOf(a.status) : stOf(a.status) === k).length;
+  let ch = '';
+  if (DOCS.length > 1) ch += `<button data-fd="" class="${FD ? '' : 'on'}">الكل<b>${all.length}</b></button>` + DOCS.filter(([c]) => has.includes(c) || c === FD).map(([c, l, bg, fg]) => `<button class="d ${FD === c ? 'on' : ''}" data-fd="${esc(c)}" style="background:${bg};color:${fg};border-color:${bg}">${esc(l)}<b>${all.filter(a => a.doctor === c).length}</b></button>`).join('');
+  if (mine.some(a => a.status) || FS) ch += [['open', 'الباقون'], ...ST].filter(([k]) => cnt(k) || FS === k).map(([k, l]) => `<button data-fs="${k}" class="${FS === k ? 'on' : ''}">${l}<b>${cnt(k)}</b></button>`).join('');
+  put('#chips', ch); $('#chips').classList.toggle('hidden', !ch);
+  if (!DAYS[DATE] && !all.length) return void put('#list', MISS ? '<div class="empty">لا يوجد اتصال، ولم تُحفظ مواعيد هذا اليوم في الهاتف بعد</div>' : '<div class="sk"></div><div class="sk"></div><div class="sk"></div>');
+  const rows = mine.filter(a => !FS || (FS === 'open' ? !stOf(a.status) : stOf(a.status) === FS)), now = DATE === todayISO() ? nowT() : '', G = [];
+  rows.forEach(a => { const g = a.doctor || ''; if (!G.length || G[G.length - 1].g !== g) G.push({ g, r: [] }); G[G.length - 1].r.push(a); });
+  let h = '';
+  G.forEach(({ g, r }) => {
+    const d = docOf(g), open = r.filter(a => !stOf(a.status)), times = r.map(a => a.time).filter(Boolean), nx = now && (open.find(a => a.time && mins(a.time) > mins(now) - 10));
+    if (G.length > 1) h += `<div class="gh"><span style="background:${d ? d.bg : '#e6ebf1'};color:${d ? d.fg : '#3d4b5c'}">${esc(d ? d.label : 'بدون طبيب')}</span><small>${many(r.length)}${open.length !== r.length ? ' · باقي ' + open.length : ''}</small></div>`;
+    // a prayer shows only inside the doctor's working span
+    const ps = FS ? [] : prayers(DATE).filter(p => times.some(t => t < p.end) && times.some(t => t >= p.time)); let i = 0;
+    const line = p => `<div class="pr">${esc(p.label)} <span dir="ltr">${t12(p.time)} – ${t12(p.end)}</span></div>`;
+    r.forEach(a => { while (i < ps.length && ps[i].time <= (a.time || '99:99')) h += line(ps[i++]); h += card(a, nx === a, now); });
+  });
+  put('#list', h || `<div class="empty">${all.length ? 'لا يوجد موعد بهذا الاختيار' : 'لا توجد مواعيد في هذا اليوم'}${EDIT && !all.length ? '<br><button data-new>أضف أول موعد</button>' : ''}</div>`);
+}
+function found() {
+  const q = norm($('#q').value), qd = q.replace(/\D/g, ''), t = todayISO(); let h = '', n = 0;
+  Object.keys(DAYS).concat(OUT.map(o => o.patch.date || o.date)).filter((d, i, a) => a.indexOf(d) === i && d >= t).sort().forEach(d => {
+    const r = rowsOf(d).filter(a => q.split(' ').every(w => norm(a.name).includes(w)) || (qd.length > 3 && String(a.phone || '').replace(/\D/g, '').includes(qd))).sort((x, y) => (x.time || '99').localeCompare(y.time || '99'));
+    if (r.length) { n += r.length; h += `<div class="fh">${dayName(d)} ${dm(d)}</div>` + r.map(a => card(a)).join(''); }
+  });
+  put('#chips', ''); $('#chips').classList.add('hidden');
+  put('#list', h || '<div class="empty">لا يوجد موعد بهذا الاسم في الأسبوعين القادمين</div>');
+}
+const rowBy = u => { for (const d of [DATE, ...Object.keys(DAYS), ...OUT.map(o => o.patch.date || o.date)]) { const a = rowsOf(d).find(x => x.uid === u); if (a) return Object.assign({}, a, { date: a.date || d }); } return null; };
+function setStatus(a, s) {
+  const was = a.status || ''; change(a, { status: s });
+  const undo = ['تراجع', () => { const b = rowBy(a.uid); if (b) change(b, { status: was }); }], nm = (a.name || 'الموعد').split(' ').slice(0, 2).join(' ');
+  if (!s) return toast(`${nm}: عاد إلى الانتظار`);
+  toast(`${nm}: ${STN[s]}`, { acts: s === 'noshow' ? [['موعد جديد', () => openForm({ name: a.name, age: a.age, phone: a.phone, area: a.area, work: a.work, note: a.note, doctor: a.doctor, patient_id: a.patient_id, time: a.time, date: shift(DATE, 1), uid: '', status: '' }, 'موعد جديد بدل المؤجل')], undo] : [undo] });
+}
+$('#list').addEventListener('click', e => {
+  if (e.target.closest('[data-new]')) return openForm(null);
+  const c = e.target.closest('.card'); if (!c) return;
+  const a = rowBy(c.dataset.u), b = e.target.closest('button'); if (!a) return;
+  if (b && b.dataset.c != null) { const p = phonesOf(a.phone); return p.length === 1 ? go('tel:' + p[0]) : phoneSheet(a); }
+  if (b && b.dataset.w != null) return phoneSheet(a, true);
+  if (!EDIT) return;
+  if (b && b.dataset.s) return setStatus(a, stOf(a.status) === b.dataset.s ? '' : b.dataset.s);
+  openForm(a);
 });
+const go = u => { const a = document.createElement('a'); a.href = u; a.target = '_top'; document.body.appendChild(a); a.click(); a.remove(); };
+$('#chips').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.fd != null) { FD = b.dataset.fd; ls.set('az_fd', FD); } else FS = FS === b.dataset.fs ? '' : b.dataset.fs; draw(); });
+function openDay(d) { DATE = d; FS = ''; if (!$('#srch').classList.contains('hidden')) find(false); draw(); window.scrollTo(0, 0); load(); }
+$('#days').addEventListener('click', e => { const b = e.target.closest('button'); if (b) openDay(b.dataset.d); });
+$('#date').onchange = e => { if (e.target.value) openDay(e.target.value); };
+$('#calB').addEventListener('click', () => { try { $('#date').showPicker(); } catch (e) { } });
+function find(on) { $('#srch').classList.toggle('hidden', !on); $('#q').value = ''; if (on) $('#q').focus(); draw(); }
+$('#findB').onclick = () => find($('#srch').classList.contains('hidden'));
+$('#q').oninput = () => draw();
+$('#sync').onclick = () => { MISS && OUT.length ? send() : load(); toast(OUT.length ? 'جارٍ إرسال ' + OUT.length : 'جارٍ التحديث…'); };
 
-function hourOpts(cur) {
-  const h24 = cur ? +cur.split(':')[0] : null, hs = [12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23];
-  if (h24 != null && !hs.includes(h24)) hs.unshift(h24);
-  return '<option value="">الساعة</option>' + hs.map(h => `<option value="${h}" ${h === h24 ? 'selected' : ''}>${h > 12 ? h - 12 : h}</option>`).join('');
+/* ---------------------------------------------------------------- windows */
+function sheet(html, title) {
+  const s = document.createElement('div'); s.className = 'sheet';
+  s.innerHTML = `<div class="box" role="dialog"><div class="bh"><h2>${esc(title)}</h2><button data-x aria-label="إغلاق">${ic('x')}</button></div>${html}</div>`;
+  document.body.appendChild(s); s.close = () => s.remove();
+  s.addEventListener('click', e => { if (e.target === s || e.target.closest('[data-x]')) s.close(); });
+  return s;
 }
-function minOpts(cur) {
-  const m = cur ? cur.split(':')[1] : '00', qs = ['00', '15', '30', '45'];
-  if (!qs.includes(m)) qs.push(m);
-  return qs.map(q => `<option ${q === m ? 'selected' : ''}>${q}</option>`).join('');
+function phoneSheet(a, wa) {
+  const first = (a.name || '').split(' ')[0], when = `${dayName(a.date) === wd(a.date) ? '' : dayName(a.date) + ' '}${wd(a.date)} ${dm(a.date)}${a.time ? ' الساعة ' + t12(a.time) : ''}`;
+  const msg = `السلام عليكم${first ? ' ' + first : ''}، نذكّركم بموعدكم في ${NAME || 'العيادة'} ${when}. نرجو إبلاغنا إذا لم يناسبكم الموعد.`;
+  const s = sheet(phonesOf(a.phone).map(n => { const w = 'https://wa.me/' + esc(intlPhone(n)); return `<div class="lb" dir="ltr" style="text-align:right">${esc(n)}</div>
+    ${wa ? '' : `<a class="act" href="tel:${esc(n)}" target="_top">${ic('call')}<span>اتصال</span></a>`}
+    ${a.date >= todayISO() && a.time ? `<a class="act wa" href="${w}?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">${ic('bell')}<span>تذكير بالموعد<small>رسالة واتساب جاهزة: ${esc(when)}</small></span></a>` : ''}
+    <a class="act wa" href="${w}" target="_blank" rel="noopener">${ic('wa')}<span>فتح محادثة واتساب</span></a>
+    ${wa ? `<a class="act" href="tel:${esc(n)}" target="_top">${ic('call')}<span>اتصال</span></a>` : ''}`; }).join(''), a.name || 'الهاتف');
+  s.addEventListener('click', e => { if (e.target.closest('.act')) setTimeout(s.close, 300); });
 }
-function openForm(a) {
-  busy = true;
-  const isNew = !a;
-  a = a || { uid: '', time: '', doctor: DEFDOC, name: '', age: '', phone: '', area: '', work: '', note: '', status: '', patient_id: '' };
-  let pid = a.patient_id || '';
-  const sh = document.createElement('div'); sh.className = 'sheet';
-  sh.innerHTML = `<div class="box">
-    <h2>${isNew ? 'موعد جديد' : 'تعديل الموعد'}</h2>
-    <label class="f">الوقت<div class="tsel"><select id="fh">${hourOpts(a.time)}</select><b>:</b><select id="fm">${minOpts(a.time)}</select></div></label>
-    <div class="f">الطبيب<div class="dsel" id="fd">${DOCS.map(([c, l, bg, fg]) => `<button type="button" data-d="${c}" class="${a.doctor === c ? 'on' : ''}" style="background:${bg};color:${fg}">${l}</button>`).join('')}</div></div>
-    <label class="f">اسم المريض<input id="fn" dir="auto" autocomplete="off" value="${esc(a.name)}"><div id="fl" class="linked">${pid ? '✓ مريض مسجّل' : ''}</div><div id="fs" class="sug hidden"></div></label>
-    <label class="f">الهاتف <small>(يمكن كتابة رقمين بينهما مسافة)</small><input id="fp" type="tel" dir="ltr" value="${esc(a.phone)}"></label>
-    <div class="two"><label class="f sm">العمر<input id="fa" inputmode="numeric" value="${esc(a.age)}"></label><label class="f">السكن<input id="fr" dir="auto" value="${esc(a.area)}"></label></div>
-    <label class="f">العمل (العلاج)<input id="fw" dir="auto" value="${esc(a.work)}"></label>
-    <label class="f">ملاحظات<textarea id="fo" rows="2" dir="auto">${esc(a.note)}</textarea></label>
-    <div class="btns"><button class="save" id="fsave">حفظ</button><button class="cancel" id="fcancel">إلغاء</button>${isNew ? '' : '<button class="delete" id="fdel">حذف</button>'}</div>
-  </div>`;
-  document.body.appendChild(sh);
-  const close = () => { sh.remove(); busy = false; };
-  sh.addEventListener('click', e => { if (e.target === sh) close(); });
-  $('#fcancel', sh).onclick = close;
-  let doc = a.doctor || '';
-  $('#fd', sh).onclick = e => { const b = e.target.closest('[data-d]'); if (!b) return; doc = doc === b.dataset.d ? '' : b.dataset.d; $$('#fd [data-d]', sh).forEach(x => x.classList.toggle('on', x.dataset.d === doc)); };
+let SEQ = 0;
+const DR = 'az_dr';
+function openForm(a, title) {
+  busy = true; $('#toast').classList.add('hidden'); if (!$('#srch').classList.contains('hidden') && !(a && a.uid)) find(false);
+  const isNew = !a || !a.uid, dr = !a && J(DR, null), back = dr && dr.name;            // a new one that was not finished comes back
+  a = Object.assign({ uid: '', time: '', doctor: FD || DEFDOC || (DOCS.length === 1 ? DOCS[0][0] : ''), name: '', age: '', phone: '', area: '', work: '', note: '', status: '', patient_id: '', date: DATE }, a || (back ? dr : null));
+  if (isNew && a.date < todayISO()) a.date = todayISO();
+  let pid = a.patient_id || '', doc = a.doctor || '', date = a.date, hh = a.time ? a.time.split(':')[0] : '', mm = a.time ? a.time.split(':')[1] : '00', early = hh && +hh < 12;
+  const F = [['name', 'fn'], ['phone', 'fp'], ['age', 'fa'], ['area', 'fr'], ['work', 'fw'], ['note', 'fo']];
+  const sh = sheet(`
+    <label class="f"><span>اسم المريض</span><input id="fn" dir="auto" autocomplete="off" value="${esc(a.name)}"></label>
+    <div style="margin-top:-8px;margin-bottom:12px"><div id="fl" class="linked">${pid ? '✓ مريض مسجّل' : ''}</div><div id="fs" class="sug hidden"></div></div>
+    ${DOCS.length > 1 ? `<div class="f"><span>الطبيب</span><div class="dd" id="fd">${DOCS.map(([c, l, bg, fg]) => `<button type="button" data-d="${esc(c)}" style="background:${bg};color:${fg}">${esc(l)}</button>`).join('')}</div></div>` : ''}
+    <div class="f"><span>اليوم</span><div class="fdays" id="fday"></div></div>
+    <div class="f"><span>الوقت <small id="fe"></small></span><div class="pick" id="fh"></div><div class="pick m" id="fm"></div><button type="button" class="lk" id="fam"></button><div id="fc"></div></div>
+    <label class="f"><span>الهاتف (يمكن كتابة رقمين بينهما مسافة)</span><input id="fp" type="tel" dir="ltr" autocomplete="off" value="${esc(a.phone)}"></label>
+    <label class="f"><span>العمل (العلاج)</span><input id="fw" dir="auto" value="${esc(a.work)}"></label>
+    <div class="two"><label class="f"><span>العمر</span><input id="fa" inputmode="numeric" value="${esc(a.age)}"></label><label class="f"><span>السكن</span><input id="fr" dir="auto" value="${esc(a.area)}"></label></div>
+    <label class="f"><span>ملاحظات</span><textarea id="fo" rows="2" dir="auto">${esc(a.note)}</textarea></label>
+    <div class="btns"><button class="save" id="fsave">حفظ</button>${isNew ? '' : '<button class="delete" id="fdel">حذف</button>'}</div>`, title || (isNew ? 'موعد جديد' : 'تعديل الموعد'));
+  const val = () => { const o = { date, doctor: doc, time: hh ? hh + ':' + mm : '', patient_id: pid }; F.forEach(([k, i]) => { o[k] = $('#' + i, sh).value.trim(); }); return o; };
+  const draft = () => { if (isNew && !title) ls.set(DR, JSON.stringify(val())); };
+  const paint = () => {
+    const l = Array.from({ length: 14 }, (_, i) => shift(todayISO(), i)); if (!l.includes(date)) date < l[0] ? l.unshift(date) : l.push(date);
+    $('#fday', sh).innerHTML = l.map(d => `<button type="button" data-d="${d}" class="${d === date ? 'on' : ''}"><small>${dayName(d)}</small><b>${dm(d)}</b></button>`).join('');
+    const others = rowsOf(date).filter(x => x.uid !== a.uid && going(x)), here = others.filter(x => (x.doctor || '') === doc);
+    const hs = early ? [6, 7, 8, 9, 10, 11] : [12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]; if (hh && !hs.includes(+hh)) hs.push(+hh);
+    $('#fh', sh).innerHTML = hs.map(h => { const k = String(h).padStart(2, '0'), n = here.filter(x => (x.time || '').startsWith(k)).length; return `<button type="button" data-h="${k}" class="${k === hh ? 'on' : ''}">${h > 12 ? h - 12 : h || 12}${n ? `<i>${'<u></u>'.repeat(Math.min(n, 4))}</i>` : ''}</button>`; }).join('');
+    const ms = ['00', '15', '30', '45']; if (!ms.includes(mm)) ms.push(mm);
+    $('#fm', sh).innerHTML = ms.map(m => `<button type="button" data-m="${m}" class="${hh && m === mm ? 'on' : ''}">${hh ? (+hh > 12 ? hh - 12 : +hh || 12) : ''}:${m}${hh && here.some(x => x.time === hh + ':' + m) ? '<i><u></u></i>' : ''}</button>`).join('');
+    $('#fam', sh).textContent = early ? 'أوقات بعد الظهر' : 'أوقات الصباح';
+    $('#fe', sh).textContent = here.length ? '· النقاط = مواعيد محجوزة' : '';
+    $$('#fd button', sh).forEach(x => x.classList.toggle('on', x.dataset.d === doc));
+    const t = hh ? hh + ':' + mm : '', w = [], same = t && here.filter(x => x.time === t), p = prayerAt(date, t), me = others.find(x => pid ? String(x.patient_id) === String(pid) : norm(x.name) && norm(x.name) === norm($('#fn', sh).value));
+    if (same && same.length) w.push(`هذا الوقت محجوز: ${same.map(x => x.name || 'بدون اسم').join('، ')}`);
+    if (p) w.push(`ضمن وقت ${p.label}`); if (me) w.push(`لهذا المريض موعد آخر في اليوم نفسه${me.time ? ' الساعة ' + t12(me.time) : ''}`);
+    $('#fc', sh).innerHTML = w.map(x => `<div class="warnb">${esc(x)}</div>`).join('');
+  };
+  const cen = () => { const o = $('#fday .on', sh), p = $('#fday', sh); if (o) { const x = o.getBoundingClientRect(), y = p.getBoundingClientRect(); p.scrollLeft += x.left + x.width / 2 - y.left - y.width / 2; } };
+  const needDay = () => { if (!DAYS[date]) { const d = date; load(d).then(() => { if (sh.isConnected && d === date) { const s = $('#fday', sh).scrollLeft; paint(); $('#fday', sh).scrollLeft = s; } }); } };
+  paint(); cen(); needDay();
+  const shut = sh.close; sh.close = () => { shut(); busy = false; if (isNew && !title && !saved && $('#fn', sh).value.trim()) toast('الموعد لم يُحفظ — تجده عند الضغط على «موعد»'); };
+  let saved = false;
+  if (back) toast('أُكمل الموعد الذي لم يُحفظ', { acts: [['ابدأ من جديد', () => { ls.set(DR, ''); saved = true; sh.close(); openForm(null); }]] });
+  else if (isNew && !a.name) setTimeout(() => $('#fn', sh) && $('#fn', sh).focus(), 60);
+  sh.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b || !sh.isConnected) return; const p = b.parentNode.id, s = $('#fday', sh).scrollLeft;
+    if (p === 'fd') doc = doc === b.dataset.d ? '' : b.dataset.d; else if (p === 'fday') { date = b.dataset.d; needDay(); } else if (p === 'fh') hh = hh === b.dataset.h ? '' : b.dataset.h; else if (p === 'fm') { if (!hh) return toast('اختر الساعة أولاً'); mm = b.dataset.m; } else if (b.id === 'fam') early = !early; else return;
+    paint(); $('#fday', sh).scrollLeft = s; draft();
+  });
+  sh.addEventListener('input', draft);
   let tm;
   $('#fn', sh).addEventListener('input', e => {
-    pid = ''; $('#fl', sh).textContent = '';
-    clearTimeout(tm);
-    const q = norm(e.target.value);
+    pid = ''; $('#fl', sh).textContent = ''; clearTimeout(tm);
+    const q = norm(e.target.value), box = $('#fs', sh), my = ++SEQ;
+    if (q.length < 2) return box.classList.add('hidden');
     tm = setTimeout(async () => {
-      const box = $('#fs', sh);
-      if (q.length < 2) { box.classList.add('hidden'); return; }
-      const my = ++SEQ;
-      let r = [];
-      try { r = await gs('apiSearch', q); } catch (err) { r = []; }
-      if (my !== SEQ) return;
-      if (!r.length) { box.classList.add('hidden'); return; }
-      box.innerHTML = r.map((p, i) => `<div data-i="${i}"><b>${esc(p[1])}</b><small>${esc(p[2] ? p[2] + ' سنة' : '')} ${esc(p[3])}</small></div>`).join('');
-      box.classList.remove('hidden');
+      let r = []; try { r = await gs('apiSearch', q); } catch (err) { r = []; }
+      if (my !== SEQ || !sh.isConnected) return;
+      box.innerHTML = r.map((p, i) => `<button type="button" data-i="${i}"><b>${esc(p[1])}</b><small>${esc(p[3])}${p[2] ? ' · ' + esc(p[2]) : ''}</small></button>`).join(''); box.classList.toggle('hidden', !r.length);
       box.onclick = ev => {
-        const it = ev.target.closest('[data-i]'); if (!it) return;
-        const p = r[+it.dataset.i];
+        const it = ev.target.closest('[data-i]'); if (!it) return; const p = r[+it.dataset.i]; SEQ++;
         $('#fn', sh).value = p[1]; pid = p[0]; $('#fl', sh).textContent = '✓ مريض مسجّل';
-        if (p[2]) $('#fa', sh).value = p[2];
-        if (p[3] && !$('#fp', sh).value.trim()) $('#fp', sh).value = p[3];
-        if (p[4] && !$('#fr', sh).value.trim()) $('#fr', sh).value = p[4];
-        box.classList.add('hidden');
+        if (p[2]) $('#fa', sh).value = p[2]; if (p[3] && !$('#fp', sh).value.trim()) $('#fp', sh).value = p[3]; if (p[4] && !$('#fr', sh).value.trim()) $('#fr', sh).value = p[4];
+        box.classList.add('hidden'); $('#fn', sh).blur(); paint(); cen(); draft();
       };
-    }, 300);
+    }, 220);
   });
-  $('#fsave', sh).onclick = async () => {
-    const h = $('#fh', sh).value;
-    const o = Object.assign({}, a, {
-      date: DATE, doctor: doc, time: h ? String(h).padStart(2, '0') + ':' + $('#fm', sh).value : '',
-      name: $('#fn', sh).value.trim(), age: $('#fa', sh).value.trim(), phone: $('#fp', sh).value.trim(), area: $('#fr', sh).value.trim(),
-      work: $('#fw', sh).value.trim(), note: $('#fo', sh).value.trim(), patient_id: pid
-    });
-    if (!o.name && !o.phone) { toast('اكتب الاسم أو الهاتف', true); return; }
-    const b = $('#fsave', sh); b.disabled = true; b.textContent = 'جارٍ الحفظ…';
-    try { ROWS = await gs('apiSave', o); close(); draw(); toast(prayerAt(o.time) ? '✓ حُفظ — تنبيه: الموعد ضمن وقت ' + prayerAt(o.time).label : 'تم الحفظ ✓', !!prayerAt(o.time)); }
-    catch (err) { b.disabled = false; b.textContent = 'حفظ'; toast('لم يُحفظ: ' + err.message, true); }
+  $('#fsave', sh).onclick = () => {
+    const o = val();
+    if (!o.name && !o.phone) { $('#fn', sh).focus(); return toast('اكتب الاسم أو الهاتف', { err: 1 }); }
+    if (isNew) { change({ uid: '', status: '', date: o.date }, o); ls.set(DR, ''); }
+    else { const p = {}; Object.keys(o).forEach(k => { if (String(o[k]) !== String(a[k] == null ? '' : a[k])) p[k] = o[k]; }); if (Object.keys(p).length) change(a, p); }
+    saved = true; sh.close();
+    const moved = o.date !== DATE;
+    toast(`${isNew ? 'حُجز' : 'حُفظ'}${o.time ? ' · ' + dayName(o.date) + ' ' + t12(o.time) : ''}`, moved ? { acts: [['عرض اليوم', () => openDay(o.date)]] } : {});
   };
-  if (!isNew) $('#fdel', sh).onclick = async () => {
-    const b = $('#fdel', sh);
-    if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'تأكيد الحذف'; return; }
-    try { ROWS = await gs('apiDelete', a.uid, DATE); close(); draw(); } catch (err) { toast(err.message, true); }
+  if (!isNew) $('#fdel', sh).onclick = e => {
+    const b = e.currentTarget; if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'تأكيد الحذف'; return; }
+    change(a, null, true); saved = true; sh.close(); toast('حُذف الموعد');
   };
 }
 $('#add').onclick = () => openForm(null);
-$('#prev').onclick = () => { DATE = shift(DATE, -1); load(); };
-$('#next').onclick = () => { DATE = shift(DATE, 1); load(); };
-$('#today').onclick = () => { DATE = todayISO(); load(); };
-$('#date').onchange = e => { if (e.target.value) { DATE = e.target.value; load(); } };
-setInterval(() => { if (!busy && document.visibilityState === 'visible' && (!SB || PIN)) load(); }, 15000);
-if (SB && !WEB) {               // the web link opens straight on the secretary's screen: no change of user there
-  const o = document.createElement('button'); o.className = 'out'; o.textContent = 'تغيير المستخدم';
-  o.onclick = () => { ls.set('az_pin', ''); PIN = ''; pinScreen(); };
-  $('#who').after(o);
+
+/* ---------------------------------------------------------------- loading */
+async function load(d = DATE) {
+  const n = SAVES;
+  try {
+    const rows = await gs('apiList', d); if (n !== SAVES) return;       // something was saved meanwhile: this answer is older
+    took(d, rows); if (!OUT.length) MISS = 0; keep(); draw();
+    if (!DAYS[d].pr) { DAYS[d].pr = (await gs('apiPrayers', d)) || []; keep(); draw(); }
+  } catch (e) { MISS++; LASTERR = e.message; draw(); }
 }
+async function ahead() {                                                // the two weeks, one after another, behind the screen
+  for (let i = 1; i < 14; i++) {
+    const d = shift(todayISO(), i), x = DAYS[d];
+    if (document.visibilityState !== 'visible' || MISS) return;
+    if (!x || Date.now() - (x.t || 0) > 540000) { const n = SAVES; try { const r = await gs('apiList', d); if (n === SAVES) { took(d, r); strip(); } } catch (e) { return; } }
+  }
+  keep();
+}
+async function init() {
+  const n = SAVES, d = DATE;
+  try {
+    const r = await gs('apiInit', d);
+    EDIT = r.edit; NAME = r.clinic; DOCS = r.docs || []; DEFDOC = r.def_doc || (DOCS.length === 1 ? DOCS[0][0] : ''); MISS = 0;
+    if (n === SAVES) took(d, r.appts); DAYS[d].pr = r.prayers || [];
+    dress(); keep(); draw(); send(); setTimeout(ahead, 400);
+  } catch (e) { MISS++; LASTERR = e.message; if (!$('#pin')) { draw(); clearTimeout(init.t); init.t = setTimeout(init, 8000); } }
+}
+function dress() { $('#clinic').textContent = 'مواعيد ' + (NAME || 'العيادة'); $('#add').classList.toggle('hidden', !EDIT); }
+function start() {
+  const c = KEEP && PIN ? J(CK, null) : null;
+  if (c) { DAYS = c.days || {}; Object.keys(DAYS).forEach(d => { DAYS[d].t = 0; }); NAME = c.name; DOCS = c.docs || []; DEFDOC = c.def || ''; EDIT = c.edit; dress(); }
+  draw(); init();
+}
+let wasDay = todayISO();
+const tick = () => { if (document.visibilityState !== 'visible' || (SB && !PIN)) return;
+  const t = todayISO(); if (t !== wasDay) { if (DATE === wasDay) DATE = t; wasDay = t; }
+  if (OUT.length) send(); else if (NAME) load(); else init(); };
+setInterval(tick, 15000); setInterval(() => { if (NAME && PIN) ahead(); }, 600000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') tick(); });
+window.addEventListener('online', tick);
+
+/* ---------------------------------------------------------------- the menu */
+$('#menuB').innerHTML = ic('menu'); $('#findB').innerHTML = ic('find'); $('#calB').insertAdjacentHTML('afterbegin', ic('cal')); $('#add').innerHTML = ic('plus') + 'موعد'; $('#menu [data-x]').innerHTML = ic('x');
+$('#menuB').onclick = () => $('#menu').classList.remove('hidden');
+$('#menu').addEventListener('click', e => { if (e.target.id === 'menu' || e.target.closest('[data-x],.act')) $('#menu').classList.add('hidden'); });
+const size = f => { document.documentElement.dataset.fs = f; ls.set('az_fs', f); $$('#fsz button').forEach(b => b.classList.toggle('on', b.dataset.f === f)); };
+size(ls.get('az_fs')); $('#fsz').onclick = e => { const b = e.target.closest('button'); if (b) size(b.dataset.f); };
+const item = (cls, i, l, f) => { const b = document.createElement('button'); b.className = 'act ' + cls; b.innerHTML = ic(i) + `<span>${l}</span>`; b.onclick = f; $('#menuA').appendChild(b); };
+item('', 're', 'تحديث المواعيد الآن', () => { load(); toast('جارٍ التحديث…'); });
+if (SB && !WEB) item('out', 'user', 'تغيير المستخدم', () => {          // the web link opens straight on the secretary's screen: no change of user there
+  if (OUT.length && !item.sure) { item.sure = 1; send(); return toast(`${OUT.length} لم يصل إلى الخادم بعد. اضغط مرة أخرى للخروج، ويُرسل عند دخول السكرتير`, { err: 1 }); }
+  item.sure = 0; ls.set('az_pin', ''); ls.set(CK, ''); PIN = ''; DAYS = {}; NAME = ''; $('#list').innerHTML = ''; shown = {}; pinScreen();
+});
 if (WEB && !SB) document.body.innerHTML = '<p style="padding:30px;font-size:18px;text-align:center">افتح الصفحة من الرابط الكامل الذي أرسله الطبيب.</p>';
-else if (SB && !PIN) pinScreen(); else init();
-// updates of this screen (phone app): checked every 3 minutes; a new one is announced, counted down 5 s, then shown
-// the web link: a newer page on the site counts as an update too
-const webNew = (() => { let first = null; return () => { try { const x = new XMLHttpRequest(); x.open('GET', location.pathname + '?t=' + Date.now(), false); x.send();
-  if (x.status !== 200 || x.responseText.length < 1000) return false; if (first === null) { first = x.responseText; return false; } return x.responseText !== first; } catch (e) { return false; } }; })();
-if (WEB && SB) { webNew(); window.AZ_WEB = { newPage: webNew, reload: () => location.reload() }; }
-const UPD = AZ || window.AZ_WEB;
-if (UPD && UPD.newPage) {
-  if (ls.get('az_upd')) { ls.set('az_upd', ''); setTimeout(() => toast('✅ تم التحديث'), 800); }
-  setInterval(() => {
-    if (document.visibilityState !== 'visible' || busy || $('#updBox')) return;
-    let fresh = false;
-    try { fresh = UPD.newPage(); } catch (e) { }
-    if (!fresh) return;
-    const b = document.createElement('div'); b.id = 'updBox'; b.className = 'pin';
-    b.innerHTML = '<div class="pbox"><h2>🔄 تحديث جديد</h2><p>يبدأ خلال</p><div id="updN" style="font-size:44px;font-weight:800">5</div></div>';
-    document.body.appendChild(b);
-    let n = 5;
-    const iv = setInterval(() => { n--; if (n > 0) { $('#updN').textContent = n; return; }
-      clearInterval(iv); ls.set('az_upd', '1'); UPD.reload(); }, 1000);
-  }, 3 * 60 * 1000);
+else if (SB && !PIN) pinScreen(); else start();
+
+/* ---------------------------------------------------------------- a newer page: looked for without stopping the screen, then a countdown of 5 s */
+const PAGE = AZ ? 'https://raw.githubusercontent.com/a2heragha/clinic-programs/main/azher/google/Index.html' : location.pathname;
+let seen = null;
+async function newer() {
+  if (document.visibilityState !== 'visible' || busy || OUT.length || $('#updBox') || !(AZ ? AZ.newPage : WEB && SB)) return;
+  try {
+    const r = await fetch(PAGE + '?t=' + Date.now(), { cache: 'no-store' }), s = await r.text();
+    if (!r.ok || s.length < 1000 || s === seen) return;
+    const first = seen === null; if (first && !AZ) { seen = s; return; }
+    seen = s; if (AZ && !AZ.newPage()) return;                         // (the app compares it with the page it keeps)
+  } catch (e) { return; }
+  const b = document.createElement('div'); b.id = 'updBox'; b.className = 'pin';
+  b.innerHTML = '<div class="pbox"><h2>تحديث جديد</h2><p>يبدأ خلال</p><div id="updN" style="font-size:44px;font-weight:800">5</div></div>';
+  document.body.appendChild(b); let n = 5;
+  const iv = setInterval(() => { n--; if (n > 0) { $('#updN').textContent = n; return; } clearInterval(iv); ls.set('az_upd', '1'); AZ ? AZ.reload() : location.reload(); }, 1000);
 }
+if (ls.get('az_upd')) { ls.set('az_upd', ''); setTimeout(() => toast('تم التحديث ✓'), 800); }
+setTimeout(newer, 20000); setInterval(newer, 5 * 60 * 1000);
 </script>
 </body>
 </html>
