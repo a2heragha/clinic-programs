@@ -55,7 +55,8 @@ main{padding:10px 12px 110px;max-width:720px;margin:0 auto}
 .bh{position:sticky;top:0;background:#fff;z-index:2;display:flex;align-items:center;gap:10px;padding:13px 0 9px}.bh h2{margin:0;flex:1;font-size:19px}.bh button{width:44px;height:44px;border:0;border-radius:50%;background:#eef3f4;display:grid;place-items:center;padding:0}
 .f{display:block;margin-bottom:13px}.f>span,.lb{display:block;font-size:14px;font-weight:600;color:var(--muted);margin-bottom:5px}
 .f input,.f textarea{display:block;width:100%;border:1px solid #c5d3d7;border-radius:12px;padding:11px 12px;font-size:17px;background:#fff}.f input:focus,.f textarea:focus{outline:3px solid var(--soft);border-color:var(--accent)}
-.two{display:grid;grid-template-columns:90px minmax(0,1fr);gap:9px}
+.two{display:grid;gap:9px}.two.r{grid-template-columns:minmax(0,1fr) 84px}.two.h{grid-template-columns:repeat(2,minmax(0,1fr))}.f input::placeholder{font-size:14px;color:#8fa1a7;text-align:right}
+.sec{display:flex;align-items:center;gap:10px;font-weight:700;color:var(--accent-d);margin:4px 0 11px}.sec::after{content:"";flex:1;border-top:1px solid var(--line)}
 .tbox{border:1px solid var(--line);border-radius:16px;padding:11px;background:#f7fafa}
 .tnow{display:flex;align-items:center;gap:10px;min-height:44px}.tnow b{font-size:26px;line-height:1.2;color:var(--accent-d)}.tnow b.no{font-size:17px;color:var(--muted)}.tnow small{flex:1;color:var(--muted);font-size:14px}.tnow button{height:40px;border:1px solid var(--line);background:#fff;border-radius:10px;padding:0 13px;font-size:14px;font-weight:600}
 .tfree{display:flex;gap:7px;align-items:center;flex-wrap:wrap;margin:8px 0 2px;font-size:14px;color:var(--muted)}.tfree button{height:40px;border:1px solid #9ccfb0;border-radius:999px;background:#e9f8ee;color:var(--ok);font-weight:700;font-size:16px;padding:0 15px}
@@ -396,13 +397,13 @@ function openForm(a, title) {
   const sh = sheet(`
     <label class="f"><span>اسم المريض</span><input id="fn" dir="auto" autocomplete="off" value="${esc(a.name)}"></label>
     <div style="margin-top:-8px;margin-bottom:12px"><div id="fl" class="linked">${pid ? '✓ مريض مسجّل' : ''}</div><div id="fs" class="sug hidden"></div></div>
+    <div class="two r"><label class="f"><span>الهاتف</span><input id="fp" type="tel" dir="ltr" autocomplete="off" placeholder="رقم أو رقمان بينهما مسافة" value="${esc(a.phone)}"></label><label class="f"><span>العمر</span><input id="fa" inputmode="numeric" value="${esc(a.age)}"></label></div>
+    <div class="two h"><label class="f"><span>السكن</span><input id="fr" dir="auto" value="${esc(a.area)}"></label><label class="f"><span>العمل (العلاج)</span><input id="fw" dir="auto" value="${esc(a.work)}"></label></div>
+    <label class="f"><span>ملاحظات</span><textarea id="fo" rows="1" dir="auto">${esc(a.note)}</textarea></label>
+    <div class="sec">الموعد</div>
     ${DOCS.length > 1 ? `<div class="f"><span>الطبيب</span><div class="dd" id="fd">${DOCS.map(([c, l, bg, fg]) => `<button type="button" data-d="${esc(c)}" style="background:${bg};color:${fg}">${esc(l)}</button>`).join('')}</div></div>` : ''}
     <div class="f"><span>اليوم</span><div class="fdays" id="fday"></div></div>
     <div class="f"><span id="fe">الوقت</span><div class="tbox" id="tbox"><div class="tnow" id="tnow"></div><div id="fc"></div><div class="tfree" id="tfree"></div><button type="button" class="more" id="tear"></button><div class="slots" id="slots"></div><button type="button" class="more" id="tlat"></button><div class="leg" id="leg"></div></div></div>
-    <label class="f"><span>الهاتف (يمكن كتابة رقمين بينهما مسافة)</span><input id="fp" type="tel" dir="ltr" autocomplete="off" value="${esc(a.phone)}"></label>
-    <label class="f"><span>العمل (العلاج)</span><input id="fw" dir="auto" value="${esc(a.work)}"></label>
-    <div class="two"><label class="f"><span>العمر</span><input id="fa" inputmode="numeric" value="${esc(a.age)}"></label><label class="f"><span>السكن</span><input id="fr" dir="auto" value="${esc(a.area)}"></label></div>
-    <label class="f"><span>ملاحظات</span><textarea id="fo" rows="2" dir="auto">${esc(a.note)}</textarea></label>
     <div class="btns"><button class="save" id="fsave">حفظ</button>${isNew ? '' : '<button class="delete" id="fdel">حذف</button>'}</div>`, title || (isNew ? 'موعد جديد' : 'تعديل الموعد'));
   const val = () => { const o = { date, doctor: doc, time: tm0, patient_id: pid }; F.forEach(([k, i]) => { o[k] = $('#' + i, sh).value.trim(); }); return o; };
   const draft = () => { if (isNew && !title) ls.set(DR, JSON.stringify(val())); };
@@ -472,9 +473,11 @@ function openForm(a, title) {
       };
     }, 220);
   });
+  let noTime = false;
   $('#fsave', sh).onclick = () => {
     const o = val();
     if (!o.name && !o.phone) { $('#fn', sh).focus(); return toast('اكتب الاسم أو الهاتف', { err: 1 }); }
+    if (isNew && !o.time && !noTime) { document.activeElement.blur(); $('#fe', sh).scrollIntoView({ block: 'center' }); $('.box', sh).scrollTop = $('#tbox', sh).offsetTop - 100; return toast('لم تختر وقتاً', { acts: [['احفظ بلا وقت', () => { noTime = true; $('#fsave', sh).click(); }]] }); }
     if (isNew) { change({ uid: '', status: '', date: o.date }, o); ls.set(DR, ''); }
     else { const p = {}; Object.keys(o).forEach(k => { if (String(o[k]) !== String(a[k] == null ? '' : a[k])) p[k] = o[k]; }); if (Object.keys(p).length) change(a, p); }
     saved = true; sh.close();

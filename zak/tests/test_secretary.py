@@ -132,6 +132,9 @@ def test_new_appointment():
     assert 'العصر' in g.inner_text('#slots [data-t="16:45"]') and g.locator('#tfree button').first.get_attribute('data-t') == '17:15'
     q = g.locator('#slots button')                                           # from the hour of the day's first one (4:00) to the hour of its last (7:00)
     assert q.first.get_attribute('data-t') == '16:00' and q.last.get_attribute('data-t') == '19:45' and q.count() == 16
+    y = [g.locator(x).bounding_box()['y'] for x in ('#fn', '#fp', '#fr', '#fo', '#fd', '#fday', '#slots')]
+    assert y == sorted(y), y                                               # the patient first, the hours under him
+    g.evaluate("document.querySelector('.sheet:not(#menu) .box').scrollTop = 0")
     shot(g, '4_free')
     g.click('#tear')
     assert q.first.get_attribute('data-t') == '15:00'
@@ -163,6 +166,9 @@ def test_two_at_the_same_time_are_allowed_and_marked():
     g = X['g']
     g.click('#add')
     g.fill('#fn', 'حجز ثان')
+    g.click('#fsave')                                                       # no time yet: it is said, and the hours are shown
+    assert 'لم تختر وقتاً' in g.inner_text('#toast') and g.locator('#slots').is_visible() and not db('حجز ثان')
+    shot(g, '4_notime')
     g.click('#slots [data-t="17:30"]')
     g.click('#fsave')
     r = soon(lambda: db('حجز ثان'), 'the second one')
