@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Two devices of a dental clinic (azher/app), with a line that comes and goes: the same patients, works and payments on both,
 and nothing of one patient in another's file. Needs PostgreSQL and psycopg, like test_sync.py.   python test_dental.py [test name …]"""
-import datetime, json, os, sqlite3, subprocess, sys, time
+import datetime, json, os, shutil, sqlite3, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 os.environ.update(TEST_PORT='8097', TEST_DB='clinic_tests_dental')
@@ -143,7 +143,86 @@ def test_opened_without_internet():
         assert r == [{'name': 'بلا انترنت', 'details': 'بلا انترنت', 'paid': 7}, {'name': 'يحذف هناك', 'details': 'كتب اثناء الحذف', 'paid': 9}], (d.name, r)
 
 
-TESTS = [test_two_devices, test_numbers_that_change_hands, test_merge_keeps_everything, test_answers_lost, test_opened_without_internet]
+def _end(d):
+    """(the common program waits for the dental one it started)"""
+    if d.proc and d.proc.poll() is None:
+        subprocess.run(['pkill', '-9', '-P', str(d.proc.pid)])
+    d.stop()
+
+
+def _package(root):
+    """the computers' package «فهو يشفين», unpacked over a folder"""
+    med = os.path.join(os.path.dirname(HERE), 'app')
+    skip = shutil.ignore_patterns('__pycache__', 'update_source.json')
+    shutil.copytree(med, os.path.join(root, 'app'), dirs_exist_ok=True, ignore=skip)
+    shutil.copytree(APP, os.path.join(root, 'dental'), dirs_exist_ok=True, ignore=skip)
+
+
+def test_medical_package_unpacked_over_a_dental_clinic():
+    """it happened (29 Dec 2026): the older package opened the dental data, took their change tracking away and stopped"""
+    a, b = D['A'], D['B']
+    same()
+    a.stop()
+    med = os.path.join(os.path.dirname(HERE), 'app')
+    code = """if 1:
+        import sys, sqlite3; sys.path.insert(0, %r)
+        import opsync
+        c = sqlite3.connect('data/clinic.db')
+        opsync.install(c, ('clinic_name',)); c.commit()
+        try: c.executescript(open(%r, encoding='utf-8').read())
+        except sqlite3.OperationalError as e: print(e)
+        c.commit()""" % (med, os.path.join(med, 'schema.sql'))
+    subprocess.run([sys.executable, '-c', code], cwd=a.root, check=True)
+    trig = lambda: [r['name'] for r in a.db("SELECT name FROM sqlite_master WHERE type='trigger'")]
+    assert 'ol_works_i' not in trig() and a.db('SELECT COUNT(*) n FROM visits')[0]['n'] == 0
+    _package(a.root)
+    a.config({'port': 8090})                                              # the older package replaced the clinic's settings too
+    a.db("INSERT OR REPLACE INTO meta VALUES('sync_url', ?)", os.environ['TEST_SB'])
+    a.db("INSERT OR REPLACE INTO meta VALUES('sync_token', 'tok-d1')")
+    a.port = 8080                                                         # the dental program's usual address
+    a.start(90)
+    C['A'] = Client(8080)
+    assert os.path.exists(a.path('app', 'server.py')) and not os.path.exists(a.path('app', 'activate.py')) and not os.path.exists(a.path('dental'))
+    have = {r['name'] for r in a.db("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert not have & {'visits', 'visit_meds', 'lab_tests'}, have
+    assert 'ol_works_i' in trig()
+    assert [f for f in os.listdir(a.path('backups')) if f.endswith('_before-repair.db')]
+    p = new(C['A'], 'بعد الإصلاح')
+    ok(C['A'].post('work', {'patient_id': p, 'date': T, 'work_type': 'حشوة', 'price_orig': 40, 'paid': 10}))
+    q = new(C['B'], 'من الجهاز الآخر بعد الإصلاح')
+    ok(C['B'].post('work', {'patient_id': q, 'date': T, 'work_type': 'قلع', 'price_orig': 25, 'paid': 25}))
+    same()
+    _end(a)
+    a.start(60)                                                           # the next day, with the same icon
+    same()
+
+
+def test_dental_code_in_the_package():
+    """a new computer of a dental clinic: the same download, its own code, and the dental program opens with its data"""
+    S.sql("update clinics set profile = coalesce(profile, '{}'::jsonb) || jsonb_build_object('activation', _sha('DDDD-1111'), 'activation_tok', 'tok-d1') where code='d1' returning code")
+    c = D['C'] = Prog('C', 8843, {'port': 8843}, {'CLINIC_PC_ID': 'pc-C', 'FY_SB_URL': os.environ['TEST_SB']})
+    shutil.rmtree(c.path('app'))
+    _package(c.root)
+    c.start(0)
+    x = Client(8843)
+
+    def asked():
+        try:
+            return b'id="c"' in x.op.open('http://127.0.0.1:8843/', timeout=3).read()
+        except OSError:
+            return False
+    wait_for(asked, 40, what='the page that asks for the code')
+    r = json.loads(x.op.open('http://127.0.0.1:8843/activate', data=json.dumps({'code': 'dddd-1111'}).encode(), timeout=30).read())
+    assert r['ok'], r
+    wait_for(lambda: c.up() and os.path.exists(c.path('data', 'clinic.db')) and not os.path.exists(c.path('app', 'activate.py')), 90, 0.5, 'the dental program')
+    C['C'] = x
+    wait_for(lambda: rows(c, 'patients') == rows(D['B'], 'patients') and rows(c, 'works') == rows(D['B'], 'works'), 60, 1, 'the clinic\'s data')
+    p = new(x, 'من الحاسبة الجديدة')
+    wait_for(lambda: [r for r in D['B'].db('SELECT name FROM patients') if r['name'] == 'من الحاسبة الجديدة'], 60, 1, 'its patient on the other device')
+
+
+TESTS = [test_two_devices, test_numbers_that_change_hands, test_merge_keeps_everything, test_answers_lost, test_opened_without_internet,
+         test_medical_package_unpacked_over_a_dental_clinic, test_dental_code_in_the_package]
 if __name__ == '__main__':
     srv = subprocess.Popen([sys.executable, os.path.join(HERE, 'cloud.py'), str(S.PORT)], stdout=subprocess.PIPE)
     assert srv.stdout.readline().strip() == b'ready'
@@ -155,6 +234,7 @@ if __name__ == '__main__':
                 print('---- %s\n%s' % (n, D[n].out()[-2500:]))
     finally:
         for n in D:
+            _end(D[n])
             D[n].remove()
         srv.kill()
     sys.exit(1 if bad else 0)

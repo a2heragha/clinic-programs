@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """One computer without internet: everything a clinic does in a day, and what can go wrong with a computer
 (power cut, damaged files, the icon clicked twice, another program on the port).   python test_program.py [test name …]"""
-import base64, datetime, os, signal, socket, sqlite3, subprocess, sys, threading, time
+import base64, datetime, os, shutil, signal, socket, sqlite3, subprocess, sys, threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from prog import APP, Client, Prog, run, wait_for
 
@@ -500,6 +500,44 @@ def test_what_is_asked_of_windows():
     assert q.wait(10) is not None
 
 
+def test_folder_of_a_dental_clinic():
+    """this program unpacked over a dental clinic's folder: the dental program is put back and opens the clinic's data"""
+    azher = os.path.join(os.path.dirname(os.path.dirname(APP)), 'azher', 'app')
+    port = 8879
+    d = Prog('dental', port, {'port': port, 'handoff': False})
+    try:
+        shutil.copytree(azher, d.path('dental'), ignore=shutil.ignore_patterns('__pycache__', 'update_source.json'))
+        os.makedirs(d.path('data'))
+        code = "import sys; sys.path.insert(0, 'dental'); import common; c = common.connect('data/clinic.db'); common.init_schema(c); c.execute(\"INSERT INTO patients(name, name_norm) VALUES('مراجع اسنان', 'مراجع اسنان')\"); c.commit()"
+        subprocess.run([sys.executable, '-X', 'utf8', '-c', code], cwd=d.root, check=True)
+        for n in (1, 2):                                       # the second time: the dental program by itself
+            d.start(90)
+            r = Client(port).ask('GET', '/', raw=True)
+            assert r[0] == 200 and b'app.js' in r[1], r[:2]
+            assert not os.path.exists(d.path('app', 'activate.py')) and not os.path.exists(d.path('dental'))
+            assert d.db('SELECT name FROM patients')[0]['name'] == 'مراجع اسنان'
+            assert not d.db("SELECT 1 FROM sqlite_master WHERE name='visits'")
+            if os.name == 'nt':
+                subprocess.run(['taskkill', '/F', '/T', '/PID', str(d.proc.pid)], stdout=subprocess.DEVNULL)
+            else:
+                subprocess.run(['pkill', '-9', '-P', str(d.proc.pid)])
+            d.stop()
+            time.sleep(1)
+    finally:
+        d.remove()
+
+
+def test_the_window_says_why_it_stopped():
+    """an error at the start used to close the window without a word"""
+    d = Prog('broken', 8878, {'port': 'x', 'handoff': False, 'activation': False})
+    try:
+        r = subprocess.run([sys.executable, os.path.join('app', 'server.py'), '--no-browser'], cwd=d.root, env=d.env, capture_output=True, timeout=60)
+        out = r.stdout.decode('utf-8', 'replace') + r.stderr.decode('utf-8', 'replace')
+        assert r.returncode and 'The program stopped' in out and 'ValueError' in out, out[-800:]
+    finally:
+        d.remove()
+
+
 def test_restart_itself():
     """the update button's restart: the new program takes over from the old one"""
     code = ("import sys, os; sys.argv=['app/server.py']; sys.path.insert(0,'app'); import subprocess, time\n"
@@ -558,7 +596,7 @@ def test_no_errors_were_logged():
 TESTS = [test_first_start, test_localhost_both_addresses, test_patient_and_numbers, test_visit_saves_only_changes, test_sugar_in_the_lab_chart_once,
          test_follow_up_and_delete, test_appointments, test_deleted_patient, test_merge, test_files, test_lab_tests_stay_deleted, test_new_features_are_off, test_recycle_bin, test_record_of_changes, test_secretary_permissions,
          test_requests_without_a_result, test_waiting_time_and_home_readings, test_monthly_report_and_backup_test, test_backup_of_an_older_version_put_back, test_prescription_code, test_every_page_answers,
-         test_many_at_once, test_closed_page_is_not_an_error, test_icon_clicked_twice, test_what_is_asked_of_windows, test_restart_itself, test_damaged_settings_file, test_backup,
+         test_many_at_once, test_closed_page_is_not_an_error, test_icon_clicked_twice, test_what_is_asked_of_windows, test_folder_of_a_dental_clinic, test_the_window_says_why_it_stopped, test_restart_itself, test_damaged_settings_file, test_backup,
          test_no_errors_were_logged]
 if __name__ == '__main__':
     try:

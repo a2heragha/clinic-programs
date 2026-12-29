@@ -50,8 +50,8 @@ def _activate(code):
     r = json.loads(cloudsync._post(cloudsync.SB_URL, body, 30))
     if not r.get('ok'):
         raise RuntimeError(r.get('error') or 'خطأ')
-    if r.get('kind') != 'med':
-        raise RuntimeError('هذا الرمز لعيادة أسنان — برنامجها مختلف')
+    if r.get('kind') != 'med' and 'ANDROID_ROOT' in os.environ:          # (a computer puts the dental program in place by itself: dental.py)
+        raise RuntimeError('هذا الرمز لعيادة أسنان — لها برنامج آخر على الهاتف')
     return r
 
 
@@ -120,7 +120,8 @@ def run(config_path, port, open_browser, keep=False):
                 n = int(self.headers.get('Content-Length') or 0)
                 b = json.loads(self.rfile.read(n) or b'{}')
                 r = _activate(b.get('code'))
-                save(config_path, r)
+                if r.get('kind') != 'dental':
+                    save(config_path, r)
                 done.update(r)
                 self._send(200, json.dumps({'ok': True, 'name': r.get('name')}, ensure_ascii=False), 'application/json')
             except Exception as e:

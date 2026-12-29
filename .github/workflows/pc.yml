@@ -2,7 +2,7 @@ name: PC package (فهو يشفين)
 on:
   push:
     branches: [main]
-    paths: ['zak/app/**', 'shared/pc/**', '.github/workflows/pc.yml']
+    paths: ['zak/app/**', 'azher/app/**', 'shared/pc/**', '.github/workflows/pc.yml']
   workflow_dispatch:
 
 permissions:
@@ -13,6 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
       - name: Python for Windows (embeddable) + the program
         run: |
           set -e
@@ -26,7 +27,10 @@ jobs:
           cp -r zak/app $D/app
           rm -rf $D/app/incoming/*.json $D/app/__pycache__
           find $D/app -name '*.db' -delete
-          echo '{"port": 8090}' > $D/config.json
+          # no config.json: unpacked over a clinic's folder it would replace the clinic's own (the program makes one, port 8090)
+          # the dental clinics' program: put in place by zak/app/dental.py when the code or the folder is a dental clinic's
+          cp -r azher/app $D/dental && rm -rf $D/dental/__pycache__
+          TZ=UTC git log -1 --format='{"sha":"%H","when":"%cd","at":"pc-zip"}' --date=format-local:%Y-%m-%dT%H:%M:%SZ -- azher/app > $D/dental/.version
           sed 's/$/\r/' shared/pc/run.bat > "$D/تشغيل فهو يشفين.bat"
           echo "{\"sha\":\"$GITHUB_SHA\",\"when\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\",\"at\":\"pc-zip\"}" > $D/app/.version
           # Python's zip writes the Arabic file name as UTF-8 (Windows shows it correctly)

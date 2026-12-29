@@ -15,6 +15,11 @@ errlog.setup(ROOT)
 import single          # one running program per folder: a second start only opens the browser
 if __name__ == '__main__':
     single.take(ROOT)
+    if 'ANDROID_ROOT' not in os.environ:
+        import dental                                  # a dental clinic's folder: its own program is put back, this one never opens its data
+        if dental.here(ROOT):
+            single.leave()
+            sys.exit(dental.become(ROOT))
 import updater          # silent update from GitHub before the program's own modules load
 if updater.boot(HERE, os.path.join(ROOT, 'config.json')) and __name__ == '__main__' and not os.environ.get('CLINIC_PHONE'):
     import subprocess
@@ -38,6 +43,8 @@ def load_config():
     if have:
         cfg.update(have)
     else:
+        if (read_json(os.path.join(HERE, '.version'), {}) or {}).get('at') == 'pc-zip':      # the package for computers: beside a program of another clinic
+            cfg['port'] = 8090
         write_json(CONFIG_PATH, cfg, indent=2)
     return cfg
 
@@ -2835,7 +2842,14 @@ def main():
     relink.check(CFG, DB_PATH)
     import activate
     if activate.needed(CFG, handoff.settings(CFG, DB_PATH) is not None):    # a new clinic: the activation code first
-        activate.run(CONFIG_PATH, int(CFG['port']), (lambda u: None) if '--no-browser' in sys.argv else open_browser, keep=True)
+        got = activate.run(CONFIG_PATH, int(CFG['port']), (lambda u: None) if '--no-browser' in sys.argv else open_browser, keep=True)
+        if got.get('kind') == 'dental':
+            import dental
+            activate.stop()
+            if '--no-browser' not in sys.argv:         # the page is open already and goes on by itself
+                sys.argv.append('--no-browser')
+            single.leave()
+            sys.exit(dental.become(ROOT, got))
         CFG.update(load_config())
     handoff.TITLE = 'فهو يشفين' + (' — ' + CFG['clinic_name'] if CFG.get('clinic_name') else '')
     moved = os.path.join(os.path.dirname(DB_PATH), '.moved')

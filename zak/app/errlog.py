@@ -7,7 +7,7 @@ Error log of the clinic program (standard library only).
   errlog table            the same errors inside the database, so they travel to Google Drive with the
                           hand-over copy and the backups and can be read later without visiting the PC.
 """
-import json, os, socket, sys, threading, time, traceback
+import atexit, json, os, socket, sys, threading, time, traceback
 
 DIR = None
 PC = os.environ.get('CLINIC_PC_NAME') or socket.gethostname()
@@ -42,6 +42,27 @@ def _console_writer():
                 orig.flush()
             except Exception:
                 pass
+
+
+def _stopped(t, v, tb):
+    """the program ends by an error at its start: the window says why before «Press any key» (it used to close without a word)"""
+    log('crash', '%s: %s' % (t.__name__, v), ''.join(traceback.format_exception(t, v, tb)))
+    try:
+        print('\n The program stopped: %s: %s' % (t.__name__, v))
+        print(' (details: data\\logs\\errors.log - send a photo of this window)')
+    except Exception:
+        pass
+
+
+def _last_words():
+    """what was printed just before the end is still shown"""
+    while _OUT:
+        try:
+            orig, s = _OUT.pop(0)
+            orig.write(s)
+            orig.flush()
+        except Exception:
+            pass
 
 
 def _no_quickedit():
@@ -103,7 +124,8 @@ def setup(root):
         _no_quickedit()
         threading.Thread(target=_console_writer, name='console', daemon=True).start()
         sys.stdout, sys.stderr = _Tee(sys.stdout), _Tee(sys.stderr)
-        sys.excepthook = lambda t, v, tb: log('crash', '%s: %s' % (t.__name__, v), ''.join(traceback.format_exception(t, v, tb)))
+        sys.excepthook = _stopped
+        atexit.register(_last_words)
         if hasattr(threading, 'excepthook'):
             threading.excepthook = lambda a: log('thread', '%s: %s' % (a.exc_type.__name__, a.exc_value),
                                                  ''.join(traceback.format_exception(a.exc_type, a.exc_value, a.exc_traceback)))

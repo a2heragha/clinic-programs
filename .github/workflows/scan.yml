@@ -68,6 +68,21 @@ jobs:
           $l = (Get-ChildItem "$env:USERPROFILE\Desktop\*.lnk" -ErrorAction SilentlyContinue | ForEach-Object Name) -join ','
           Write-Host "::notice title=started::running $(-not $q.HasExited) · desktop: $l · live protection $((Get-MpComputerStatus).RealTimeProtectionEnabled)"
           Get-Content "$d\out.txt", "$d\err.txt" -ErrorAction SilentlyContinue | Select-Object -Last 25
+          # the same package unpacked over a dental clinic's folder: its own program must come back and open its data
+          $e = "$d\dent"; Copy-Item $a $e -Recurse; Remove-Item "$e\config.json", "$e\data" -Recurse -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory "$e\data" -Force | Out-Null
+          Push-Location $e
+          & "$e\python\python.exe" -c "import sys; sys.path.insert(0, 'dental'); import common; c = common.connect('data/clinic.db'); common.init_schema(c); c.execute('INSERT INTO patients(name, name_norm) VALUES(1, 1)'); c.commit()"
+          Pop-Location
+          $w = Start-Process "$e\python\python.exe" -ArgumentList "`"$e\app\server.py`"", '--no-browser' -WorkingDirectory $e -PassThru -RedirectStandardOutput "$d\out2.txt" -RedirectStandardError "$d\err2.txt"
+          Start-Sleep 30
+          $page = try { (Invoke-WebRequest 'http://127.0.0.1:8080/' -UseBasicParsing).StatusCode } catch { "$_" }
+          $gone = -not (Test-Path "$e\app\activate.py")
+          $ic = (Get-ChildItem "$env:USERPROFILE\Desktop\*.lnk" -ErrorAction SilentlyContinue | ForEach-Object Name) -join ','
+          Write-Host "::notice title=dental folder::page $page · dental program in place $gone · desktop: $ic"
+          Get-Content "$d\out2.txt", "$d\err2.txt" -ErrorAction SilentlyContinue | Select-Object -Last 25
+          if ((Test-Path "$a\dental") -and ($page -ne 200 -or -not $gone)) { $bad++; Write-Host "::error title=dental folder::$((Get-Content "$d\out2.txt", "$d\err2.txt" -ErrorAction SilentlyContinue | Select-Object -Last 12) -join ' / ')" }
+          taskkill /F /T /PID $w.Id 2>&1 | Out-Null
           foreach ($t in Get-MpThreat) { if ($t.ThreatName -notmatch 'EICAR') { $bad++; Write-Host "::error title=live::$($t.ThreatName) $($t.Resources -join ' ')" } }
           if (-not (Test-Path "$d\live.zip")) { $bad++; Write-Host '::error title=live::the package was taken away' }
           Stop-Process -Id $q.Id -Force -ErrorAction SilentlyContinue
