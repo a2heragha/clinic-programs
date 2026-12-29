@@ -128,10 +128,16 @@ def test_new_appointment():
     g.wait_for_selector('.sug [data-i]')
     g.click('.sug [data-i]')
     assert g.input_value('#fp') == '07701112223' and g.input_value('#fa') == '34' and 'مسجّل' in g.inner_text('#fl')
-    g.click('#fh [data-h="17"]')
+    assert 'نور الهدى' in g.inner_text('#slots [data-t="17:00"]') and 'عمر خالد' in g.inner_text('#slots [data-t="16:15"]') and '4:20' in g.inner_text('#slots [data-t="16:15"]')
+    assert 'العصر' in g.inner_text('#slots [data-t="16:45"]') and g.locator('#tfree button').first.get_attribute('data-t') == '17:15'
+    shot(g, '4_free')
+    g.click('#slots [data-t="17:00"]')
     assert 'محجوز: نور الهدى' in g.inner_text('#fc')                        # Dr. Ali has somebody at five
     shot(g, '4_new')
-    g.click('#fm [data-m="30"]')
+    g.click('#fd [data-d=Mazin]')
+    assert 'مريم' in g.inner_text('#slots [data-t="17:30"]') and 'محجوز' not in g.inner_text('#fc')
+    g.click('#fd [data-d=Dhahi]')
+    g.click('#slots [data-t="17:30"]')
     assert 'محجوز' not in g.inner_text('#fc')
     g.fill('#fw', 'Scaling')
     g.click('#fsave')
@@ -185,7 +191,8 @@ def test_without_internet_nothing_is_lost():
     card('نور الهدى').locator('[data-s=arrived]').click()
     g.click('#add')
     g.fill('#fn', 'مراجع بلا إنترنت')
-    g.click('#fh [data-h="20"]')
+    g.click('#tper [data-p="3"]')
+    g.click('#slots [data-t="20:00"]')
     g.click('#fsave')
     assert card('مراجع بلا إنترنت').is_visible()
     soon(lambda: g.locator('#sync.bad').count() == 1, 'the red dot')
@@ -206,13 +213,14 @@ def test_unfinished_one_comes_back():
     g = X['g']
     g.click('#add')
     g.fill('#fn', 'لم يكتمل')
-    g.click('#fh [data-h="21"]')
+    g.click('#tper [data-p="3"]')
+    g.click('#slots [data-t="21:00"]')
     ctx = g.context
     g.close()
     g = X['g'] = page(ctx=ctx)
     g.wait_for_selector('.card')
     g.click('#add')
-    assert g.input_value('#fn') == 'لم يكتمل' and g.locator('#fh .on').get_attribute('data-h') == '21'
+    assert g.input_value('#fn') == 'لم يكتمل' and g.locator('#slots .on').get_attribute('data-t') == '21:00'
     g.click('#toast button')
     assert g.input_value('#fn') == ''
     g.click('.sheet:not(#menu) [data-x]')
