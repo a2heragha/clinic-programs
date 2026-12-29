@@ -221,8 +221,44 @@ def test_dental_code_in_the_package():
     wait_for(lambda: [r for r in D['B'].db('SELECT name FROM patients') if r['name'] == 'من الحاسبة الجديدة'], 60, 1, 'its patient on the other device')
 
 
+def test_a_new_clinic_begins_empty():
+    """nobody has any data yet: the first device starts an empty record (with the clinic's own name), the second one joins it"""
+    S.sql("insert into clinics(code, name, kind, specialty, schema_name, token_hash, profile) values('d2','عيادة جديدة','dental','dental','c_d2',_sha('tok-d2'),'{}') returning code")
+    S.sql("select _mk_dental('c_d2', 'tok-d2')::text")
+
+    def one(name, port):
+        d = D[name] = Prog(name, port, {'port': port, 'sync_url': os.environ['TEST_SB'], 'sync_token': 'tok-d2', 'clinic_code': 'd2', 'clinic_name': 'عيادة جديدة'},
+                           {'CLINIC_PC_ID': 'pc-' + name}, app=APP)
+        d.start(60)
+        c = C[name] = Client(port)
+        assert c.get('lists')[1]['profile']['app_title'] == 'عيادة جديدة' and c.get('lists')[1]['profile']['free_work_types'], c.get('lists')[1]['profile']
+        assert d.db("SELECT v FROM meta WHERE k='clinic_footer'")[0]['v'] == ''
+        return c
+    e = one('E', 8844)
+    f = one('F', 8845)                                                    # before the first patient: nothing to download
+    names = lambda n: sorted(r['name'] for r in D[n].db('SELECT name FROM patients'))
+    p = new(e, 'أول مراجع')
+    ok(e.post('work', {'patient_id': p, 'date': T, 'work_type': 'Endo', 'price_orig': 50, 'paid': 20}))
+    new(f, 'مراجع من الهاتف')
+    wait_for(lambda: names('E') == names('F') == ['أول مراجع', 'مراجع من الهاتف'] and D['F'].db('SELECT COUNT(*) n FROM works')[0]['n'] == 1, 90, 1, 'both devices with both patients')
+    # the secretary's phone: the clinic and her PIN; her appointment reaches the program, and no other clinic's is shown to her
+    S.sql("insert into c_d2.kv values('pins', jsonb_build_object('salt','s','doctor',_sha('s'||'4321'),'secretary',_sha('s'||'1111'))) returning k")
+    sec = lambda a, **k: S.cloud('/x/supabase.co/rest/v1/rpc/api2', {'req': dict(k, action=a, clinic='d2', pin=k.get('pin', '1111'))})
+    assert sec('who')['role'] == 'secretary' and not sec('who').get('token') and sec('who', pin='4321')['token'] == 'tok-d2' and not sec('who', pin='0000')['ok']
+    r = sec('save', appt={'date': T, 'time': '17:30', 'name': 'موعد من الهاتف', 'work': 'Endo'})
+    assert r['ok'] and [x['name'] for x in r['appts']] == ['موعد من الهاتف'], r
+    wait_for(lambda: [x['name'] for x in D['E'].db('SELECT name FROM appointments')] == ['موعد من الهاتف'], 60, 1, 'the appointment in the program')
+    assert not S.sql("select uid from c_d1.appts where name='موعد من الهاتف'")
+    D['E'].stop()
+    D['E'].start(60)                                                      # the next day: the same record, no question
+    assert names('E') == ['أول مراجع', 'مراجع من الهاتف']
+    one('G', 8846)                                                        # a third device, when a full copy exists already
+    wait_for(lambda: names('G') == names('E') and D['G'].db('SELECT COUNT(*) n FROM works')[0]['n'] == 1, 60, 1, 'the third device')
+
+
 TESTS = [test_two_devices, test_numbers_that_change_hands, test_merge_keeps_everything, test_answers_lost, test_opened_without_internet,
-         test_medical_package_unpacked_over_a_dental_clinic, test_dental_code_in_the_package]
+         test_medical_package_unpacked_over_a_dental_clinic, test_dental_code_in_the_package,
+         test_a_new_clinic_begins_empty]
 if __name__ == '__main__':
     srv = subprocess.Popen([sys.executable, os.path.join(HERE, 'cloud.py'), str(S.PORT)], stdout=subprocess.PIPE)
     assert srv.stdout.readline().strip() == b'ready'

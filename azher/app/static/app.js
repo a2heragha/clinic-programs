@@ -2128,17 +2128,7 @@ async function drawPcSettings() {
     : `<b>التناوب بين الحاسبة والهاتف:</b> مفعّل ✓ — هذا الجهاز: <b dir="auto">${esc(PC.me || '')}</b> ${PC.phone ? '(الهاتف)' : '(الحاسبة)'}
     · نسخة Drive رقم <b>${PC.seq || 0}</b>${PC.last_push ? ' · آخر رفع ' + esc(PC.last_push) : ''}${PC.error ? ` · <span style="color:var(--warn)">${esc(PC.error)}</span>` : ''}<br>
     <span class="muted">يرفع البرنامج قاعدة البيانات إلى الإنترنت كل دقيقتين وعند الإغلاق. عند فتحه على الجهاز الآخر يستلم أحدث نسخة ويصبح هذا الجهاز للقراءة فقط.</span>`;
-  el.innerHTML += `
-    ${PC.phone ? '' : '<div style="margin-top:4px"><button class="small" id="phLink">📱 ربط تطبيق الهاتف — عرض الرابط والرمز</button> <span id="phLinkBox"></span></div>'}`;
-  const b = $('#phLink');
-  if (b) b.addEventListener('click', async () => {
-    try {
-      const r = await api('GET', '/api/phone_link');
-      $('#phLinkBox').innerHTML = `<div class="card" style="margin-top:6px;direction:ltr;text-align:left;font-family:monospace;font-size:12px;word-break:break-all">${esc(r.url)}<br><b>${esc(r.token)}</b></div>
-        <button class="small" id="phCopy">نسخ الرمز</button> <span class="muted">— أرسله لنفسك بالواتساب والصقه في التطبيق عند أول تشغيل.</span>`;
-      $('#phCopy').addEventListener('click', () => { copyText(r.token); toast('نُسخ الرمز'); });
-    } catch (e) { toast(e.message, true); }
-  });
+  if (!PC.phone) el.innerHTML += '<div style="margin-top:4px">📱 للهاتف: تطبيق «برنامج الأسنان» من <a href="https://a2heragha.github.io/clinic-programs/fahu/#dental" target="_blank" rel="noopener">صفحة التحميل</a>، ثم رمز تفعيل العيادة.</div>';
 }
 async function closeProgram(sw) {
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();

@@ -111,9 +111,12 @@ def count_patients(path):
         return 0
 
 
-NO_DATA = ('لا توجد بيانات المرضى على الإنترنت بعد.\n\n'
-           'شغّل البرنامج المحدَّث على حاسبة العيادة أولاً (بعد نشر Code.gs الجديد) حتى يرفع قاعدة البيانات، '
+NO_DATA = ('لا توجد بيانات لهذه العيادة على الإنترنت بعد.\n\n'
+           'افتح البرنامج أولاً على الجهاز الذي فيه بيانات المرضى، واتركه دقيقتين حتى يرفعها، '
            'ثم افتح البرنامج هنا من جديد.')
+NEW_CLINIC = ('لا توجد بيانات لهذه العيادة على الإنترنت بعد.\n\n'
+              'هل تبدأ الآن بسجل فارغ؟\n\n'
+              'إن كان مرضاك محفوظين على جهاز آخر فاختر «لا»، وافتح البرنامج على ذلك الجهاز أولاً.')
 OLD_SCRIPT = ('سكربت Google «مزامنة العيادة» قديم ولا يدعم نقل البيانات بين الحاسبة والهاتف.\n\n'
               'انشر Code.gs الجديد (Deploy ← Manage deployments ← Edit ← New version)، ثم شغّل البرنامج على الحاسبة، ثم افتحه هنا.')
 
@@ -268,8 +271,10 @@ def wait_handover(L):
 
 # ------------------------------------------------------------------ start-up (before the database is opened)
 def startup(cfg, db_path, write_lock):
+    global TITLE
     link = settings(cfg, db_path)
-    CTX.update(db=db_path, write_lock=write_lock, link=link)
+    CTX.update(db=db_path, write_lock=write_lock, link=link, name=(cfg.get('clinic_name') or '').strip())
+    TITLE = CTX['name'] or TITLE
     if not link:
         STATE['why'] = 'no_link'
         return
@@ -473,13 +478,36 @@ def pending_now():
     return n
 
 
+def new_clinic(db_path, cursor=None):
+    """a clinic that begins empty: its own name on the page, no address under its prescriptions (the program's own is the first
+    clinic's), and any kind of work can be written. cursor: it takes part in the change list from there"""
+    from common import init_schema
+    c = _conn()
+    try:
+        with CTX['write_lock']:
+            init_schema(c)
+            put = lambda k, v: c.execute('INSERT OR REPLACE INTO meta(k,v) VALUES(?,?)', (k, v))
+            put('clinic_footer', '')
+            put('free_work_types', '1')
+            if CTX.get('name'):
+                put('app_title', CTX['name'])
+            c.commit()
+            if cursor is not None:
+                prepare_multi(c, cursor)
+                c.commit()
+    finally:
+        c.close()
+
+
 def start_multi(L, db_path):
     import opsync
     STATE.update(multi=True, holder=True, readonly=False)
     cur = get_cursor() if os.path.exists(db_path) else None
     st = load_local(db_path)
     if L.get('ops_on'):
-        if cur is None:
+        if cur is None and not int(L.get('seq') or 0) and not count_patients(db_path):
+            new_clinic(db_path, 0)            # a clinic that began empty, no full copy yet: its change list tells everything from the start
+        elif cur is None:
             # first start of this device on the new way: the shared copy (with its place in the change list)
             if os.path.exists(db_path) and st.get('sig') and not st.get('clean') and db_sig(db_path) != st['sig']:
                 print(' Note: this device had changes that were never uploaded - its copy is kept in data/before-download.')
@@ -501,8 +529,10 @@ def start_multi(L, db_path):
         if rs > ls or (rs and not os.path.exists(db_path)):
             pull_db(L)
         if not count_patients(db_path):
-            tell(NO_DATA)
-            sys.exit(0)
+            if rs or not ask(NEW_CLINIC):
+                tell(NO_DATA)
+                sys.exit(0)
+            new_clinic(db_path)
         c = _conn()
         try:
             from common import init_schema

@@ -161,7 +161,7 @@ async function sb(action, p) {
   let r;
   try {
     r = await fetch(SB.url, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: SB.key, Authorization: 'Bearer ' + SB.key },
-      body: JSON.stringify({ req: Object.assign({}, p, { action, pin: (p && p.pin) || PIN }) }) });
+      body: JSON.stringify({ req: Object.assign({}, p, SB.clinic ? { clinic: SB.clinic } : null, { action, pin: (p && p.pin) || PIN }) }) });
   } catch (e) { throw new Error('لا يوجد اتصال بالإنترنت'); }
   let j = null;
   try { j = await r.json(); } catch (e) { }
@@ -180,7 +180,7 @@ const gs = SB
 function pinScreen(note) {
   if ($('#pin')) return;
   const d = document.createElement('div'); d.id = 'pin'; d.className = 'pin';
-  d.innerHTML = `<div class="pbox"><h2>عيادة أزهر وعلي</h2><p>${esc(note || 'أدخل الرقم السري')}</p>
+  d.innerHTML = `<div class="pbox"><h2>${esc((SB && SB.name) || 'عيادة أزهر وعلي')}</h2><p>${esc(note || 'أدخل الرقم السري')}</p>
     <input id="pinIn" type="password" inputmode="numeric" autocomplete="off" maxlength="12">
     <div class="pkeys">${[1, 2, 3, 4, 5, 6, 7, 8, 9, '⌫', 0, '✓'].map(k => `<button data-k="${k}">${k}</button>`).join('')}</div>
     <div id="pinMsg" class="pmsg"></div></div>`;

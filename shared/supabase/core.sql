@@ -457,6 +457,42 @@ begin
   execute format('revoke all on schema %I from public, anon, authenticated', sch);
 end $$;
 
+-- the appointments of the dental clinics (the secretary's screen on the phone); in the schema chosen by api2, like the function below
+set check_function_bodies = off;      -- (their tables are in the clinic's own schema)
+create or replace function public._norm(s text) returns text language sql immutable as $$
+  select regexp_replace(translate(trim(coalesce(s, '')), 'أإآٱةى', 'ااااهي'), '\s+', ' ', 'g')
+$$;
+
+create or replace function public._upsert(o jsonb, who text) returns int language plpgsql as $$
+declare ex bigint;
+begin
+  if coalesce(o->>'uid', '') = '' then return 0; end if;
+  select updated_at into ex from appts where uid = o->>'uid';
+  if found and ex >= coalesce(nullif(o->>'updated_at', '')::bigint, 0) then return 0; end if;
+  insert into appts as a (uid, date, time, name, age, phone, area, work, note, status, patient_id, updated_at, deleted, srv_ts, by, doctor)
+  values (o->>'uid', coalesce(o->>'date', ''), coalesce(o->>'time', ''), coalesce(o->>'name', ''), coalesce(o->>'age', ''),
+          coalesce(o->>'phone', ''), coalesce(o->>'area', ''), coalesce(o->>'work', ''), coalesce(o->>'note', ''),
+          coalesce(o->>'status', ''), coalesce(o->>'patient_id', ''), coalesce(nullif(o->>'updated_at', '')::bigint, 0),
+          case when o->>'deleted' in ('1', 'true') then '1' else '0' end, _next_ts(), who, coalesce(o->>'doctor', ''))
+  on conflict (uid) do update set date = excluded.date, time = excluded.time, name = excluded.name, age = excluded.age,
+    phone = excluded.phone, area = excluded.area, work = excluded.work, note = excluded.note, status = excluded.status,
+    patient_id = excluded.patient_id, updated_at = excluded.updated_at, deleted = excluded.deleted,
+    srv_ts = excluded.srv_ts, by = excluded.by, doctor = excluded.doctor;
+  return 1;
+end $$;
+
+-- the day's appointments: by doctor (in the program's order, no doctor last), then by time
+create or replace function public._list(d text) returns jsonb language sql as $$
+  with o as (select jsonb_array_elements(coalesce((select v->'doctors' from kv where k = 'config'), '[]'::jsonb)) ->> 0 as code),
+       ord as (select code, row_number() over () as n from o)
+  select coalesce(jsonb_agg(to_jsonb(a) - 'srv_ts' order by
+           case when coalesce(a.doctor, '') = '' then 999 else coalesce((select n from ord where ord.code = a.doctor), 900) end,
+           a.doctor, coalesce(nullif(a.time, ''), '99:99')), '[]'::jsonb)
+  from appts a where a.date = d and a.deleted <> '1'
+$$;
+
+set check_function_bodies = on;
+
 -- the dental program's functions, for any dental clinic (its schema is chosen by api2 before the call)
 create or replace function public._dental_api(req jsonb) returns jsonb language plpgsql as $$
 declare
@@ -855,6 +891,6 @@ end $$;
 
 revoke all on function public.api2(jsonb) from public;
 grant execute on function public.api2(jsonb) to anon, authenticated;
-revoke all on function public._mk_dental(text, text), public._dental_api(jsonb) from public, anon, authenticated;
+revoke all on function public._mk_dental(text, text), public._dental_api(jsonb), public._upsert(jsonb, text), public._list(text), public._norm(text) from public, anon, authenticated;
 revoke all on function public._mk_med(text), public._med_api(jsonb, text), public._med_rpc(text, jsonb, text), public._med_upsert(jsonb, text),
   public._med_claim(text, text), public._med_lease(), public._med_day(text), public._next_ts(), public._sha(text), public._tok() from public, anon, authenticated;

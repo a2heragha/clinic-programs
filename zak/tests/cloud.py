@@ -108,7 +108,7 @@ class H(BaseHTTPRequestHandler):
 
     def do_OPTIONS(self):
         self.send_response(204)
-        for k, v in (('Origin', '*'), ('Headers', 'content-type, apikey'), ('Methods', 'POST, OPTIONS')):
+        for k, v in (('Origin', '*'), ('Headers', 'content-type, apikey, authorization'), ('Methods', 'POST, OPTIONS')):
             self.send_header('Access-Control-Allow-' + k, v)
         self.end_headers()
 
