@@ -127,7 +127,7 @@ def test_new_appointment():
     g.clock.run_for(400)
     g.wait_for_selector('.sug [data-i]')
     g.click('.sug [data-i]')
-    assert g.input_value('#fp') == '07701112223' and g.input_value('#fa') == '34' and 'مسجّل' in g.inner_text('#fl')
+    assert g.input_value('#fp') == '07701112223' and g.input_value('#fa') == str(T.year - 34) and 'مسجّل' in g.inner_text('#fl')
     assert 'نور الهدى' in g.inner_text('#slots [data-t="17:00"]') and 'عمر خالد' in g.inner_text('#slots [data-t="16:15"]') and '4:20' in g.inner_text('#slots [data-t="16:15"]')
     assert 'العصر' in g.inner_text('#slots [data-t="16:45"]') and g.locator('#tfree button').first.get_attribute('data-t') == '17:15'
     q = g.locator('#slots button')                                           # from the hour of the day's first one (4:00) to the hour of its last (7:00)
@@ -159,7 +159,15 @@ def test_new_appointment():
     assert card('زينب محمد علي').is_visible()
     r = soon(lambda: db('زينب محمد علي'), 'the new one on the server')
     assert len(r) == 1 and r[0]['time'] == '17:30' and r[0]['doctor'] == 'Dhahi' and r[0]['date'] == D(0), r
-    assert S.sql("select patient_id from c_d1.appts where name='زينب محمد علي'") == [['77']]
+    assert S.sql("select patient_id, age from c_d1.appts where name='زينب محمد علي'") == [['77', '34']]
+    card('زينب محمد علي').locator('.bd').click()                              # the year of birth is written, the age is kept
+    g.fill('#fa', '1899')
+    g.click('#fsave')
+    assert 'غير صحيحة' in g.inner_text('#toast')
+    g.fill('#fa', str(T.year - 40))
+    g.click('#fsave')
+    soon(lambda: S.sql("select age from c_d1.appts where name='زينب محمد علي'") == [['40']], 'the age from the year')
+    assert '40 سنة' in card('زينب محمد علي').inner_text()
 
 
 def test_two_at_the_same_time_are_allowed_and_marked():

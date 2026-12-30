@@ -55,7 +55,7 @@ main{padding:10px 12px 110px;max-width:720px;margin:0 auto}
 .bh{position:sticky;top:0;background:#fff;z-index:2;display:flex;align-items:center;gap:10px;padding:13px 0 9px}.bh h2{margin:0;flex:1;font-size:19px}.bh button{width:44px;height:44px;border:0;border-radius:50%;background:#eef3f4;display:grid;place-items:center;padding:0}
 .f{display:block;margin-bottom:13px}.f>span,.lb{display:block;font-size:14px;font-weight:600;color:var(--muted);margin-bottom:5px}
 .f input,.f textarea{display:block;width:100%;border:1px solid #c5d3d7;border-radius:12px;padding:11px 12px;font-size:17px;background:#fff}.f input:focus,.f textarea:focus{outline:3px solid var(--soft);border-color:var(--accent)}
-.two{display:grid;gap:9px}.two.r{grid-template-columns:minmax(0,1fr) 84px}.two.h{grid-template-columns:repeat(2,minmax(0,1fr))}.f input::placeholder{font-size:14px;color:#8fa1a7;text-align:right}
+.two{display:grid;gap:9px}.two.r{grid-template-columns:minmax(0,1fr) 112px}#fp{font-size:22px;font-weight:700;letter-spacing:.5px;padding:12px 14px}.f input::placeholder{font-size:14px;color:#8fa1a7;text-align:right}
 .sec{display:flex;align-items:center;gap:10px;font-weight:700;color:var(--accent-d);margin:4px 0 11px}.sec::after{content:"";flex:1;border-top:1px solid var(--line)}
 .tbox{border:1px solid var(--line);border-radius:16px;padding:11px;background:#f7fafa}
 .tnow{display:flex;align-items:center;gap:10px;min-height:44px}.tnow b{font-size:26px;line-height:1.2;color:var(--accent-d)}.tnow b.no{font-size:17px;color:var(--muted)}.tnow small{flex:1;color:var(--muted);font-size:14px}.tnow button{height:40px;border:1px solid var(--line);background:#fff;border-radius:10px;padding:0 13px;font-size:14px;font-weight:600}
@@ -113,6 +113,15 @@ const isoOf = d => { d = new Date(d); d.setMinutes(d.getMinutes() - d.getTimezon
 const todayISO = () => isoOf(new Date());
 const shift = (iso, n) => { const d = new Date(iso + 'T12:00'); d.setDate(d.getDate() + n); return isoOf(d); };
 const norm = s => String(s || '').trim().replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ');
+const cleanNum = v => String(v == null ? '' : v).replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).trim();
+// the year of birth is written and shown; the age is what is kept with the appointment, as before (30/12/2026)
+function bornOf(age, date) { const t = cleanNum(age); return /^\d{1,3}$/.test(t) && +t <= 120 ? String(+String(date || todayISO()).slice(0, 4) - +t) : String(age || ''); }
+function ageFrom(v, date) {          // 1973 → 53; an age typed by habit stays an age; null = not a year
+  const t = cleanNum(v), y = +String(date || todayISO()).slice(0, 4);
+  if (/^\d{4}$/.test(t)) return +t >= y - 120 && +t <= y ? String(y - +t) : null;
+  if (/^\d{1,3}$/.test(t)) return +t <= 120 ? t : null;
+  const a = typeof ageOf === 'function' ? ageOf(t) : null; return a != null ? String(a) : t;
+}
 const WD = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 const wd = iso => WD[new Date(iso + 'T12:00').getDay()], dm = iso => +iso.slice(8) + '/' + +iso.slice(5, 7);
 const dayName = iso => iso === todayISO() ? 'اليوم' : iso === shift(todayISO(), 1) ? 'غداً' : wd(iso);
@@ -295,7 +304,7 @@ function strip() {
 }
 function card(a, next, now) {
   const s = stOf(a.status), d = docOf(a.doctor), ph = phonesOf(a.phone), late = !s && now && a.time ? mins(now) - mins(a.time) : 0, u = esc(a.uid);
-  const nm = `<span>${esc(a.name) || 'بدون اسم'}</span>${a.age ? ` <small>${esc(a.age)} سنة</small>` : ''}`, up = a._w && MISS ? '<div class="up">بانتظار الاتصال</div>' : '';
+  const nm = `<span>${esc(a.name) || 'بدون اسم'}</span>${ageFrom(a.age, a.date) ? ` <small>${esc(ageFrom(a.age, a.date))} سنة</small>` : ''}`, up = a._w && MISS ? '<div class="up">بانتظار الاتصال</div>' : '';
   if (s) return `<div class="card closed ${s}" data-u="${u}" style="--c:${d ? d.fg : '#b7c6cb'}"><div class="r1"><div class="tm">${t12(a.time)}</div><div class="bd"><div class="nm">${nm}</div>${up}</div><button class="pill ${s}" data-s="${s}" ${EDIT ? '' : 'disabled'}>${STN[s] || esc(s)}</button></div></div>`;
   const pr = prayerAt(a.date, a.time);
   return `<div class="card${next ? ' next' : ''}" data-u="${u}" style="--c:${d ? d.fg : '#b7c6cb'}"><div class="r1"><div class="tm">${t12(a.time)}${a._cf ? CF : ''}${late >= 10 ? `<small>تأخر ${late < 60 ? late + ' د' : Math.floor(late / 60) + ' س'}</small>` : next ? '<small class="nx">التالي</small>' : pr ? '<small>وقت صلاة</small>' : ''}</div>
@@ -397,15 +406,16 @@ function openForm(a, title) {
   const sh = sheet(`
     <label class="f"><span>اسم المريض</span><input id="fn" dir="auto" autocomplete="off" value="${esc(a.name)}"></label>
     <div style="margin-top:-8px;margin-bottom:12px"><div id="fl" class="linked">${pid ? '✓ مريض مسجّل' : ''}</div><div id="fs" class="sug hidden"></div></div>
-    <div class="two r"><label class="f"><span>الهاتف</span><input id="fp" type="tel" dir="ltr" autocomplete="off" placeholder="رقم أو رقمان بينهما مسافة" value="${esc(a.phone)}"></label><label class="f"><span>العمر</span><input id="fa" inputmode="numeric" value="${esc(a.age)}"></label></div>
-    <div class="two h"><label class="f"><span>السكن</span><input id="fr" dir="auto" value="${esc(a.area)}"></label><label class="f"><span>العمل (العلاج)</span><input id="fw" dir="auto" value="${esc(a.work)}"></label></div>
+    <label class="f"><span>الهاتف</span><input id="fp" type="tel" dir="ltr" autocomplete="off" placeholder="رقم أو رقمان بينهما مسافة" value="${esc(a.phone)}"></label>
+    <div class="two r"><label class="f"><span>السكن</span><input id="fr" dir="auto" value="${esc(a.area)}"></label><label class="f"><span>المواليد</span><input id="fa" inputmode="numeric" maxlength="4" placeholder="مثل 1985" value="${esc(bornOf(a.age, a.date))}"></label></div>
+    <label class="f"><span>العمل (العلاج)</span><input id="fw" dir="auto" value="${esc(a.work)}"></label>
     <label class="f"><span>ملاحظات</span><textarea id="fo" rows="1" dir="auto">${esc(a.note)}</textarea></label>
     <div class="sec">الموعد</div>
     ${DOCS.length > 1 ? `<div class="f"><span>الطبيب</span><div class="dd" id="fd">${DOCS.map(([c, l, bg, fg]) => `<button type="button" data-d="${esc(c)}" style="background:${bg};color:${fg}">${esc(l)}</button>`).join('')}</div></div>` : ''}
     <div class="f"><span>اليوم</span><div class="fdays" id="fday"></div></div>
     <div class="f"><span id="fe">الوقت</span><div class="tbox" id="tbox"><div class="tnow" id="tnow"></div><div id="fc"></div><div class="tfree" id="tfree"></div><button type="button" class="more" id="tear"></button><div class="slots" id="slots"></div><button type="button" class="more" id="tlat"></button><div class="leg" id="leg"></div></div></div>
     <div class="btns"><button class="save" id="fsave">حفظ</button>${isNew ? '' : '<button class="delete" id="fdel">حذف</button>'}</div>`, title || (isNew ? 'موعد جديد' : 'تعديل الموعد'));
-  const val = () => { const o = { date, doctor: doc, time: tm0, patient_id: pid }; F.forEach(([k, i]) => { o[k] = $('#' + i, sh).value.trim(); }); return o; };
+  const val = () => { const o = { date, doctor: doc, time: tm0, patient_id: pid }; F.forEach(([k, i]) => { o[k] = $('#' + i, sh).value.trim(); }); o.age = ageFrom(o.age, a.date); return o; };
   const draft = () => { if (isNew && !title) ls.set(DR, JSON.stringify(val())); };
   const paint = () => {
     const l = Array.from({ length: 14 }, (_, i) => shift(todayISO(), i)); if (!l.includes(date)) date < l[0] ? l.unshift(date) : l.push(date);
@@ -468,7 +478,7 @@ function openForm(a, title) {
       box.onclick = ev => {
         const it = ev.target.closest('[data-i]'); if (!it) return; const p = r[+it.dataset.i]; SEQ++;
         $('#fn', sh).value = p[1]; pid = p[0]; $('#fl', sh).textContent = '✓ مريض مسجّل';
-        if (p[2]) $('#fa', sh).value = p[2]; if (p[3] && !$('#fp', sh).value.trim()) $('#fp', sh).value = p[3]; if (p[4] && !$('#fr', sh).value.trim()) $('#fr', sh).value = p[4];
+        if (p[2]) $('#fa', sh).value = bornOf(p[2]); if (p[3] && !$('#fp', sh).value.trim()) $('#fp', sh).value = p[3]; if (p[4] && !$('#fr', sh).value.trim()) $('#fr', sh).value = p[4];
         box.classList.add('hidden'); $('#fn', sh).blur(); paint(); cen(); draft();
       };
     }, 220);
@@ -477,6 +487,7 @@ function openForm(a, title) {
   $('#fsave', sh).onclick = () => {
     const o = val();
     if (!o.name && !o.phone) { $('#fn', sh).focus(); return toast('اكتب الاسم أو الهاتف', { err: 1 }); }
+    if (o.age == null) { $('#fa', sh).focus(); return toast('سنة الميلاد غير صحيحة — اكتبها مثل 1985', { err: 1 }); }
     if (isNew && !o.time && !noTime) { document.activeElement.blur(); $('#fe', sh).scrollIntoView({ block: 'center' }); $('.box', sh).scrollTop = $('#tbox', sh).offsetTop - 100; return toast('لم تختر وقتاً', { acts: [['احفظ بلا وقت', () => { noTime = true; $('#fsave', sh).click(); }]] }); }
     if (isNew) { change({ uid: '', status: '', date: o.date }, o); ls.set(DR, ''); }
     else { const p = {}; Object.keys(o).forEach(k => { if (String(o[k]) !== String(a[k] == null ? '' : a[k])) p[k] = o[k]; }); if (Object.keys(p).length) change(a, p); }

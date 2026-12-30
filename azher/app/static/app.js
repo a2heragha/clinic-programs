@@ -422,7 +422,7 @@ async function renderToday() {
     ${isToday ? '<div id="apNow" class="apnow"></div><div id="apAll" class="apall" hidden></div>' : ''}
     <div class="appt-scroll" id="apScroll"><table class="grid appt" id="appts">
       <colgroup><col style="width:34px"><col style="width:108px"><col style="width:92px"><col><col style="width:52px"><col style="width:200px"><col style="width:9%"><col style="width:9%"><col style="width:11%"><col style="width:236px"><col style="width:28px"></colgroup>
-      <thead><tr><th>#</th><th>الوقت</th><th>الطبيب</th><th>اسم المريض</th><th>العمر</th><th>الهاتف</th><th>السكن</th><th>نوع العمل</th><th>ملاحظة</th><th>الحالة</th><th></th></tr></thead>
+      <thead><tr><th>#</th><th>الوقت</th><th>الطبيب</th><th>اسم المريض</th><th>المواليد</th><th>الهاتف</th><th>السكن</th><th>نوع العمل</th><th>ملاحظة</th><th>الحالة</th><th></th></tr></thead>
       <tbody></tbody>
     </table></div>
   </div>`;
@@ -720,7 +720,7 @@ function apptRow(a, date, n) {
     <td><div class="tcell" dir="ltr"><select data-th class="tsel" title="الساعة">${hourOptions(a.time || '')}</select><span>:</span><select data-tm class="tsel tq" title="الدقائق">${quarterOptions(a.time || '')}</select><i class="pr-mark" title="ضمن وقت الصلاة">🕌</i></div></td>
     <td class="ap-doc"><select data-a="doctor" title="الطبيب">${doctorOptions(a.doctor || '')}</select></td>
     <td class="ap-name"><input data-a="name" data-lang="ar" dir="auto" autocomplete="off" value="${esc(a.name || a.pname || '')}"><span class="ap-link"></span></td>
-    <td><input data-a="age" data-lang="en" inputmode="numeric" value="${esc(a.age || '')}" style="text-align:center"></td>
+    <td><input data-a="age" data-lang="en" inputmode="numeric" maxlength="10" value="${esc(bornOf(a.age, date))}" style="text-align:center"></td>
     <td class="ap-phone"><input data-a="phone" data-lang="en" dir="ltr" inputmode="tel" value="${esc(a.phone || a.pphone || '')}"><button class="ph-btn" tabindex="-1" title="اتصال / واتساب">📞</button></td>
     <td><input data-a="area" data-lang="ar" data-combo="area" dir="auto" value="${esc(a.area || '')}"></td>
     <td><input data-a="work" data-lang="en+" dir="auto" title="English — Alt+Shift للعربي" value="${esc(a.work || '')}"></td>
@@ -750,10 +750,14 @@ function apptRow(a, date, n) {
   };
   tr.addEventListener('change', e => {
     const t = e.target, k = t.dataset.a; if (!k) return;
-    a[k] = t.value;
+    if (k === 'age') {
+      const g = ageFrom(t.value, date);
+      if (g == null) { toast('سنة الميلاد غير صحيحة — اكتبها مثل 1985', true); t.value = bornOf(a.age, date); return; }
+      a.age = g; t.value = bornOf(g, date);
+    } else a[k] = t.value;
     if (k === 'doctor') paint();
     if (!a.id && !['time', 'doctor', 'name', 'age', 'phone', 'area', 'work', 'note'].some(f => (a[f] || '').trim())) return;
-    const f = { [k]: t.value };
+    const f = { [k]: a[k] };
     if (k === 'name' && a._picked !== t.value) { a.patient_id = null; f.patient_id = null; }
     save(f);
     drawLink();
@@ -779,7 +783,7 @@ function apptRow(a, date, n) {
     const pi = $('[data-a=phone]', tr);
     if (p.phone && !pi.value.trim()) { pi.value = p.phone; a.phone = p.phone; }
     const ag = ageOf(p.dob), ai = $('[data-a=age]', tr), ri = $('[data-a=area]', tr);
-    if (ag != null && !ai.value.trim()) { ai.value = ag; a.age = String(ag); }
+    if (ag != null && !ai.value.trim()) { a.age = String(ag); ai.value = bornOf(a.age, date); }
     if (p.area && !ri.value.trim()) { ri.value = p.area; a.area = p.area; }
     close(); drawLink();
     save({ name: p.name, patient_id: p.id, phone: a.phone || '', age: a.age || '', area: a.area || '' });
@@ -1010,6 +1014,14 @@ function wtClass(v) {
   if (/^dx|plan|consult|check/.test(t)) return 'wt-dx';
   if (/cf|af|fill|build|caries|cl ?i|gic|tf/.test(t)) return 'wt-fill';
   return 'wt-other';
+}
+// the year of birth is written and shown; the age is what is kept with the appointment, as before (30/12/2026)
+function bornOf(age, date) { const t = cleanNum(age); return /^\d{1,3}$/.test(t) && +t <= 120 ? String(+String(date || todayISO()).slice(0, 4) - +t) : String(age || ''); }
+function ageFrom(v, date) {          // 1973 → 53; an age typed by habit stays an age; null = not a year
+  const t = cleanNum(v), y = +String(date || todayISO()).slice(0, 4);
+  if (/^\d{4}$/.test(t)) return +t >= y - 120 && +t <= y ? String(y - +t) : null;
+  if (/^\d{1,3}$/.test(t)) return +t <= 120 ? t : null;
+  const a = typeof ageOf === 'function' ? ageOf(t) : null; return a != null ? String(a) : t;
 }
 // age from DOB: a year (1985) or a full date (1985-03-20 / 20/3/1985)
 function ageOf(dob) {

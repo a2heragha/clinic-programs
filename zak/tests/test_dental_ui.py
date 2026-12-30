@@ -108,13 +108,16 @@ def test_appointment_on_the_phone():
     shot(g, 'a_edit')
     g.fill('tr.sheet [data-a=note]', 'يحتاج أشعة')
     g.select_option('tr.sheet [data-th]', '18')
+    g.fill('tr.sheet [data-a=age]', str(T.year - 53))
+    shot(g, 'a_born')
     g.wait_for_timeout(11000)                                               # the list is refreshed meanwhile: the open window stays
     assert g.locator('tr.sheet').count() == 1
     g.click('tr.sheet .done')
     g.wait_for_selector('tr.sheet', state='detached')
     saved(g)
     a = [x for x in X['d'].db('SELECT * FROM appointments') if x['name'] == 'مراجع بلا ملف'][0]
-    assert a['note'] == 'يحتاج أشعة' and a['time'] == '18:00', a
+    assert a['note'] == 'يحتاج أشعة' and a['time'] == '18:00' and a['age'] == '53', a
+    assert '53 سنة' in g.locator('#appts td.mcard', has_text='مراجع بلا ملف').inner_text()
     g.locator('#appts td.mcard', has_text='مراجع بلا ملف').locator('[data-s=noshow]').click()
     saved(g)
     assert X['d'].db("SELECT status FROM appointments WHERE name='مراجع بلا ملف'")[0]['status'] == 'noshow'

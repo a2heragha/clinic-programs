@@ -78,7 +78,7 @@
   const bits = a => a.filter(Boolean).join('<i class="dot">·</i>');
   const CARD = {
     appts(tr) {
-      const a = tr._a, t = a.time, st = stOf(a.status), nm = v(tr, '[data-a=name]'), ph = v(tr, '[data-a=phone]'), ds = docStyle(a.doctor), ag = v(tr, '[data-a=age]');
+      const a = tr._a, t = a.time, st = stOf(a.status), nm = v(tr, '[data-a=name]'), ph = v(tr, '[data-a=phone]'), ds = docStyle(a.doctor), ag = ageFrom(a.age, a.date);
       return `<div class="mc mca${st ? ' st-' + st : ''}" style="--c:${ds ? ds.fg : '#94a3b8'}"><div class="mt"><b dir="ltr">${t ? t12(t) : '—'}</b>${prayerAt(t) ? '<small>🕌</small>' : ''}</div>
         <div class="mb"><b dir="auto">${esc(nm || 'بلا اسم')}</b><div class="ms">${bits([chip(a.doctor), esc(v(tr, '[data-a=work]')), ag ? esc(ag) + ' سنة' : '', esc(v(tr, '[data-a=area]'))])}</div>${v(tr, '[data-a=note]') ? `<div class="mn" dir="auto">${esc(v(tr, '[data-a=note]'))}</div>` : ''}</div>
         <div class="mx">${ph ? `<button data-do="ph" aria-label="اتصال">${ic('phone')}</button>` : ''}<button data-do="file" aria-label="${a.patient_id ? 'فتح الملف' : 'ملف جديد'}" class="${a.patient_id ? '' : 'nf'}">${ic(a.patient_id ? 'file' : 'add')}</button></div>

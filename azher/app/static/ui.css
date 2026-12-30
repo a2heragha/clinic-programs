@@ -181,3 +181,6 @@ html.m .tour-tip,html.m .tour-tip.center{width:min(92vw,360px)}html.m .dupwarn t
 .rxed{min-width:0;flex:1 1 0}.rxed .whead>b{width:auto;white-space:normal;flex:0 1 auto}.apnow .now>*{min-width:0}@media(min-width:1180px){.apnow .now{grid-template-columns:auto minmax(0,1fr) minmax(0,1fr)}}
 @media(min-width:901px){.apnow .nc .nm,.apnow .nc.full .nm{min-width:0;overflow:hidden;text-overflow:ellipsis}}
 .rxprev{overflow:hidden}.rxprev .a5 *{overflow-wrap:anywhere;min-width:0}
+/* the appointment's window: the phone on a line of its own, large */
+@media screen{html.m #appts tr.sheet>td.mhead,html.m #appts tr.sheet>td.f-time,html.m #appts tr.sheet>td.f-doctor{order:-3}html.m #appts tr.sheet>td.f-name{order:-2}html.m #appts tr.sheet>td.f-phone{order:-1;grid-column:1/-1}html.m #appts tr.sheet>td.f-work{grid-column:1/-1}
+html.m table.mt#appts tr.sheet>td.f-phone input{font-size:23px;font-weight:700;letter-spacing:.5px;min-height:58px;padding-left:58px!important}html.m #appts tr.sheet .ph-btn{inset-inline-end:4px;left:4px;right:auto;bottom:5px;width:48px;height:48px;font-size:25px}}
