@@ -258,7 +258,16 @@ def test_on_the_computer():
     g.press('#works tr.newrow [data-w=work_type]', 'Tab')
     saved(g)
     assert len(X['d'].db('SELECT 1 FROM works')) == n + 1
+    g.evaluate("() => { window.CP = ''; copyText = t => { window.CP = t; }; }")
+    g.click('#copyNA')
+    assert g.evaluate('CP') == 'نور الهدى سعد الدين عبد الرحمن', g.evaluate('CP')     # the name alone, no age
+    assert g.locator('.hero').bounding_box()['height'] < 165, g.locator('.hero').bounding_box()
     g.click('#hEd')
+    for v, c in (('A', 'pf-a'), ('B', 'pf-b'), ('C', 'pf-c'), ('Nego', 'pf-r')):
+        g.fill('.pcard [data-f=p_factor]', v)
+        g.press('.pcard [data-f=p_factor]', 'Tab')
+        g.wait_for_function('c => document.querySelector(".hero").classList.contains(c)', arg=c)
+        shot(g, 'pf_' + c)
     assert g.locator('.pcard').is_visible()
     shot(g, 'k_pc')
     g.click('#pnBtn')

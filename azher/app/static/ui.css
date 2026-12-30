@@ -92,7 +92,7 @@ tr.tf-off{display:none!important}
 
 @media(min-width:901px){.hero{padding:12px 16px;gap:10px}}@media(min-width:901px) and (max-width:1179px){.apnow .now{grid-template-columns:auto minmax(0,1fr)}.apnow .nc{min-width:0}.apnow .nc.nxt{grid-column:2}.apnow .nc.nxt.empty{display:none}.hacts{gap:6px}.hacts>.hb,.hacts .hw{padding:0 9px}.htot .tmap{padding:6px 0 0;margin:0}}
 @media(min-width:1180px){.htot{display:grid;grid-template-columns:minmax(330px,1fr) auto;gap:16px;align-items:center}.htot .totals{grid-template-columns:repeat(3,1fr)}.htot .tmap{padding:0;margin:0}.tm svg{width:26px;height:26px}.tm i{height:26px}.tl{margin-top:4px;gap:2px 10px}}
-@media(min-width:1500px){.hero{grid-template-columns:auto minmax(0,1fr)}.hero>*{grid-column:1/-1}.hero .h1{grid-column:1}.hero .hacts{grid-column:2;justify-content:flex-end;align-self:center}}
+
 @media(min-width:901px) and (max-width:1560px){.appt td.ap-name input{padding-left:30px}.lab td.ap-name input{padding-left:28px}.appt .ap-link a,.lab .ap-link a{font-size:0}.appt .ap-link a::before,.lab .ap-link a::before{font-size:16px;content:"↗"}.appt .ap-link a.newf::before{content:"＋"}#appts col:nth-child(6){width:140px!important}#appts col:nth-child(10){width:178px!important}#appts col:nth-child(3){width:84px!important}#labs col:nth-child(1){width:118px!important}#labs col:nth-child(2){width:17%}#labs col:nth-child(4),#labs col:nth-child(5){width:7%!important}}
 /* ============================================================ the phone (and tablets held upright) */
 @media screen{
@@ -185,3 +185,20 @@ html.m .tour-tip,html.m .tour-tip.center{width:min(92vw,360px)}html.m .dupwarn t
 @media screen{html.m #appts tr.sheet>td.mhead,html.m #appts tr.sheet>td.f-time,html.m #appts tr.sheet>td.f-doctor{order:-3}html.m #appts tr.sheet>td.f-name{order:-2}html.m #appts tr.sheet>td.f-phone{order:-1;grid-column:1/-1}html.m #appts tr.sheet>td.f-work{grid-column:1/-1}
 html.m table.mt#appts tr.sheet>td.f-phone input{font-size:23px;font-weight:700;letter-spacing:.5px;min-height:58px;padding-left:58px!important}html.m #appts tr.sheet .ph-btn{inset-inline-end:4px;left:4px;right:auto;bottom:5px;width:48px;height:48px;font-size:25px}}
 .days .mo{font-size:11px;white-space:nowrap}html.m .days button{flex-basis:68px}#closeBtn:not(.hidden){display:inline-flex;align-items:center;gap:6px}#closeBtn .ic{width:17px;height:17px}
+/* the patient's head: low, on the ground of his P factor */
+.days .mo{font-size:12px}
+.hero.pf-a{background:#e3f4e1;border-color:#a9d6a2}.hero.pf-b{background:#fff8d1;border-color:#e6cf70}.hero.pf-c{background:#ffe9d1;border-color:#f0b87a}.hero.pf-r{background:#fde0e3;border-color:#eea2ab}
+.hero[class*=pf-] .hpf{background:#fff}.hero[class*=pf-] .totals span:not(.bal){background:rgba(255,255,255,.72)}.hero[class*=pf-] .ms{color:#43565d}.hero[class*=pf-] .tm button{color:#93a5ab}.hero[class*=pf-] .hph{background:#fff}
+@media(min-width:901px){.hero{padding:7px 12px;gap:6px;border-radius:14px;margin-bottom:8px}
+.h1{gap:9px}.h1 .ava{width:32px;height:32px;font-size:16px}.hn{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}.hn h2{font-size:20px;line-height:1.25}.hph{padding:3px 12px}.hmed{padding:2px 10px}.hpf{padding:2px 11px}
+.hacts{gap:6px}.hacts>.hb,.hacts .hw{height:30px;padding:0 9px;border-radius:9px;gap:5px;font-size:13px}.hacts .hw>button{height:28px}.hacts .hw>button::after,.hacts #xrayBtn{font-size:13px}.hacts .hw .ic,.hacts>.hb .ic{width:16px;height:16px}
+.htot .totals{gap:5px}.htot .totals span{flex-direction:row;align-items:baseline;justify-content:space-between;gap:8px;padding:3px 10px;border-radius:9px}.htot .totals b{font-size:16px}
+.htot .tmap{padding:0}.tm{gap:0}.tm button{padding:1px 2px}.tm svg{width:20px;height:20px}.tm small{font-size:10px}.tm i{height:22px}.tl{display:none}}
+@media(min-width:1180px){.htot{gap:14px}}
+html.m .hero{padding:9px 11px;gap:8px}html.m .h1{gap:7px 9px}html.m .h1 .ava{width:36px;height:36px;font-size:17px}html.m .hn{flex:1 1 60%}html.m .hn h2{font-size:19px;line-height:1.25}html.m .hph{width:auto;flex:1 1 55%;min-height:38px;padding:3px 14px}html.m .hpf{padding:6px 14px}html.m .hmed{padding:3px 11px}
+html.m .hacts{margin:0 -11px;padding:2px 11px}html.m .hacts>.hb,html.m .hacts .hw{height:38px}html.m .htot .totals{gap:6px}html.m .htot .totals span{padding:3px 10px}html.m .htot .totals b{font-size:17px}
+@media(min-width:1180px){.hero{grid-template-columns:auto minmax(0,1fr)}.hero>*{grid-column:1/-1}.hero .hacts{grid-column:1;grid-row:2}.hero .hfam{grid-column:2;grid-row:2;justify-self:end;align-self:center}.hero .htot{grid-row:3}.hero .famline{min-height:0}}
+@media(min-width:901px){#alerts .alert{padding:3px 14px;margin-bottom:6px}}
+html.m #alerts .alert{padding:5px 12px;margin-bottom:7px}
+html.m .hmed{width:auto;flex:1 1 55%}html.m .hpf{flex:none}html.m .hph{flex:1 1 60%}html.m .htot .totals span{flex-direction:row;align-items:baseline;justify-content:space-between;gap:4px}html.m .famline{min-height:0}
+html.m .htot .totals{grid-template-columns:repeat(3,minmax(0,1fr))}html.m .htot .totals span{flex-wrap:wrap;gap:0 4px;padding:3px 8px;min-width:0}

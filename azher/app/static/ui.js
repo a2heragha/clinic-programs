@@ -194,14 +194,13 @@
   new MutationObserver(dress).observe(view, { childList: true });
 
   /* ---------------------------------------------------------- appointments: a week to touch */
-  const MN = ['كانون الثاني', 'شباط', 'آذار', 'نيسان', 'أيار', 'حزيران', 'تموز', 'آب', 'أيلول', 'تشرين الأول', 'تشرين الثاني', 'كانون الأول'];      // (12/26 under the day was read as a day)
   const DN = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
   const iso = d => { const x = new Date(d); x.setMinutes(x.getMinutes() - x.getTimezoneOffset()); return x.toISOString().slice(0, 10); };
   const plus = (s, n) => { const d = new Date(s + 'T00:00'); d.setDate(d.getDate() + n); return iso(d); };
   function days() {
     const cur = $('#dSel').value, c = $('#dSel').closest('.card'), t = todayISO();
     const from = plus(cur, cur >= t && cur <= plus(t, 5) ? (new Date(t + 'T00:00') - new Date(cur + 'T00:00')) / 864e5 : -3), b = document.createElement('div'); b.className = 'days no-print';
-    b.innerHTML = Array.from({ length: 7 }, (_, i) => plus(from, i)).map(d => { const x = new Date(d + 'T00:00'); return `<button data-d="${d}" class="${d === cur ? 'on' : ''}${d === t ? ' td' : ''}"><small>${d === t ? 'اليوم' : DN[x.getDay()]}</small><b>${x.getDate()}</b><small class="mo">${MN[x.getMonth()]}</small></button>`; }).join('');
+    b.innerHTML = Array.from({ length: 7 }, (_, i) => plus(from, i)).map(d => { const x = new Date(d + 'T00:00'); return `<button data-d="${d}" class="${d === cur ? 'on' : ''}${d === t ? ' td' : ''}"><small>${d === t ? 'اليوم' : DN[x.getDay()]}</small><b>${x.getDate()}</b><small class="mo">${x.getMonth() + 1}</small></button>`; }).join('');
     c.prepend(b); $$('[data-d]', b).forEach(x => x.onclick = () => { location.hash = '#/today?date=' + x.dataset.d; });
     const on = $('.on', b); if (on && b.scrollWidth > b.clientWidth) b.scrollLeft = on.offsetLeft - b.clientWidth / 2 + 30;
   }
@@ -224,6 +223,7 @@
       if (a != null) x.push(a + ' سنة'); if (p.area) x.push(esc(p.area)); if (p.form_no) x.push('استمارة ' + esc(p.form_no));
       $('.h1', h).innerHTML = `${ava(p.name)}<div class="hn"><h2 dir="auto">${esc(p.name)}</h2><div class="ms">${bits(x)}</div></div>${p.phone ? `<button class="hph">${ic('phone')}<span dir="ltr">${esc(p.phone)}</span></button>` : ''}
         ${p.medical ? `<div class="hmed" dir="auto">⚠ ${esc(p.medical)}</div>` : ''}${p.p_factor ? `<span class="hpf ${Array.from(pc.classList).find(c => c.startsWith('pf-')) || ''}">P: ${esc(p.p_factor)}</span>` : ''}`;
+      h.className = 'hero ' + (Array.from(pc.classList).find(c => c.startsWith('pf-')) || '');      // the ground takes the colour of the P factor
       const c = $('.hph', h); if (c) c.onclick = () => phoneMenu(p.phone, c);
     };
     top(); pc.addEventListener('change', () => setTimeout(top, 0));
@@ -255,7 +255,7 @@
   // an appointment from the patient's file
   function book() {
     const p = CUR.patient, t = todayISO(); let day = plus(t, 1);
-    const w = win(`<h3>موعد — <span dir="auto">${esc(p.name)}</span></h3><div class="days">${Array.from({ length: 21 }, (_, i) => plus(t, i)).map(d => { const x = new Date(d + 'T00:00'); return `<button data-d="${d}" class="${d === day ? 'on' : ''}"><small>${d === t ? 'اليوم' : DN[x.getDay()]}</small><b>${x.getDate()}</b><small class="mo">${MN[x.getMonth()]}</small></button>`; }).join('')}</div>
+    const w = win(`<h3>موعد — <span dir="auto">${esc(p.name)}</span></h3><div class="days">${Array.from({ length: 21 }, (_, i) => plus(t, i)).map(d => { const x = new Date(d + 'T00:00'); return `<button data-d="${d}" class="${d === day ? 'on' : ''}"><small>${d === t ? 'اليوم' : DN[x.getDay()]}</small><b>${x.getDate()}</b><small class="mo">${x.getMonth() + 1}</small></button>`; }).join('')}</div>
       <div class="wf"><label>تاريخ آخر<input type="date" id="bD" value="${day}" min="${t}"></label><label>الوقت<span class="wt2" dir="ltr"><select id="bH">${hourOptions('')}</select>:<select id="bM">${quarterOptions('')}</select></span></label>
       <label>الطبيب<select id="bO">${doctorOptions(defDoc())}</select></label><label>نوع العمل<input id="bW" dir="auto"></label></div><button class="primary big" id="bOk">حجز الموعد</button>`);
     const o = w.o, mark = () => { $$('[data-d]', o).forEach(x => x.classList.toggle('on', x.dataset.d === day)); $('#bD').value = day; };

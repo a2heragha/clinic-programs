@@ -861,7 +861,7 @@ function patientHeaderHTML(p, isNew) {
       <button class="xray ${p.xray ? 'on' : ''}" id="xrayBtn" title="مسجّل في برنامج الأشعة؟">الأشعة ${p.xray ? '✓' : '✗'}</button>
       <button class="icon rxbtn" id="rxBtn" title="كتابة وصفة">℞</button>
       <button class="icon" id="exBtn" title="طباعة تعليمات ما بعد القلع">🦷</button>
-      <button class="icon" id="copyNA" title="نسخ الاسم والعمر (ويفتح برنامج الأشعة)">📋</button>
+      <button class="icon" id="copyNA" title="نسخ الاسم (ويفتح برنامج الأشعة)">📋</button>
       <button class="icon pn-btn" id="pnBtn" title="ملاحظة خاصة">📝${p.private_note ? '<span class="dot"></span>' : ''}</button>
       <button class="icon danger" id="delPat" title="حذف المريض">🗑</button>`}
     </div>
@@ -969,12 +969,9 @@ async function renderPatient(id, focusField) {
   });
   $('#rxBtn').addEventListener('click', () => { location.hash = '#/rx/' + id; });
   $('#exBtn').addEventListener('click', async () => { const m = await api('GET', '/api/rx'); printRx(extractHTML(m.extract)); });
-  $('#copyNA').addEventListener('click', () => {
-    const name = ($('[data-f=name]', view).value || '').trim();
-    const age = ageOf($('[data-f=dob]', view).value);
-    copyText(age != null ? name + '    ' + age : name);
-    toast(age != null ? 'نُسخ: ' + name + ' — ' + age : 'نُسخ الاسم فقط (المواليد غير صحيحة)', age == null);
-    openXray();
+  $('#copyNA').addEventListener('click', () => {          // the name alone (30/12/2026)
+    const name = $('[data-f=name]', view).value.trim();
+    copyText(name); toast('نُسخ: ' + name); openXray();
   });
   showAge();
   $('[data-f=dob]', view).addEventListener('input', showAge);
@@ -1507,7 +1504,7 @@ async function renderSettings() {
         <p class="muted small" style="margin:0 0 6px">تظهر الصلاة سطراً في المواعيد من «قبل» الأذان إلى «بعد» الأذان، وأي موعد يقع داخل هذا الوقت يُعلَّم بـ 🕌.</p>
         <div id="prayerBody" class="muted">…</div></div>
       <div class="card ar" dir="rtl" id="xraySet"><h3>برنامج الأشعة</h3>
-        <p class="muted small" style="margin:0 0 6px">اختره مرة واحدة: بعدها زر النسخ 📋 في ملف المريض ينسخ الاسم والعمر ويفتح برنامج الأشعة (أو يعرضه إن كان مفتوحاً).</p>
+        <p class="muted small" style="margin:0 0 6px">اختره مرة واحدة: بعدها زر النسخ 📋 في ملف المريض ينسخ الاسم ويفتح برنامج الأشعة (أو يعرضه إن كان مفتوحاً).</p>
         <div class="row"><input id="xrPath" dir="ltr" value="${esc((LISTS.profile || {}).xray_path || '')}" placeholder="C:\\Program Files\\…\\xray.exe" style="flex:1">
           <button class="small primary" id="xrBrowse">📂 استعراض…</button><button class="small" id="xrTest">تجربة</button><button class="small danger" id="xrClear">✕</button></div></div>
       <div class="card ar" dir="rtl" id="cloudSet"><h3>المزامنة السحابية</h3><div id="cloudBody" class="muted">…</div></div>
@@ -2202,7 +2199,7 @@ const TOURS = {
     ['[data-f=p_factor]', 'P Factor', 'يلوّن هذا الجزء: A أخضر، B أصفر، C برتقالي، Nego و Debt و X أحمر.'],
     ['#xrayBtn', 'الأشعة', 'أخضر ON: المريض مسجل في برنامج الأشعة. رمادي OFF: غير مسجل. نقرة واحدة للتغيير.'],
     ['#rxBtn', 'الوصفة', 'يفتح صفحة كتابة الوصفة وطباعتها، مع الاسم والعمر والطبيب جاهزة.'],
-    ['#copyNA', 'نسخ الاسم والعمر', 'ينسخهما لتلصقهما في الراشيتة بـ Ctrl+V.'],
+    ['#copyNA', 'نسخ الاسم', 'ينسخه لتلصقه حيث تريد بـ Ctrl+V.'],
     ['#pnBtn', 'الملاحظة الخاصة', 'ملاحظة لا تظهر إلا بالضغط على 📝، وتُحفظ أثناء الكتابة.'],
     ['#delPat', 'حذف المريض', 'يحذف الملف كله نهائياً بعد تأكيدين.'],
     ['[data-f=medical]', 'الأمراض والحساسية', 'الأمراض المزمنة والحساسية وصعوبات العلاج. الكتابة بالإنكليزي، و Alt+Shift يحوّلها للعربي.'],
