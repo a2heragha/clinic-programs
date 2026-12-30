@@ -491,6 +491,15 @@ function openForm(a, title) {
 }
 $('#add').onclick = () => openForm(null);
 
+// the phone's Back button (the app asks): closes what is open on top; false = nothing was open
+window.goBack = () => {
+  const l = $$('.sheet').filter(x => !x.classList.contains('hidden')), t = l[l.length - 1];
+  if (t) { t.id === 'menu' ? t.classList.add('hidden') : t.close(); return true; }
+  if (!$('#srch').classList.contains('hidden')) { find(false); return true; }
+  if (NAME && DATE !== todayISO()) { openDay(todayISO()); return true; }
+  return false;
+};
+
 /* ---------------------------------------------------------------- loading */
 async function load(d = DATE) {
   const n = SAVES;
@@ -552,7 +561,9 @@ let seen = null;
 async function newer() {
   if (document.visibilityState !== 'visible' || busy || OUT.length || $('#updBox') || !(AZ ? AZ.newPage : WEB && SB)) return;
   try {
-    const r = await fetch(PAGE + '?t=' + Date.now(), { cache: 'no-store' }), s = await r.text();
+    const get = u => fetch(u + '?t=' + Date.now(), { cache: 'no-store' });
+    let r; try { r = await get(PAGE); } catch (e) { if (!AZ) return; r = await get('https://a2heragha.github.io/clinic-programs/azher/google/Index.html'); }
+    const s = await r.text();
     if (!r.ok || s.length < 1000 || s === seen) return;
     const first = seen === null; if (first && !AZ) { seen = s; return; }
     seen = s; if (AZ && !AZ.newPage()) return;                         // (the app compares it with the page it keeps)

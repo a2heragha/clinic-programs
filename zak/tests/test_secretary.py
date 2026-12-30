@@ -275,7 +275,9 @@ def test_windows_and_the_reminder():
     h = g.get_attribute('.sheet:not(#menu) .act.wa', 'href')
     assert h.startswith('https://wa.me/9647701112223?text=') and '5%3A30' in h, h
     shot(g, '7_wa')
-    g.click('.sheet:not(#menu) [data-x]')
+    assert g.evaluate('goBack()') and g.locator('.sheet:not(#menu)').count() == 0
+    g.click('#menuB')
+    assert g.evaluate('goBack()') and g.locator('#menu').is_hidden() and not g.evaluate('goBack()')
     g.click('#menuB')
     g.click('#fsz [data-f=xl]')
     shot(g, '8_menu')
