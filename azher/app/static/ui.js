@@ -197,11 +197,22 @@
   const DN = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
   const iso = d => { const x = new Date(d); x.setMinutes(x.getMinutes() - x.getTimezoneOffset()); return x.toISOString().slice(0, 10); };
   const plus = (s, n) => { const d = new Date(s + 'T00:00'); d.setDate(d.getDate() + n); return iso(d); };
+  // under each day: how many patients it has, nothing when it has none
+  const many = n => !n ? '' : n === 1 ? 'موعد واحد' : n === 2 ? 'موعدان' : n + (n < 11 ? ' مواعيد' : ' موعداً');
+  async function dayCounts(b) {
+    const l = $$('[data-d]', b).map(x => x.dataset.d); let r; try { r = await api('GET', `/api/appt_counts?from=${l[0]}&to=${l[l.length - 1]}`); } catch (e) { return; }
+    $$('[data-d]', b).forEach(x => { if (!x._live) $('.cn', x).textContent = many(r[x.dataset.d]); });
+  }
+  const count0 = apptCount;
+  apptCount = function () {              // the open day follows what is written in the table
+    count0(); const on = $('.days .on', view); if (!on || !$('#appts')) return;
+    on._live = 1; $('.cn', on).textContent = many($$('#appts tbody tr').filter(t => t._a && t._a.id && t._a.status !== 'cancelled').length);
+  };
   function days() {
     const cur = $('#dSel').value, c = $('#dSel').closest('.card'), t = todayISO();
     const from = plus(cur, cur >= t && cur <= plus(t, 5) ? (new Date(t + 'T00:00') - new Date(cur + 'T00:00')) / 864e5 : -3), b = document.createElement('div'); b.className = 'days no-print';
-    b.innerHTML = Array.from({ length: 7 }, (_, i) => plus(from, i)).map(d => { const x = new Date(d + 'T00:00'); return `<button data-d="${d}" class="${d === cur ? 'on' : ''}${d === t ? ' td' : ''}"><small>${d === t ? 'اليوم' : DN[x.getDay()]}</small><b>${x.getDate()}</b><small class="mo">${x.getMonth() + 1}</small></button>`; }).join('');
-    c.prepend(b); $$('[data-d]', b).forEach(x => x.onclick = () => { location.hash = '#/today?date=' + x.dataset.d; });
+    b.innerHTML = Array.from({ length: 7 }, (_, i) => plus(from, i)).map(d => { const x = new Date(d + 'T00:00'); return `<button data-d="${d}" class="${d === cur ? 'on' : ''}${d === t ? ' td' : ''}"><small>${d === t ? 'اليوم' : DN[x.getDay()]}</small><b dir="ltr">${x.getDate()}/${x.getMonth() + 1}</b><small class="cn"></small></button>`; }).join('');
+    dayCounts(b); c.prepend(b); $$('[data-d]', b).forEach(x => x.onclick = () => { location.hash = '#/today?date=' + x.dataset.d; });
     const on = $('.on', b); if (on && b.scrollWidth > b.clientWidth) b.scrollLeft = on.offsetLeft - b.clientWidth / 2 + 30;
   }
 
@@ -255,9 +266,10 @@
   // an appointment from the patient's file
   function book() {
     const p = CUR.patient, t = todayISO(); let day = plus(t, 1);
-    const w = win(`<h3>موعد — <span dir="auto">${esc(p.name)}</span></h3><div class="days">${Array.from({ length: 21 }, (_, i) => plus(t, i)).map(d => { const x = new Date(d + 'T00:00'); return `<button data-d="${d}" class="${d === day ? 'on' : ''}"><small>${d === t ? 'اليوم' : DN[x.getDay()]}</small><b>${x.getDate()}</b><small class="mo">${x.getMonth() + 1}</small></button>`; }).join('')}</div>
+    const w = win(`<h3>موعد — <span dir="auto">${esc(p.name)}</span></h3><div class="days">${Array.from({ length: 21 }, (_, i) => plus(t, i)).map(d => { const x = new Date(d + 'T00:00'); return `<button data-d="${d}" class="${d === day ? 'on' : ''}"><small>${d === t ? 'اليوم' : DN[x.getDay()]}</small><b dir="ltr">${x.getDate()}/${x.getMonth() + 1}</b><small class="cn"></small></button>`; }).join('')}</div>
       <div class="wf"><label>تاريخ آخر<input type="date" id="bD" value="${day}" min="${t}"></label><label>الوقت<span class="wt2" dir="ltr"><select id="bH">${hourOptions('')}</select>:<select id="bM">${quarterOptions('')}</select></span></label>
       <label>الطبيب<select id="bO">${doctorOptions(defDoc())}</select></label><label>نوع العمل<input id="bW" dir="auto"></label></div><button class="primary big" id="bOk">حجز الموعد</button>`);
+    dayCounts($('.days', w.o));
     const o = w.o, mark = () => { $$('[data-d]', o).forEach(x => x.classList.toggle('on', x.dataset.d === day)); $('#bD').value = day; };
     $$('[data-d]', o).forEach(x => x.onclick = () => { day = x.dataset.d; mark(); }); $('#bD').onchange = e => { if (e.target.value) { day = e.target.value; mark(); } };
     $('#bOk').onclick = async e => {

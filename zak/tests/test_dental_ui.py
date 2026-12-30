@@ -248,6 +248,29 @@ def test_money_on_the_phone():
     clean(g)
 
 
+def test_the_week_shows_real_counts():
+    g, c = page(False, 1366, 768), X['c']                                    # 30/12/2026, a photo: the month's 1 under every day was read as one patient
+    n = lambda d: X['d'].db("SELECT COUNT(*) n FROM appointments WHERE date=? AND COALESCE(deleted,0)=0 AND COALESCE(status,'')<>'cancelled'", d)[0]['n']
+    word = lambda k: '' if not k else 'موعد واحد' if k == 1 else 'موعدان' if k == 2 else '%d مواعيد' % k
+    ok(c.post('appt', {'date': D(2), 'time': '16:00', 'name': 'ملغى', 'status': 'cancelled'}))
+    go(g, '#/home')
+    go(g, '#/today', '.days')
+    g.wait_for_timeout(500)
+    for i in range(6):
+        b = g.locator('.days [data-d="%s"]' % D(i))
+        assert b.locator('.cn').text_content() == word(n(D(i))), (i, b.inner_text(), n(D(i)))
+        x = T + datetime.timedelta(days=i)
+        assert b.locator('b').inner_text() == '%d/%d' % (x.day, x.month)
+    assert n(D(0)) > 1 and n(D(1)) == 0 and n(D(3)) == 1
+    before = n(D(0))
+    g.locator('#appts tr:not(.newrow) [data-st=cancelled]').last.click()
+    saved(g)
+    assert g.locator('.days .on .cn').text_content() == word(n(D(0))) and n(D(0)) == before - 1
+    shot(g, 'n_week')
+    clean(g)
+    g.context.close()
+
+
 def test_on_the_computer():
     g = page(False, 1366, 768)
     go(g, '#/p/%d' % X['p'], '.hero')
@@ -286,7 +309,7 @@ def test_on_the_computer():
     clean(g)
 
 
-TESTS = [test_start, test_appointment_on_the_phone, test_work_on_the_phone, test_a_planned_work_with_money_says_why, test_money_on_the_phone, test_on_the_computer, test_every_page_every_width]
+TESTS = [test_start, test_appointment_on_the_phone, test_work_on_the_phone, test_a_planned_work_with_money_says_why, test_money_on_the_phone, test_the_week_shows_real_counts, test_on_the_computer, test_every_page_every_width]
 if __name__ == '__main__':
     bad = 1
     try:

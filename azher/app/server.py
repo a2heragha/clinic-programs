@@ -936,6 +936,10 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError('يُعرض الرمز على حاسبة العيادة نفسها فقط', 403)
             url, token = cloudsync.config(conn)
             return {'url': url, 'token': token}
+        if p0 == 'appt_counts':            # how many each day of the strip has (cancelled ones out, like the total of the page)
+            rs = conn.execute("SELECT date, COUNT(*) FROM appointments WHERE date BETWEEN ? AND ? AND COALESCE(deleted,0)=0 AND COALESCE(status,'')<>'cancelled' GROUP BY date",
+                              (qs.get('from', ''), qs.get('to', ''))).fetchall()
+            return {r[0]: r[1] for r in rs}
         if p0 == 'appts':
             return appts(conn, qs.get('date') or today())
         if p0 == 'similar':

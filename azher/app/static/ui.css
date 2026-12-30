@@ -186,7 +186,7 @@ html.m .tour-tip,html.m .tour-tip.center{width:min(92vw,360px)}html.m .dupwarn t
 html.m table.mt#appts tr.sheet>td.f-phone input{font-size:23px;font-weight:700;letter-spacing:.5px;min-height:58px;padding-left:58px!important}html.m #appts tr.sheet .ph-btn{inset-inline-end:4px;left:4px;right:auto;bottom:5px;width:48px;height:48px;font-size:25px}}
 .days .mo{font-size:11px;white-space:nowrap}html.m .days button{flex-basis:68px}#closeBtn:not(.hidden){display:inline-flex;align-items:center;gap:6px}#closeBtn .ic{width:17px;height:17px}
 /* the patient's head: low, on the ground of his P factor */
-.days .mo{font-size:12px}
+.days .cn{min-height:1.25em;font-weight:700;color:var(--accent)}.days .on .cn{color:#fff}.days b{white-space:nowrap}
 .hero.pf-a{background:#e3f4e1;border-color:#a9d6a2}.hero.pf-b{background:#fff8d1;border-color:#e6cf70}.hero.pf-c{background:#ffe9d1;border-color:#f0b87a}.hero.pf-r{background:#fde0e3;border-color:#eea2ab}
 .hero[class*=pf-] .hpf{background:#fff}.hero[class*=pf-] .totals span:not(.bal){background:rgba(255,255,255,.72)}.hero[class*=pf-] .ms{color:#43565d}.hero[class*=pf-] .tm button{color:#93a5ab}.hero[class*=pf-] .hph{background:#fff}
 @media(min-width:901px){.hero{padding:7px 12px;gap:6px;border-radius:14px;margin-bottom:8px}
